@@ -1,0 +1,12 @@
+{
+    "name": "APIKeys",
+    "alias": "apikeys",
+    "description": "API key management module for Mozia MBaaS",
+    "keywords": ["api", "keys", "tokens"],
+    "priority": 5,
+    "providers": [
+        "Modules\\APIKeys\\app\\Providers\\APIKeysServiceProvider",
+        "Modules\\APIKeys\\app\\Providers\\RouteServiceProvider"
+    ],
+    "files": []
+}

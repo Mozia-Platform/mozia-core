@@ -1,0 +1,40 @@
+name: E2E diagnostics
+description: Redacted logs, traces, screenshots and the HTML report, uploaded on failure.
+
+inputs:
+  name:
+    description: Artifact name prefix
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Collect redacted diagnostics
+      shell: bash
+      run: |
+        ./scripts/integration.sh diagnose || true
+        docker logs mozia-e2e-s3 2>&1 | tail -n 100 || true
+
+    - uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.name }}-traces
+        path: |
+          storage/e2e/artifacts
+          storage/e2e/report
+          storage/e2e/results.json
+        retention-days: 7
+        if-no-files-found: ignore
+
+    - uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.name }}-logs
+        path: |
+          storage/integration/logs
+          storage/logs
+        retention-days: 7
+        if-no-files-found: ignore
+
+    - name: Tear down object storage
+      shell: bash
+      if: always()
+      run: docker rm -f mozia-e2e-s3 || true

@@ -1,0 +1,12 @@
+{
+    "name": "Apps",
+    "alias": "apps",
+    "description": "Application management module for Mozia MBaaS",
+    "keywords": ["apps", "multi-tenant"],
+    "priority": 1,
+    "providers": [
+        "Modules\\Apps\\app\\Providers\\AppsServiceProvider",
+        "Modules\\Apps\\app\\Providers\\RouteServiceProvider"
+    ],
+    "files": []
+}

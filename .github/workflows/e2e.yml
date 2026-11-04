@@ -1,0 +1,96 @@
+name: Dashboard E2E
+
+# QA-03 — Playwright against a real Mozia deployment.
+#
+# The same disposable infrastructure QA-01 stands up (PostgreSQL, Redis, an
+# S3-compatible object store and a real Reverb WebSocket server), plus built frontend
+# assets, plus a browser. Nothing is faked and nothing is stubbed.
+#
+# Two jobs, two purposes:
+#
+#   e2e-smoke    runs on every push and pull request. Six journeys, about a minute of
+#                browser time. THIS is the job intended as a required check.
+#   e2e-nightly  runs on a schedule and on demand. The whole suite, including the
+#                authorization matrix. NOT a required check: it is the slower net that
+#                catches what the smoke set deliberately does not cover.
+#
+# Independent of the private Cloud package and of the SDK read credential: this workflow
+# checks out nothing but public core.
+
+on:
+  push:
+    branches: [develop, staging, main]
+  pull_request:
+    branches: [develop, staging, main]
+  schedule:
+    # 03:00 UTC daily.
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e-smoke:
+    name: E2E smoke (required)
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: mozia_integration
+          POSTGRES_USER: mozia
+          POSTGRES_PASSWORD: secret
+        ports: ['55432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ['56379:6379']
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/e2e-setup
+      - name: Run the smoke project
+        run: ./scripts/integration.sh e2e smoke
+      - uses: ./.github/actions/e2e-diagnostics
+        if: failure()
+        with:
+          name: e2e-smoke
+
+  e2e-nightly:
+    name: E2E nightly (not required)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: mozia_integration
+          POSTGRES_USER: mozia
+          POSTGRES_PASSWORD: secret
+        ports: ['55432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ['56379:6379']
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/e2e-setup
+      - name: Run the full project
+        run: ./scripts/integration.sh e2e full
+      - uses: ./.github/actions/e2e-diagnostics
+        if: failure()
+        with:
+          name: e2e-nightly

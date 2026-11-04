@@ -1,0 +1,165 @@
+name: Integration CI
+
+# QA-01 — real infrastructure, not configuration checks.
+#
+# PostgreSQL, Redis and an S3-compatible object store run as containers; the Laravel application, its
+# queue worker and a real WebSocket server run as processes on the runner. The suite
+# then talks to all of them over the network: HTTP for the API, the S3 protocol for
+# object storage, and the Pusher protocol over a WebSocket for realtime.
+#
+# Nothing here is faked. There is no Storage::fake, no Queue::fake, no array cache and
+# no null broadcaster, because the point of this job is to catch what those hide.
+#
+# This job is public-core only. It never checks out, requires, or depends on the private
+# mozia-cloud package. Public core must build and test entirely on its own.
+
+on:
+  push:
+    branches:
+      - develop
+      - staging
+      - main
+  pull_request:
+    branches:
+      - develop
+      - staging
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integration-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: mozia_integration
+          POSTGRES_USER: mozia
+          POSTGRES_PASSWORD: secret
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 56379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Assert public core declares no private dependency
+        run: |
+          set -euo pipefail
+          if grep -q 'mozia-platform/mozia-cloud' composer.json composer.lock; then
+            echo "::error::Public core must not require the private mozia-cloud package."
+            exit 1
+          fi
+          if [ -d ../MoziaPackages ]; then
+            echo "::error::Sibling private packages must not be present for the public core build."
+            exit 1
+          fi
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          tools: composer:v2
+          extensions: pgsql, redis, pcntl, sockets
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install PHP dependencies
+        run: composer install --no-interaction --prefer-dist
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      # Object storage runs as a step rather than a `services:` container so its logs
+      # and readiness are under this job's control. The store itself is pinned and
+      # ephemeral: S3BACKEND=mem means a run starts with nothing in it.
+      #
+      # On the choice of server: object storage is Zenko CloudServer: an Apache-2.0 S3
+      # server with no license machinery. The brief named MinIO and staging pins it, but
+      # MinIO withdrew its community distribution -- `minio/minio` is a 404 on Docker
+      # Hub, quay.io answers "unauthorized", dl.min.io returns 410 for the binary -- and
+      # LocalStack now refuses to start without a LOCALSTACK_AUTH_TOKEN. Three CI runs
+      # established those in order. CloudServer keeps the suite on the real S3 protocol.
+      - name: Start S3-compatible object storage
+        run: |
+          set -euo pipefail
+          docker run -d --name mozia-s3 -p 54566:8000 -e S3BACKEND=mem -e REMOTE_MANAGEMENT_DISABLE=1 -e SCALITY_ACCESS_KEY_ID=integration -e SCALITY_SECRET_ACCESS_KEY=integration zenko/cloudserver:latest-7.70.10
+          for i in $(seq 1 60); do
+            # Any HTTP answer means the S3 endpoint is serving; an anonymous root
+            # request is legitimately refused, so a 2xx is the wrong thing to wait for.
+            if curl -s -o /dev/null -m 3 http://127.0.0.1:54566/ 2>/dev/null; then
+              echo "S3 endpoint is serving"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::Object storage did not become reachable within 120s"
+          docker logs mozia-s3 || true
+          exit 1
+
+      - name: Prepare the integration environment file
+        run: |
+          set -euo pipefail
+          cp .env.integration.example .env.integration
+          # The runner reaches the service containers on localhost at the mapped ports,
+          # which are already what the template names.
+          php -r '
+            $f = ".env.integration";
+            $e = file_get_contents($f);
+            $e = preg_replace("/^DB_USERNAME=.*$/m", "DB_USERNAME=mozia", $e);
+            $e = preg_replace("/^DB_PASSWORD=.*$/m", "DB_PASSWORD=secret", $e);
+            file_put_contents($f, $e);
+          '
+
+      - name: Run the integration suite against real infrastructure
+        run: ./scripts/integration.sh run
+
+      - name: Collect diagnostics
+        if: failure()
+        run: ./scripts/integration.sh diagnose
+
+      - name: Collect object storage logs
+        if: failure()
+        run: docker logs mozia-s3 2>&1 | tail -n 100 || true
+
+      - name: Upload diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-diagnostics
+          path: |
+            storage/integration/logs
+            storage/logs
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Tear down object storage
+        if: always()
+        run: docker rm -f mozia-s3 || true

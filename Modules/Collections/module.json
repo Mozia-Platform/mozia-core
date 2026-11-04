@@ -1,0 +1,12 @@
+{
+    "name": "Collections",
+    "alias": "collections",
+    "description": "Dynamic collections (Parse Classes) module for Mozia MBaaS",
+    "keywords": ["collections", "schema"],
+    "priority": 2,
+    "providers": [
+        "Modules\\Collections\\app\\Providers\\CollectionsServiceProvider",
+        "Modules\\Collections\\app\\Providers\\RouteServiceProvider"
+    ],
+    "files": []
+}

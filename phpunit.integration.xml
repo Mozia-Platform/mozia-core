@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    QA-01 integration suite.
+
+    Deliberately a separate configuration. tests/Integration is in no testsuite in
+    phpunit.xml, so `php artisan test` never collects it: these tests require a served
+    application, a queue worker, a WebSocket server, PostgreSQL, Redis and MinIO to all
+    be running, and a suite that silently skips when they are not is not a gate.
+
+    Nothing here is overridden to a fake. The environment comes from .env.integration and
+    every value in it points at something real.
+-->
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="vendor/autoload.php"
+         colors="true"
+         stopOnError="false"
+         stopOnFailure="false"
+>
+    <testsuites>
+        <testsuite name="Integration">
+            <directory>tests/Integration</directory>
+        </testsuite>
+    </testsuites>
+    <php>
+        <env name="APP_ENV" value="integration" force="true"/>
+    </php>
+</phpunit>

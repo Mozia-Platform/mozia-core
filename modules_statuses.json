@@ -1,0 +1,9 @@
+{
+    "Apps": true,
+    "Collections": true,
+    "Records": true,
+    "Files": true,
+    "APIKeys": true,
+    "Analytics": true,
+    "CloudCode": true
+}

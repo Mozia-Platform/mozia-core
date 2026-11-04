@@ -1,0 +1,85 @@
+/.phpunit.cache
+/bootstrap/ssr
+/node_modules
+/public/build
+/public/hot
+/public/storage
+/storage/*.key
+/storage/pail
+# QA-01 run artifacts: process logs and pid files from scripts/integration.sh.
+/storage/integration
+/resources/js/actions
+/resources/js/routes
+/resources/js/wayfinder
+/vendor
+.DS_Store
+# Every dotenv variant is ignored; only the committed template is allowed through.
+# `.env.staging` was previously protected by .git/info/exclude alone, which is local to
+# one machine and never reaches a teammate's clone.
+.env
+.env.*
+!.env.example
+!.env.staging.example
+!.env.integration.example
+!.env.production.example
+.phpactor.json
+.phpunit.result.cache
+Homestead.json
+Homestead.yaml
+npm-debug.log
+yarn-error.log
+/auth.json
+/.fleet
+/.idea
+/.nova
+/.vscode
+/.zed
+
+# docs/operations/ holds blank, reusable runbooks and IS tracked here.
+# Filled-in results and release evidence are kept outside this repository.
+
+# Operator-specific results. Keep completed runbooks out of version control.
+# Patterns are duplicated in upper and lower case on purpose: gitignore matching is
+# case-sensitive on Linux, so a single lower-case pattern silently stops protecting
+# these files outside macOS (core.ignorecase).
+MOZIA_PHASE0_*.md
+mozia_phase0_*.md
+*_AUDIT.md
+*_audit.md
+**/*audit*.md
+**/*AUDIT*.md
+*_SUMMARY.md
+*_summary.md
+**/*_summary*.md
+**/*_SUMMARY*.md
+**/LAUNCH-READINESS-PLAN.md
+**/*-readiness*.md
+**/*-READINESS*.md
+**/*-plan*.md
+**/*-PLAN*.md
+docs/operations/STAGING_RESULTS.md
+docs/operations/GO_LIVE_CHECKLIST.md
+.stripe-rehearsal/
+
+# Local assistant configuration and engineering planning notes stay out of the
+# distribution. These are working materials, not part of the product, and the public
+# repository should not carry them.
+#
+# Ignoring a path does not untrack a file that is already committed, and it does not
+# remove one from history -- see the publication plan before making anything public.
+/.claude/
+boost.json
+.mcp.json
+/.cursor/
+/.aider*
+/.windsurf/
+/.github/copilot-instructions.md
+CLAUDE.md
+AGENTS.md
+GEMINI.md
+/docs/internal/
+/docs/planning/
+/docs/**/*PLAN*.md
+/docs/**/*ROADMAP*.md
+
+/storage/e2e

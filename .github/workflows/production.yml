@@ -1,0 +1,268 @@
+name: Production Modes
+
+# PROD-02 — prove the deployment modes PROD-01 documented, on a cold machine.
+#
+# Every job here starts from nothing: a fresh runner, images pulled on the spot, empty
+# volumes, a `composer install` from the lockfile. Nothing is cached, because the thing
+# being tested is whether a deployment comes up from zero.
+#
+# Two modes, because Mozia claims two:
+#
+#   production-install  a real `composer install --no-dev`, booted, smoke-tested over
+#                       HTTP, with the deployment check run against it.
+#   shared-hosting      no Redis, no queue worker, no WebSocket server. The mode a cPanel
+#                       customer actually gets. Realtime must refuse clearly rather than
+#                       hand out channels nothing can deliver on.
+#
+# Public core only: no private package, no SDK credential.
+
+on:
+  push:
+    branches: [develop, staging, main]
+  pull_request:
+    branches: [develop, staging, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  production-install:
+    name: Production install (--no-dev)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: mozia_prod_check
+          POSTGRES_USER: mozia
+          POSTGRES_PASSWORD: secret
+        ports: ['55432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ['56379:6379']
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          tools: composer:v2
+          extensions: pgsql, redis, pcntl
+
+      # No --prefer-dist cache and no composer cache action: a production install is
+      # exactly what is under test, so it is performed, not restored.
+      - name: Install production dependencies only
+        run: composer install --no-dev --no-interaction --optimize-autoloader
+
+      - name: Assert the development toolchain is absent
+        run: |
+          set -euo pipefail
+          for pkg in pestphp/pest mockery/mockery fakerphp/faker laravel/pint laravel/sail laravel/boost; do
+            if [ -d "vendor/${pkg}" ]; then
+              echo "::error::${pkg} is present in a --no-dev install."
+              exit 1
+            fi
+          done
+          echo "No dev packages in vendor."
+
+      # PROD-01 moved laravel/reverb into `require` precisely so this holds. Before that
+      # a production install had the realtime feature and no driver, and configuring it
+      # produced "Class Pusher\Pusher not found" on the first broadcast.
+      - name: Assert realtime is installable in production
+        run: |
+          set -euo pipefail
+          test -d vendor/laravel/reverb || { echo "::error::laravel/reverb missing from a production install."; exit 1; }
+          php artisan list | grep -q 'reverb:start' || { echo "::error::reverb:start is not available."; exit 1; }
+          echo "Reverb present and runnable."
+        env:
+          APP_ENV: production
+
+      - name: Prepare the application
+        run: |
+          set -euo pipefail
+          cp .env.example .env
+          php artisan key:generate
+          php artisan config:clear
+          php artisan migrate --force
+        env:
+          APP_ENV: production
+          APP_DEBUG: 'false'
+          DB_CONNECTION: pgsql
+          DB_HOST: 127.0.0.1
+          DB_PORT: '55432'
+          DB_DATABASE: mozia_prod_check
+          DB_USERNAME: mozia
+          DB_PASSWORD: secret
+          CACHE_STORE: redis
+          REDIS_HOST: 127.0.0.1
+          REDIS_PORT: '56379'
+          QUEUE_CONNECTION: redis
+          SESSION_DRIVER: redis
+
+      - name: Deployment check
+        run: php artisan mozia:deployment-check
+        env:
+          APP_ENV: production
+          DB_CONNECTION: pgsql
+          DB_HOST: 127.0.0.1
+          DB_PORT: '55432'
+          DB_DATABASE: mozia_prod_check
+          DB_USERNAME: mozia
+          DB_PASSWORD: secret
+          CACHE_STORE: redis
+          REDIS_HOST: 127.0.0.1
+          REDIS_PORT: '56379'
+          QUEUE_CONNECTION: redis
+
+      - name: HTTP smoke test
+        run: ./scripts/production-smoke.sh
+        env:
+          APP_ENV: production
+          APP_DEBUG: 'false'
+          DB_CONNECTION: pgsql
+          DB_HOST: 127.0.0.1
+          DB_PORT: '55432'
+          DB_DATABASE: mozia_prod_check
+          DB_USERNAME: mozia
+          DB_PASSWORD: secret
+          CACHE_STORE: redis
+          REDIS_HOST: 127.0.0.1
+          REDIS_PORT: '56379'
+          QUEUE_CONNECTION: redis
+          SESSION_DRIVER: redis
+
+  shared-hosting:
+    name: Shared hosting (no Redis, no workers)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: mozia_shared_check
+          POSTGRES_USER: mozia
+          POSTGRES_PASSWORD: secret
+        ports: ['55433:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          tools: composer:v2
+          extensions: pgsql, pcntl
+
+      - name: Install production dependencies only
+        run: composer install --no-dev --no-interaction --optimize-autoloader
+
+      - name: Prepare the application
+        run: |
+          set -euo pipefail
+          cp .env.example .env
+          php artisan key:generate
+          php artisan config:clear
+          php artisan migrate --force
+        env: &shared_env
+          APP_ENV: production
+          APP_DEBUG: 'false'
+          DB_CONNECTION: pgsql
+          DB_HOST: 127.0.0.1
+          DB_PORT: '55433'
+          DB_DATABASE: mozia_shared_check
+          DB_USERNAME: mozia
+          DB_PASSWORD: secret
+          # The shared-hosting shape: nothing persistent, nothing to install.
+          CACHE_STORE: file
+          SESSION_DRIVER: file
+          QUEUE_CONNECTION: sync
+          FILESYSTEM_DISK: local
+          BROADCAST_CONNECTION: 'null'
+
+      # No Redis service in this job at all, so this proves the mode rather than
+      # describing it: if anything required Redis, there is none to find.
+      - name: Deployment check reports realtime unavailable, not broken
+        run: |
+          set -euo pipefail
+          php artisan mozia:deployment-check --json | tee /tmp/check.json
+          php -r '
+            $c = json_decode(file_get_contents("/tmp/check.json"), true);
+            $by = array_column($c, null, "capability");
+            $fail = array_filter($c, fn ($x) => $x["state"] === "FAIL");
+            if ($fail !== []) { fwrite(STDERR, "FAIL states: ".json_encode($fail)."\n"); exit(1); }
+            if ($by["realtime"]["state"] !== "UNAVAILABLE") { fwrite(STDERR, "expected realtime UNAVAILABLE, got {$by["realtime"]["state"]}\n"); exit(1); }
+            if ($by["queue"]["state"] !== "DEGRADED") { fwrite(STDERR, "expected queue DEGRADED, got {$by["queue"]["state"]}\n"); exit(1); }
+            echo "Shared hosting: database and storage OK, queue inline, realtime refused.\n";
+          '
+        env: *shared_env
+
+      - name: HTTP smoke test, including the realtime refusal
+        # The realtime probe needs a real app and a real key, so it writes four rows and
+        # deletes them again. The opt-in is required because that same invocation against
+        # a production database would leave a master key behind; this database is a
+        # throwaway inside the job.
+        run: ./scripts/production-smoke.sh --expect-realtime-unavailable
+        env:
+          APP_ENV: production
+          APP_DEBUG: 'false'
+          DB_CONNECTION: pgsql
+          DB_HOST: 127.0.0.1
+          DB_PORT: '55433'
+          DB_DATABASE: mozia_shared_check
+          DB_USERNAME: mozia
+          DB_PASSWORD: secret
+          CACHE_STORE: file
+          SESSION_DRIVER: file
+          QUEUE_CONNECTION: sync
+          FILESYSTEM_DISK: local
+          BROADCAST_CONNECTION: 'null'
+          MOZIA_SMOKE_ALLOW_SEEDING: '1'
+
+      # The regression PROD-02 exists to prevent, asserted by actually booting it rather
+      # than by unit test: a deployment that names reverb but has no app id used to throw
+      # during route registration, which took down `artisan serve` AND the one command
+      # whose job is to diagnose that. The check must RUN and report the misconfiguration.
+      - name: A half-configured reverb reports a failure instead of crashing the boot
+        run: |
+          set -euo pipefail
+          php artisan mozia:deployment-check --json > /tmp/halfreverb.json \
+            || echo "deployment-check exited non-zero (expected: the claim is unmet)"
+          php -r '
+            $raw = file_get_contents("/tmp/halfreverb.json");
+            $c = json_decode($raw, true);
+            if (! is_array($c)) { fwrite(STDERR, "deployment-check produced no JSON -- it crashed: {$raw}\n"); exit(1); }
+            $by = array_column($c, null, "capability");
+            if (($by["realtime"]["state"] ?? null) === "OK") {
+              fwrite(STDERR, "realtime reported OK with no app id\n"); exit(1);
+            }
+            echo "Half-configured reverb: reported {$by["realtime"]["state"]}, boot intact.\n";
+          '
+        env:
+          APP_ENV: production
+          APP_DEBUG: 'false'
+          DB_CONNECTION: pgsql
+          DB_HOST: 127.0.0.1
+          DB_PORT: '55433'
+          DB_DATABASE: mozia_shared_check
+          DB_USERNAME: mozia
+          DB_PASSWORD: secret
+          CACHE_STORE: file
+          SESSION_DRIVER: file
+          QUEUE_CONNECTION: sync
+          FILESYSTEM_DISK: local
+          BROADCAST_CONNECTION: reverb
+          REVERB_APP_KEY: smoke-key
+          REVERB_APP_SECRET: smoke-secret
+          # REVERB_APP_ID deliberately absent -- that is the misconfiguration under test.
+          MOZIA_REALTIME_ENABLED: 'true'

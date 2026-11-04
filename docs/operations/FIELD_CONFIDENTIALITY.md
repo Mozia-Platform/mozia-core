@@ -1,0 +1,138 @@
+# Field Confidentiality (DATA-01)
+
+A field hidden by `acl.field_access.hidden_fields` must be neither **retrievable** nor
+**inferable**. Those are different problems, and only the first is solved by stripping
+the field from a response body.
+
+## Why redaction alone was not enough
+
+The same value that was being stripped from the body still decided:
+
+- which rows a `?where=` returned, and therefore `meta.total`
+- what order `?order=` produced
+- what `next_cursor` encoded — it carried the raw value, base64-encoded
+- whether a search term matched
+- what a dashboard page and a relation picker printed
+
+Each is a channel, and each was open. Encoding a channel closes none of them: base64 is
+not a protection and neither would encryption be, because the leak is the *shape* of the
+answer, not its representation. A caller who can ask "are there records where
+`salary > 100000`?" and get a truthful count has read the field.
+
+## The rule
+
+**A field is queryable by a principal only if it is hidden from them on no record in
+the collection.** Filtering or ordering on anything else is refused with **422**, naming
+the field so the caller can drop it.
+
+"Hidden from them" means every way an ACL can say so: `app_users`, `dashboard_users`,
+the legacy `users` key, **and `hidden_fields.roles`** for a dashboard member's role. The
+role branch matters most — it is the shape the ACL docblock uses as its own example, and
+missing it would redact the body while leaving the query open, which is the whole leak.
+
+Collection-wide, not per record, and deliberately so. Deciding per record would mean
+dropping rows from a result set — which skews `meta.total`, corrupts pagination, and is
+itself an oracle, since the gap tells the caller exactly which rows matched.
+
+`readonly_fields` is not consulted. It restricts writes and never conceals a value.
+
+Master and secret keys are unaffected: they bypass `field_access` per record, so they
+bypass it here too, and so do super admins. A field nobody hides from you stays fully
+queryable. **Public client keys** (`javascript_key`, `client_key`, `dotnet_key`) are not
+administrative — they ship inside the client, so they do not receive app-user contact
+details through a relation include.
+
+A hidden field name containing a dot reaches into nested data: `profile.ssn` removes
+that key and leaves the rest of `profile`. Without it such a name redacted nothing while
+the query gate still refused the query — a confident refusal over a value that was in
+every response body.
+
+## What each surface does now
+
+| Surface | Behaviour |
+|---|---|
+| `GET /records` with `?where=` / `?order=` | 422 if the query reads a hidden field |
+| `next_cursor` / `prev_cursor` | never built from a hidden field — the ordering is refused first |
+| `GET /search?q=` | a record whose only match is in a hidden field is **not** a match; `total` agrees with the page |
+| `?include=` of a record relation | the related record is filtered by **its own** field ACL (FIX-02D.1) |
+| `?include=` of an `app_users` relation | `name` only for app-user sessions; `email` and `email_verified_at` for dashboard and key principals |
+| Dashboard Inertia page | `data` filtered by the viewing member's field ACL |
+| Dashboard relation picker | `canUserRead` applied, and labels built from filtered data |
+| Devtools `query/explain` | same parser and same query surface, so the same 422 |
+| Realtime | unchanged — already withheld **per record** on a hidden-field query (`BroadcastRealtimeEventJob`), which is more precise than the collection-wide rule |
+
+## Consequences worth knowing before upgrading
+
+- **A query that used to work can now 422.** If one record in a collection hides
+  `salary` from a principal, that principal can no longer sort or filter by `salary`
+  anywhere in the collection. This is the intended trade: the alternative is answering
+  a question about a value they may not read.
+- **Search results can shrink.** A record matching only on redacted text is no longer
+  returned, and `total` reflects that.
+- **An app user resolving an `app_users` relation loses `email`.** `name` is unchanged.
+  Dashboard and server-side principals are unaffected.
+- The 422 names no field value and no record. It does reveal *that* some field is not
+  readable by the caller — far less than the value, and something the caller already
+  learns from the redacted body.
+
+## Two things DATA-01 deliberately did not change
+
+Both are existing contract, recorded here so the decision is explicit rather than
+accidental:
+
+- **Dashboard members still receive a record's `acl`** on the dashboard page.
+  `RecordResource` documents the ACL as management detail for "the record's own creator
+  and the server-side and dashboard principals". Narrowing it is a dashboard-access
+  decision, not a field-confidentiality one.
+- **The relation picker still prints `name <email>`** for app users to any member with
+  `view` on the app, consistent with dashboard principals being treated as
+  administrative for app-user contact details in the API. If app-user PII should be
+  gated behind a capability, that is one decision to take in both places at once.
+
+## For core contributors
+
+Anything that answers a question *about* record data — a filter, a sort, a count, a
+cursor, a search, a label — has to consult `App\Support\Security\FieldVisibility`
+before it runs, not after. Redacting the output afterwards is what left every one of
+the channels above open.
+
+## Dashboard access (DATA-02)
+
+Browsing records in the dashboard requires `records.read`, not merely membership of the
+app. Three surfaces ask the same question through `RecordPolicy::viewAny`:
+
+- the Inertia page `GET /apps/{app}/collections/{collection}/records`
+- `GET /api/apps/{app}/collections/{collection}/records`
+- `GET /api/apps/{app}/search`
+
+The API entries are not redundant. A dashboard browser session authenticates on
+`/api/...` through Sanctum's web guard, so gating the page alone would leave the same
+payload one URL away.
+
+**Compatibility.** A member whose role lacks `records.read` now receives 403 where they
+previously saw the record browser. `viewerDefaults()` and `editorDefaults()` both include
+it, so the built-in viewer, editor and admin roles are unaffected; only a custom role
+that was granted `collections.read` without `records.read` changes behaviour. Grant
+`records.read` to restore access — do not widen anything else.
+
+### Administrative metadata
+
+`acl` and `created_by` are returned to a dashboard viewer only when
+`RecordPolicy::update` passes: the `records.update` capability **and** the record's write
+ACL. Holding the capability across an app says nothing about an owner-scoped record whose
+write side names only its creator, and that record's `field_access` map names other
+principals and the fields withheld from them.
+
+The dashboard's ACL inspector is already conditional on the prop, so a read-only member
+simply does not see the panel. `MoziaRecord.acl` is optional for the same reason.
+
+### Pickers
+
+The app-user relation picker prints `Name (#id)`. The id is what the picker submits; the
+email was decoration, and publishing it made every operator who could open a record page a
+reader of the whole roster's contact details.
+
+**Not closed by DATA-02:** `/apps/{app}/users` and `/apps/{app}/push` still serve the
+app-user roster, email addresses included, to any member of the app. There is no
+`app_users.read` capability in `App\Enums\Permission` to gate them with, so closing them is
+a permission-model decision rather than a fix.

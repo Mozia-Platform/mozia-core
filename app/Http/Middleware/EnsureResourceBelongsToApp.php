@@ -1,0 +1,50 @@
+<?php
+
+namespace App\Http\Middleware;
+
+use Closure;
+use Illuminate\Http\Request;
+use Modules\Apps\app\Models\App;
+use Modules\Collections\app\Models\Collection;
+use Modules\Files\app\Models\File;
+use Modules\Records\app\Models\Record;
+use Symfony\Component\HttpFoundation\Response;
+
+/**
+ * Ensures that route-model-bound resources (collection, record, file)
+ * belong to the resolved {app} in the URL, preventing cross-app leakage.
+ */
+class EnsureResourceBelongsToApp
+{
+    public function handle(Request $request, Closure $next): Response
+    {
+        $app = $request->route('app');
+
+        if (! $app instanceof App) {
+            return $next($request);
+        }
+
+        $collection = $request->route('collection');
+        if ($collection instanceof Collection && $collection->app_id !== $app->id) {
+            abort(404, 'Resource not found.');
+        }
+
+        $record = $request->route('record');
+        if ($record instanceof Record) {
+            if ($record->app_id !== $app->id) {
+                abort(404, 'Resource not found.');
+            }
+
+            if ($collection instanceof Collection && $record->collection_id !== $collection->id) {
+                abort(404, 'Resource not found.');
+            }
+        }
+
+        $file = $request->route('file');
+        if ($file instanceof File && $file->app_id !== $app->id) {
+            abort(404, 'Resource not found.');
+        }
+
+        return $next($request);
+    }
+}

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    DB-COMPAT-02 suites.
+
+    Separate from phpunit.dbcompat.xml because these boot a real Laravel application and
+    run the real migration chain, where DB-COMPAT-01's probes used raw PDO and no
+    application at all. Keeping them apart keeps the distinction the reports depend on:
+    engine characterisation is not application compatibility.
+
+    tests/Compatibility is in no testsuite in phpunit.xml, so `artisan test` never
+    collects any of it.
+-->
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="vendor/autoload.php"
+         colors="true"
+         stopOnError="false"
+         stopOnFailure="false"
+>
+    <testsuites>
+        <testsuite name="FreshInstall">
+            <file>tests/Compatibility/FreshInstallTest.php</file>
+        </testsuite>
+        <testsuite name="AppParity">
+            <file>tests/Compatibility/ApplicationParityTest.php</file>
+        </testsuite>
+        <!--
+            The behavioural detail behind C3/C3b/C3c, run here so it executes on every
+            engine rather than only on the default one. tests/Feature is in no db-compat
+            suite, and tests.yml never sees a PR targeting an integration branch, so
+            these assertions had no four-engine execution at all.
+
+            It is a tests/Feature file, so Pest binds RefreshDatabase to it and the first
+            test migrates the database fresh. That destroys the schema the install report
+            describes, which is why the workflow runs this suite last: after the reports
+            have been written and validated.
+        -->
+        <testsuite name="NumericRegression">
+            <file>tests/Feature/NumericFilteringTest.php</file>
+            <file>tests/Feature/NumericOrderingTest.php</file>
+        </testsuite>
+    </testsuites>
+    <php>
+        <env name="APP_ENV" value="testing" force="true"/>
+    </php>
+</phpunit>

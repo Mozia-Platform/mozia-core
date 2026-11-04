@@ -1,0 +1,12 @@
+{
+    "name": "Files",
+    "alias": "files",
+    "description": "File storage module for Mozia MBaaS",
+    "keywords": ["files", "storage", "upload"],
+    "priority": 4,
+    "providers": [
+        "Modules\\Files\\app\\Providers\\FilesServiceProvider",
+        "Modules\\Files\\app\\Providers\\RouteServiceProvider"
+    ],
+    "files": []
+}

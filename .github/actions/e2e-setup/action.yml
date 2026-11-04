@@ -1,0 +1,83 @@
+name: E2E setup
+description: PHP, Node, object storage, environment file and the pinned Playwright browser.
+
+runs:
+  using: composite
+  steps:
+    - name: Assert public core declares no private dependency
+      shell: bash
+      run: |
+        set -euo pipefail
+        if grep -q 'mozia-platform/mozia-cloud' composer.json composer.lock; then
+          echo "::error::Public core must not require the private mozia-cloud package."
+          exit 1
+        fi
+
+    - uses: shivammathur/setup-php@v2
+      with:
+        php-version: '8.4'
+        tools: composer:v2
+        extensions: pgsql, redis, pcntl, sockets
+
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+        cache: npm
+
+    - name: Install PHP dependencies
+      shell: bash
+      run: composer install --no-interaction --prefer-dist
+
+    - name: Install Node dependencies
+      shell: bash
+      run: npm ci
+
+    # Zenko CloudServer, as in the integration job. MinIO withdrew its community images
+    # and LocalStack now requires a licence token.
+    - name: Start S3-compatible object storage
+      shell: bash
+      run: |
+        set -euo pipefail
+        docker run -d --name mozia-e2e-s3 -p 54566:8000 -e S3BACKEND=mem -e REMOTE_MANAGEMENT_DISABLE=1 -e SCALITY_ACCESS_KEY_ID=integration -e SCALITY_SECRET_ACCESS_KEY=integration zenko/cloudserver:latest-7.70.10
+        for i in $(seq 1 60); do
+          if curl -s -o /dev/null -m 3 http://127.0.0.1:54566/ 2>/dev/null; then
+            echo "S3 endpoint is serving"
+            exit 0
+          fi
+          sleep 2
+        done
+        echo "::error::Object storage did not become reachable within 120s"
+        docker logs mozia-e2e-s3 || true
+        exit 1
+
+    - name: Prepare the integration environment file
+      shell: bash
+      run: |
+        set -euo pipefail
+        cp .env.integration.example .env.integration
+        php -r '
+          $f = ".env.integration";
+          $e = file_get_contents($f);
+          $e = preg_replace("/^DB_USERNAME=.*$/m", "DB_USERNAME=mozia", $e);
+          $e = preg_replace("/^DB_PASSWORD=.*$/m", "DB_PASSWORD=secret", $e);
+          file_put_contents($f, $e);
+        '
+
+    # Installed fresh every run, at the browser build the pinned Playwright version
+    # ships with. No cache: a cached browser is how a pinned version quietly stops being
+    # the version under test.
+    # Installed here rather than declared in package.json: adding it there rewrote
+    # package-lock.json in a way `npm ci` could not install on this runner, because
+    # optional peer dependencies resolve differently under a different npm. `--no-save`
+    # keeps the lockfile every other job depends on untouched. The version is still
+    # pinned exactly, and the browser is installed fresh with no cache -- a cached
+    # browser is how a pinned version quietly stops being the version under test.
+    - name: Install the pinned Playwright and its browser
+      shell: bash
+      run: |
+        set -euo pipefail
+        npm install --no-save --no-audit --no-fund "@playwright/test@${PLAYWRIGHT_VERSION}"
+        npx playwright --version
+        npx playwright install --with-deps chromium
+      env:
+        PLAYWRIGHT_VERSION: '1.49.1'

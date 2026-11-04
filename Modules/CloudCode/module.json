@@ -1,0 +1,11 @@
+{
+    "name": "CloudCode",
+    "alias": "cloudcode",
+    "description": "Cloud Code (BeforeSave/AfterSave hooks, jobs, events) module for Mozia MBaaS",
+    "keywords": ["cloud-code", "hooks", "triggers", "jobs"],
+    "priority": 7,
+    "providers": [
+        "Modules\\CloudCode\\app\\Providers\\CloudCodeServiceProvider"
+    ],
+    "files": []
+}

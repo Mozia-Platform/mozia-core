@@ -1,0 +1,95 @@
+<?php
+
+return [
+
+    'plugins' => [
+        'path' => base_path('plugins'),
+
+        'enabled' => [
+            \Plugins\Search\SearchPlugin::class,
+            \Plugins\RateLimit\RateLimitPlugin::class,
+            \Plugins\Analytics\AnalyticsPlugin::class,
+            \Plugins\Payments\PaymentsPlugin::class,
+        ],
+    ],
+
+    'push' => [
+        'fcm' => [
+            'server_key' => env('MOZIA_FCM_SERVER_KEY'),
+        ],
+
+        'apns' => [
+            'team_id' => env('MOZIA_APNS_TEAM_ID'),
+            'key_id' => env('MOZIA_APNS_KEY_ID'),
+            'bundle_id' => env('MOZIA_APNS_BUNDLE_ID'),
+            'sandbox' => env('MOZIA_APNS_SANDBOX', true),
+        ],
+    ],
+
+    'cloud_code' => [
+        'default_timeout' => 30,
+        'default_memory_limit' => 128,
+        'max_timeout' => 300,
+        'max_memory_limit' => 512,
+    ],
+
+    'devtools' => [
+        'enabled' => (bool) env('MOZIA_DEVTOOLS_ENABLED', false),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Search
+    |--------------------------------------------------------------------------
+    |
+    | The record ACL is applied after the SQL count, so an exact result total means
+    | scanning every match. Above this many matches the endpoint reports a null total
+    | rather than a count that includes records the caller may not read.
+    |
+    */
+    'search' => [
+        'max_exact_total' => env('MOZIA_SEARCH_MAX_EXACT_TOTAL', 1000),
+    ],
+
+    'realtime' => [
+        /*
+         * Whether this deployment claims realtime.
+         *
+         * null (the default) means "derive it": realtime is served when the broadcast
+         * connection can actually reach a client, and refused with a clear reason when
+         * it cannot. Set it to true on a deployment that is supposed to have realtime --
+         * `php artisan mozia:deployment-check` then fails if the transport is missing,
+         * rather than letting every client subscribe to silence. Set it to false to
+         * state plainly that this install does not do realtime, which is the right
+         * answer for shared hosting.
+         */
+        'enabled' => env('MOZIA_REALTIME_ENABLED') === null
+            ? null
+            : filter_var(env('MOZIA_REALTIME_ENABLED'), FILTER_VALIDATE_BOOL),
+
+        'max_payload_bytes' => (int) env('MOZIA_REALTIME_MAX_PAYLOAD_BYTES', 102400), // 100KB
+        'event_dedup_ttl' => (int) env('MOZIA_REALTIME_EVENT_DEDUP_TTL', 5), // seconds
+        'max_subscriptions_per_connection' => (int) env('MOZIA_REALTIME_MAX_SUBSCRIPTIONS_PER_CONNECTION', 50),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Hosted Mode
+    |--------------------------------------------------------------------------
+    |
+    | Set MOZIA_HOSTED=true for the multi-tenant hosted distribution. In hosted
+    | mode the application refuses to boot unless the private cloud package is
+    | installed and providing real quota enforcement and billing, so a build
+    | that silently lost the private package fails closed instead of serving
+    | tenants with no quota ceiling.
+    |
+    */
+
+    'hosted' => (bool) env('MOZIA_HOSTED', false),
+
+    'rate_limit' => [
+        'sdk_requests_per_minute' => (int) env('MOZIA_RATE_LIMIT_SDK_REQUESTS', 120),
+        'key_prefix' => 'mozia:rate',
+    ],
+
+];

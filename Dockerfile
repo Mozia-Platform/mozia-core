@@ -1,0 +1,145 @@
+# Mozia — Production Dockerfile
+# Multi-stage build for Laravel web, queue, and scheduler processes.
+# Reverb is intentionally not bundled here; operate it as a separate service.
+
+FROM composer:2.8 AS builder
+
+WORKDIR /app
+
+# Install system deps for composer.
+#
+# The composer official images are Alpine-based, so apt-get does not exist here and this
+# stage exited 127 ("not found") on its first instruction -- the image could never be
+# built at all. git and unzip are what --prefer-dist needs for VCS sources and archives.
+RUN apk add --no-cache git unzip
+
+COPY composer.json composer.lock ./
+RUN composer install --no-dev --no-scripts --no-autoloader --prefer-dist
+
+COPY . .
+
+# `composer dump-autoload` fires Laravel's post-autoload-dump script, which runs
+# `artisan package:discover`. That refuses with "Please provide a valid cache path."
+# unless these directories exist and are writable, so the build failed here.
+RUN mkdir -p bootstrap/cache \
+        storage/framework/cache/data \
+        storage/framework/sessions \
+        storage/framework/views \
+        storage/logs \
+    && chmod -R 0777 bootstrap/cache storage \
+    && composer dump-autoload --optimize
+
+# Frontend stage.
+#
+# Derived from the builder, not from a plain node image, because `npm run build` cannot
+# run without PHP: @laravel/vite-plugin-wayfinder shells out to
+# `php artisan wayfinder:generate --with-form` during the Vite build. A node-only stage
+# answers "/bin/sh: php: not found" after transforming 0 modules. It also needs vendor/,
+# because artisan has to boot to enumerate the routes.
+#
+# Node lives only in this stage. The runtime image below copies the built assets out and
+# never installs a JavaScript toolchain.
+FROM builder AS frontend
+
+RUN apk add --no-cache nodejs npm
+
+# `npm ci` installs exactly what package-lock.json pins, and fails if the lockfile and
+# package.json disagree -- so the asset build is reproducible rather than "whatever npm
+# resolved today".
+RUN npm ci
+
+RUN set -e; \
+    npm run build; \
+    if [ ! -f public/build/manifest.json ]; then \
+        echo "FAIL: the Vite build produced no manifest" >&2; exit 1; \
+    fi
+
+# Production stage
+FROM php:8.3-fpm-alpine
+
+# The -dev packages carry the headers AND pull in the shared libraries the extensions
+# link against. Deleting the -dev list therefore also deleted libpq, libzip, icu-libs and
+# oniguruma, because nothing else held a reference to them. The extensions compiled and
+# then failed to LOAD:
+#
+#   PHP Warning: Unable to load dynamic library 'pdo_pgsql' ...
+#   Error loading shared library libpq.so.5: No such file or directory
+#
+# which surfaces at the first database query, not at build time. The runtime libraries are
+# installed in their own right; only the headers go into the virtual package that is
+# deleted.
+RUN apk add --no-cache \
+    nginx \
+    supervisor \
+    libpq \
+    libzip \
+    icu-libs \
+    oniguruma \
+    && apk add --no-cache --virtual .build-deps \
+        postgresql-dev \
+        libzip-dev \
+        icu-dev \
+        oniguruma-dev \
+    && docker-php-ext-configure pgsql -with-pgsql=/usr/local \
+    && docker-php-ext-install -j$(nproc) \
+        pdo_pgsql \
+        pgsql \
+        mbstring \
+        zip \
+        intl \
+        opcache \
+        pcntl \
+        bcmath \
+    && apk del .build-deps \
+    && php -v 2>&1 | grep -qi 'unable to load' \
+        && (echo "FAIL: an extension does not load" >&2; php -v; exit 1) || true
+
+# Redis extension
+RUN apk add --no-cache $PHPIZE_DEPS \
+    && pecl install redis \
+    && docker-php-ext-enable redis \
+    && apk del $PHPIZE_DEPS
+
+# PHP config
+RUN mv "$PHP_INI_DIR/php.ini-production" "$PHP_INI_DIR/php.ini"
+COPY docker/php.ini /usr/local/etc/php/conf.d/99-mozia.ini
+
+# Nginx config
+COPY docker/nginx.conf /etc/nginx/http.d/default.conf
+
+# Supervisor
+COPY docker/supervisor.conf /etc/supervisor/conf.d/supervisord.conf
+
+WORKDIR /var/www/html
+
+COPY --from=builder /app /var/www/html
+
+# Only the compiled assets cross over: no node_modules, no npm, no Node runtime.
+COPY --from=frontend /app/public/build /var/www/html/public/build
+
+# A dashboard that cannot render is not a working image. Fail the build here rather than
+# serving "Vite manifest not found" to the first person who opens a page.
+# Written with explicit `if`/`exit`, not `cmd || (echo; exit 1)`. In a chain the latter
+# happens to propagate, but inside a loop `exit` leaves only the subshell and the check
+# silently passes -- a mistake already found once in this repository's tooling.
+RUN set -e; \
+    if [ ! -f /var/www/html/public/build/manifest.json ]; then \
+        echo "FAIL: the Vite manifest is missing from the runtime image" >&2; exit 1; \
+    fi; \
+    if command -v node >/dev/null 2>&1; then \
+        echo "FAIL: Node leaked into the production runtime" >&2; exit 1; \
+    fi; \
+    if command -v npm >/dev/null 2>&1; then \
+        echo "FAIL: npm leaked into the production runtime" >&2; exit 1; \
+    fi; \
+    if [ -d /var/www/html/node_modules ]; then \
+        echo "FAIL: node_modules leaked into the production runtime" >&2; exit 1; \
+    fi; \
+    echo "runtime image carries built assets and no JavaScript toolchain"
+
+RUN chown -R www-data:www-data /var/www/html \
+    && chmod -R 755 /var/www/html/storage /var/www/html/bootstrap/cache
+
+EXPOSE 80
+
+CMD ["/usr/bin/supervisord", "-c", "/etc/supervisor/conf.d/supervisord.conf"]

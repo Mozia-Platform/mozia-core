@@ -1,0 +1,95 @@
+<?php
+
+namespace Modules\Analytics\app\Services;
+
+use Illuminate\Support\Facades\DB;
+use Modules\Analytics\app\Models\Analytic;
+use Modules\Apps\app\Models\App;
+
+class AnalyticsService
+{
+    /**
+     * List paginated analytics for an app with optional event filter.
+     *
+     * @return array{items: \Illuminate\Database\Eloquent\Collection, total: int}
+     */
+    public function listForApp(App $app, int $limit = 20, int $skip = 0, ?string $event = null): array
+    {
+        $query = Analytic::query()
+            ->where('app_id', $app->id);
+
+        if ($event) {
+            $query->where('event', $event);
+        }
+
+        $total = $query->count();
+
+        $items = (clone $query)
+            ->latest()
+            ->skip($skip)
+            ->take($limit)
+            ->get();
+
+        return ['items' => $items, 'total' => $total];
+    }
+
+    /**
+     * Track an analytics event for an app.
+     *
+     * @param  array{event: string, payload?: array<string, mixed>}  $data
+     */
+    public function track(App $app, array $data): Analytic
+    {
+        return Analytic::query()->create([
+            'app_id' => $app->id,
+            'event' => $data['event'],
+            'payload' => $data['payload'] ?? null,
+        ]);
+    }
+
+    /**
+     * Get event counts grouped by event name for an app.
+     *
+     * @return array<string, int>
+     */
+    public function getEventCounts(App $app): array
+    {
+        return Analytic::query()
+            ->where('app_id', $app->id)
+            ->selectRaw('event, count(*) as count')
+            ->groupBy('event')
+            ->pluck('count', 'event')
+            ->toArray();
+    }
+
+    /**
+     * Get event counts grouped by day for the last N days.
+     *
+     * @return array<string, int> Date string (Y-m-d) => count
+     */
+    public function getEventsOverTime(App $app, int $days = 7): array
+    {
+        $since = now()->subDays($days)->startOfDay();
+
+        $dateExpr = DB::getDriverName() === 'pgsql'
+            ? 'created_at::date'
+            : 'DATE(created_at)';
+
+        $results = Analytic::query()
+            ->where('app_id', $app->id)
+            ->where('created_at', '>=', $since)
+            ->selectRaw("{$dateExpr} as date, count(*) as count")
+            ->groupBy('date')
+            ->orderBy('date')
+            ->pluck('count', 'date')
+            ->toArray();
+
+        $filled = [];
+        for ($i = $days - 1; $i >= 0; $i--) {
+            $date = now()->subDays($i)->format('Y-m-d');
+            $filled[$date] = $results[$date] ?? 0;
+        }
+
+        return $filled;
+    }
+}

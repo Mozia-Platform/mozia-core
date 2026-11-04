@@ -1,0 +1,395 @@
+<?php
+
+namespace Modules\Records\app\Services;
+
+use App\Contracts\QuotaServiceInterface;
+use App\Contracts\QuotaUsageTrackerInterface;
+use App\Events\RecordCreated;
+use App\Events\RecordDeleted;
+use App\Events\RecordUpdated;
+use App\Exceptions\CloudCode\CloudCodeDisabledException;
+use App\Exceptions\QuotaExceededException;
+use App\Models\CloudHook;
+use App\Models\User;
+use App\Services\CloudCode\HookExecutor;
+use App\Support\AppContext;
+use App\Support\PrincipalDTO;
+use App\Support\Query\QueryDTO;
+use App\Support\Schema\RecordRelationResolver;
+use App\Support\Schema\RecordSchemaValidator;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Support\Facades\DB;
+use Modules\Apps\app\Models\App;
+use Modules\Collections\app\Models\Collection;
+use Modules\Records\app\Models\Record;
+use Modules\Records\app\Repositories\RecordRepository;
+
+class RecordService
+{
+    public function __construct(
+        protected RecordRepository $repository,
+        protected RecordSchemaValidator $schemaValidator,
+        protected RecordRelationResolver $relationResolver,
+        protected HookExecutor $hookExecutor,
+        protected QuotaUsageTrackerInterface $usageTracker,
+        protected QuotaServiceInterface $quotaService,
+    ) {}
+
+    /**
+     * Query records for a collection using the Parse-style query engine.
+     *
+     * @return array{items: EloquentCollection, total: int}
+     */
+    public function query(Collection $collection, QueryDTO $queryDTO): array
+    {
+        return $this->repository->query($collection, $queryDTO);
+    }
+
+    /**
+     * List records for a collection (simple list, no cursor).
+     *
+     * @return array{items: EloquentCollection, total: int}
+     */
+    public function listForCollection(Collection $collection, int $limit = 25): array
+    {
+        $queryDTO = new QueryDTO(
+            conditions: [],
+            orders: [['field' => 'created_at', 'direction' => 'desc']],
+            limit: $limit,
+            skip: 0,
+        );
+
+        return $this->repository->query($collection, $queryDTO);
+    }
+
+    /**
+     * Filter records by ACL for a principal or dashboard user.
+     * Preserves cursor pagination metadata when present.
+     *
+     * PrincipalDTO (API key / session token): master key → full access; app user → ACL by user_id; key → public only.
+     * User (dashboard): uses canUserRead (roles, users, owner).
+     *
+     * @param  array{items: EloquentCollection, total: int, next_cursor?: string|null, prev_cursor?: string|null}  $result
+     * @return array{items: EloquentCollection, total: int, next_cursor?: string|null, prev_cursor?: string|null}
+     */
+    public function filterByAcl(array $result, ?User $user, App $app, ?PrincipalDTO $principal = null): array
+    {
+        if ($user !== null) {
+            $filtered = $result['items']->filter(fn (Record $record) => $record->canUserRead($user, $app));
+
+            return $this->buildFilteredResult($result, $filtered);
+        }
+
+        if ($principal !== null) {
+            if ($principal->isMasterKey) {
+                return $result;
+            }
+
+            if ($principal->isAppUser()) {
+                $filtered = $result['items']->filter(fn (Record $record) => $record->canPrincipalRead($principal, $app));
+
+                return $this->buildFilteredResult($result, $filtered);
+            }
+
+            if ($principal->isKey()) {
+                $filtered = $result['items']->filter(function (Record $record): bool {
+                    $acl = $record->acl;
+
+                    return empty($acl) || ! isset($acl['read']);
+                });
+
+                return $this->buildFilteredResult($result, $filtered);
+            }
+
+            if ($principal->isDashboardUser()) {
+                $dashboardUser = User::find($principal->dashboardUserId);
+                if ($dashboardUser) {
+                    $filtered = $result['items']->filter(fn (Record $record) => $record->canUserRead($dashboardUser, $app));
+
+                    return $this->buildFilteredResult($result, $filtered);
+                }
+            }
+        }
+
+        $filtered = $result['items']->filter(function (Record $record): bool {
+            $acl = $record->acl;
+
+            return empty($acl) || ! isset($acl['read']);
+        });
+
+        return $this->buildFilteredResult($result, $filtered);
+    }
+
+    /**
+     * @return array{items: EloquentCollection, total?: int|null, next_cursor?: string|null, prev_cursor?: string|null}
+     */
+    protected function buildFilteredResult(array $original, EloquentCollection $filtered): array
+    {
+        $out = [
+            'items' => $filtered->values(),
+        ];
+        if (array_key_exists('total', $original) && $original['total'] !== null) {
+            $out['total'] = $filtered->count();
+        }
+
+        if (array_key_exists('next_cursor', $original)) {
+            $out['next_cursor'] = $original['next_cursor'];
+        }
+        if (array_key_exists('prev_cursor', $original)) {
+            $out['prev_cursor'] = $original['prev_cursor'];
+        }
+
+        return $out;
+    }
+
+    /**
+     * Create a new record.
+     *
+     * @param  array{data: array<string, mixed>, acl?: array<string, mixed>}  $input
+     */
+    public function create(
+        App $app,
+        Collection $collection,
+        array $input,
+        ?AppContext $context = null,
+        ?PrincipalDTO $principal = null,
+    ): Record {
+        $this->schemaValidator->validateForCreate($input['data'], $collection);
+
+        $createdBy = $principal?->isAppUser() ? $principal->appUserId : null;
+        $acl = $input['acl'] ?? null;
+
+        // A record created by an app user with no explicit ACL is owner-scoped. An absent
+        // ACL reads as public, so inheriting it here would publish every record the moment
+        // app users could write at all.
+        if ($createdBy !== null && ($acl === null || $acl === [])) {
+            $acl = [
+                'read' => ['app_users' => [$createdBy]],
+                'write' => ['app_users' => [$createdBy]],
+            ];
+        }
+
+        $this->assertNoActiveHooks($app, $collection, [
+            CloudHook::EVENT_BEFORE_SAVE,
+            CloudHook::EVENT_AFTER_SAVE,
+        ]);
+
+        $record = DB::transaction(function () use ($app, $collection, $input, $context, $acl, $createdBy): Record {
+            // Inside the transaction, before the insert. The quota used to be asked by
+            // middleware and answered from a cached count, which left a window the width
+            // of a request: eight concurrent creates each read a total that did not yet
+            // include the other seven, and all eight were admitted. This re-asks under a
+            // per-app lock, so the second caller waits and then counts the first
+            // caller's row.
+            $denial = $this->quotaService->guardRecordCreation($app);
+
+            if ($denial !== null) {
+                throw new QuotaExceededException(
+                    $denial['metric'],
+                    $denial['limit'],
+                    $denial['current'],
+                );
+            }
+
+            $data = $this->hookExecutor->execute(
+                $app, $collection, CloudHook::EVENT_BEFORE_SAVE, $input['data'], $context,
+            );
+
+            $record = $this->repository->create([
+                'app_id' => $app->id,
+                'collection_id' => $collection->id,
+                'data' => $data,
+                'acl' => $acl,
+                'created_by' => $createdBy,
+            ]);
+
+            $this->hookExecutor->execute(
+                $app, $collection, CloudHook::EVENT_AFTER_SAVE, $record->data ?? [], $context,
+            );
+
+            return $record;
+        });
+
+        $this->usageTracker->incrementRecordWriteCount($app);
+
+        event(new RecordCreated($app, $record));
+
+        return $record;
+    }
+
+    /**
+     * Update a record's data, respecting readonly fields for the user.
+     *
+     * @param  array{data?: array<string, mixed>, acl?: array<string, mixed>}  $input
+     */
+    public function update(
+        Record $record,
+        array $input,
+        ?User $user = null,
+        ?App $app = null,
+        ?Collection $collection = null,
+        ?PrincipalDTO $principal = null,
+    ): Record {
+        $previousRecordSnapshot = [
+            'id' => $record->id,
+            'collection_id' => $record->collection_id,
+            'data' => $record->data ?? [],
+            'acl' => $record->acl,
+            'created_at' => $record->created_at?->toISOString(),
+            'updated_at' => $record->updated_at?->toISOString(),
+        ];
+        $updateData = [];
+
+        if (isset($input['data'])) {
+            $effectiveCollection = $collection ?? $record->collection;
+
+            if ($effectiveCollection) {
+                $this->schemaValidator->validateForUpdate($input['data'], $effectiveCollection);
+            }
+
+            $newData = $input['data'];
+
+            // Enforce read-only fields: strip protected fields from the update
+            $readonlyFields = [];
+
+            if ($user && $app) {
+                $readonlyFields = $record->getReadonlyFieldsForUser($user, $app);
+            } elseif ($principal && $app) {
+                $readonlyFields = $record->getReadonlyFieldsForPrincipal($principal, $app);
+            }
+
+            foreach ($readonlyFields as $field) {
+                unset($newData[$field]);
+            }
+
+            // Merge with existing data
+            $updateData['data'] = array_merge($record->data ?? [], $newData);
+        }
+
+        if (array_key_exists('acl', $input)) {
+            $updateData['acl'] = $input['acl'];
+        }
+
+        // The record's own columns are authoritative for the guard tuple; the caller-supplied
+        // $app / $collection are only a fallback for callers that already loaded them.
+        $hookApp = $record->app ?? $app;
+        $hookCollection = $record->collection ?? $collection;
+
+        $saveEvents = [CloudHook::EVENT_BEFORE_SAVE, CloudHook::EVENT_AFTER_SAVE];
+
+        if ($hookApp && $hookCollection) {
+            $this->assertNoActiveHooks($hookApp, $hookCollection, $saveEvents);
+        }
+
+        $record = DB::transaction(function () use ($record, $updateData, $hookApp, $hookCollection, $saveEvents): Record {
+            // Re-checked inside the transaction, before the write, so a hook activated after the
+            // pre-flight check neither persists a row nor leaves the caller's model mutated.
+            if ($hookApp && $hookCollection) {
+                $this->assertNoActiveHooks($hookApp, $hookCollection, $saveEvents);
+            }
+
+            return $this->repository->update($record, $updateData);
+        });
+
+        if ($app) {
+            event(new RecordUpdated($app, $record, $previousRecordSnapshot));
+        }
+
+        return $record;
+    }
+
+    /**
+     * Delete a record.
+     */
+    public function delete(Record $record, ?AppContext $context = null): bool
+    {
+        $app = $record->app;
+        $collection = $record->collection;
+
+        if ($app && $collection) {
+            $this->assertNoActiveHooks($app, $collection, [
+                CloudHook::EVENT_BEFORE_DELETE,
+                CloudHook::EVENT_AFTER_DELETE,
+            ]);
+        }
+
+        $result = DB::transaction(function () use ($record, $app, $collection, $context): bool {
+            if ($app && $collection) {
+                $this->hookExecutor->execute(
+                    $app, $collection, CloudHook::EVENT_BEFORE_DELETE, $record->data ?? [], $context,
+                );
+            }
+
+            $result = $this->repository->delete($record);
+
+            if ($result && $app && $collection) {
+                $this->hookExecutor->execute(
+                    $app, $collection, CloudHook::EVENT_AFTER_DELETE, $record->data ?? [], $context,
+                );
+            }
+
+            return $result;
+        });
+
+        if ($result && $app) {
+            event(new RecordDeleted($app, $record));
+        }
+
+        return $result;
+    }
+
+    /**
+     * Cloud Code execution is disabled platform-wide, so an active hook of any of the
+     * given event types cannot run. Fail the whole operation here — before any write,
+     * event or usage increment — rather than after one, which left the caller with an
+     * error for a mutation that had already happened and been billed.
+     *
+     * Callers run this once before the transaction and once inside it, before the write.
+     * That narrows, but does not close, the window in which a hook is activated
+     * concurrently: a hook committed between the in-transaction check and our COMMIT is
+     * still missed under READ COMMITTED. Closing it entirely would require locking
+     * `cloud_hooks`, which is not worth the cost — the outcome is a write that committed
+     * marginally before the hook went live.
+     *
+     * @param  array<int, string>  $eventTypes
+     *
+     * @throws \App\Exceptions\CloudCode\CloudCodeDisabledException
+     */
+    protected function assertNoActiveHooks(App $app, Collection $collection, array $eventTypes): void
+    {
+        if ($this->hookExecutor->hasAnyHooks($app->id, $collection->id, $eventTypes)) {
+            throw new CloudCodeDisabledException;
+        }
+    }
+
+    /**
+     * @param  array<int, string>  $includes
+     */
+    public function attachIncludedRelations(
+        EloquentCollection $records,
+        Collection $collection,
+        array $includes,
+        ?User $user,
+        App $app,
+        ?PrincipalDTO $principal = null,
+    ): EloquentCollection {
+        if ($records->isEmpty() || $includes === []) {
+            return $records;
+        }
+
+        $resolved = $this->relationResolver->resolveForRecords(
+            $collection,
+            $records,
+            $includes,
+            $user,
+            $app,
+            $principal,
+        );
+
+        foreach ($records as $record) {
+            $record->setAttribute('included_relations', $resolved[$record->id] ?? null);
+        }
+
+        return $records;
+    }
+}

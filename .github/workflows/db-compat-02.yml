@@ -1,0 +1,327 @@
+name: Multi-database application compatibility
+
+# DB-COMPAT-02.
+#
+# DB-COMPAT-01 characterised the engines with raw SQL. It could not say whether Mozia runs
+# on them, because it never booted the application or ran a migration. This does both.
+#
+# Four job classes, kept strictly apart because conflating them is how a green run gets
+# quoted as compatibility:
+#
+#   1. fresh-install   -- does the real migration chain install?           MANDATORY
+#   2. app-parity      -- does Mozia's own query path meet the contract?   INFORMATIONAL
+#   3. security-parity -- do ACL and DATA-01 hold on this engine?          MANDATORY
+#   4. (characterisation lives in db-compat.yml and is not repeated here)
+#
+# app-parity is informational ONLY during discovery, and only for assertion failures. A
+# crash, an unexpected SQL error, a missing result summary or an infrastructure fault is
+# never an expected semantic difference and fails the job. Security parity is never
+# informational: an engine that cannot enforce the ACL is not a candidate at any stage.
+#
+# Dependent jobs are skipped, not faked. Where the install fails, parity is BLOCKED --
+# building an artificial schema would let us claim compatibility Mozia does not have.
+
+on:
+  pull_request:
+    branches: [develop, staging, main, 'phase-0/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: db-compat-02-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compatibility:
+    name: ${{ matrix.label }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: PostgreSQL 16 (reference)
+            image: postgres:16-alpine
+            driver: pgsql
+            dialect: pgsql
+            port: 5432
+            health: pg_isready
+          - label: MySQL 8.4 LTS
+            image: mysql:8.4
+            driver: mysql
+            dialect: mysql
+            port: 3306
+            health: mysqladmin ping -h 127.0.0.1
+          - label: MariaDB 10.11 LTS
+            image: mariadb:10.11
+            driver: mysql
+            dialect: mariadb
+            port: 3306
+            health: healthcheck.sh --connect --innodb_initialized
+          - label: MariaDB 11.4 LTS
+            image: mariadb:11.4
+            driver: mysql
+            dialect: mariadb
+            port: 3306
+            health: healthcheck.sh --connect --innodb_initialized
+
+    env:
+      APP_ENV: testing
+      APP_DEBUG: false
+      DB_CONNECTION: ${{ matrix.driver }}
+      DB_EXPECT_DIALECT: ${{ matrix.dialect }}
+      DB_HOST: 127.0.0.1
+      DB_PORT: ${{ matrix.port }}
+      # Bootstrap database only. The real target is created per job below with a unique
+      # name and overwritten into GITHUB_ENV, because the safety interlock requires a
+      # per-run token rather than a name anyone could already be using.
+      DB_DATABASE: dbcompat_bootstrap
+      DB_USERNAME: compat
+      DB_PASSWORD: secret
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      DB_COMPAT_REPORT_DIR: ${{ github.workspace }}/db-compat-02-report
+
+    services:
+      db:
+        image: ${{ matrix.image }}
+        env:
+          POSTGRES_DB: dbcompat_bootstrap
+          POSTGRES_USER: compat
+          POSTGRES_PASSWORD: secret
+          MYSQL_DATABASE: dbcompat_bootstrap
+          MYSQL_USER: compat
+          MYSQL_PASSWORD: secret
+          MYSQL_ROOT_PASSWORD: rootsecret
+          MARIADB_DATABASE: dbcompat_bootstrap
+          MARIADB_USER: compat
+          MARIADB_PASSWORD: secret
+          MARIADB_ROOT_PASSWORD: rootsecret
+        ports:
+          - ${{ matrix.port }}:${{ matrix.port }}
+        options: >-
+          --health-cmd="${{ matrix.health }}"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=15
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: pdo, pdo_pgsql, pdo_mysql
+          coverage: none
+
+      - run: composer install --no-interaction --no-progress --prefer-dist
+
+      - name: Prepare environment
+        run: |
+          cp .env.example .env
+          php artisan key:generate
+
+      # A uniquely named, empty database for this job alone. The token is derived from the
+      # run and job index, so it cannot collide with another run, another engine in this
+      # matrix, or any database that already exists on a developer machine. The suite
+      # refuses to run without it.
+      - name: Create the disposable database
+        env:
+          PGPASSWORD: secret
+          MYSQL_PWD: rootsecret
+        run: |
+          set -euo pipefail
+          TOKEN="run${{ github.run_id }}x${{ strategy.job-index }}"
+          DBNAME="dbcompat_${TOKEN}"
+          echo "disposable token    = ${TOKEN}"
+          echo "disposable database = ${DBNAME}"
+
+          if [ "${{ matrix.driver }}" = "pgsql" ]; then
+            psql -h 127.0.0.1 -U compat -d dbcompat_bootstrap -c "CREATE DATABASE ${DBNAME};"
+          else
+            mysql -h 127.0.0.1 -P ${{ matrix.port }} -u root -e "CREATE DATABASE ${DBNAME}; GRANT ALL ON ${DBNAME}.* TO 'compat'@'%'; FLUSH PRIVILEGES;"
+          fi
+
+          echo "DB_DATABASE=${DBNAME}" >> "$GITHUB_ENV"
+          echo "DB_DISPOSABLE_TOKEN=${TOKEN}" >> "$GITHUB_ENV"
+
+      # Confirm the target from BOTH sides before anything destructive runs: what Laravel
+      # resolved, and what the server itself reports. The suite asserts this too; failing
+      # here first makes a misconfiguration legible instead of arriving as a test error.
+      - name: Verify the destructive-test target
+        run: |
+          set -euo pipefail
+          php artisan tinker --execute='
+            $c = DB::connection();
+            $actual = $c->getDriverName() === "pgsql"
+              ? $c->scalar("SELECT current_database()")
+              : $c->scalar("SELECT DATABASE()");
+            printf("laravel_resolved = %s%nserver_reports   = %s%ntoken            = %s%n",
+              $c->getDatabaseName(), $actual, getenv("DB_DISPOSABLE_TOKEN"));
+            if ($c->getDatabaseName() !== $actual || !str_contains((string) $actual, (string) getenv("DB_DISPOSABLE_TOKEN"))) {
+              fwrite(STDERR, "::error title=Infrastructure::destructive-test target could not be confirmed from both sides\n");
+              exit(1);
+            }
+          '
+
+      # 1. FRESH INSTALL -- mandatory. An engine Mozia cannot install on is not a
+      # candidate, whatever its semantics turn out to be.
+      - name: Fresh install
+        id: install
+        run: |
+          set -euo pipefail
+          vendor/bin/pest -c phpunit.dbcompat2.xml --testsuite FreshInstall --colors=always
+
+      # 2. APPLICATION PARITY -- informational during discovery, for ASSERTION failures
+      # only. Classified in the next step; a crash is not a semantic difference.
+      - name: Application query parity (discovery -- assertion mismatches are informational)
+        id: parity
+        if: steps.install.outcome == 'success'
+        continue-on-error: true
+        env:
+          DB_COMPAT_GROUP: contract
+          DB_COMPAT_JOB_ID: ${{ github.run_id }}x${{ strategy.job-index }}
+        run: |
+          set -o pipefail
+          vendor/bin/pest -c phpunit.dbcompat2.xml --testsuite AppParity --colors=never \
+            --group contract 2>&1 | tee parity-output.txt
+          echo "exit_code=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+
+      # With continue-on-error the step conclusion is always success, so the real result
+      # is read from `outcome` and from the output. Trusting the conclusion is how a crash
+      # gets filed as an expected difference.
+      - name: Classify parity result
+        if: always() && steps.install.outcome == 'success'
+        env:
+          PARITY_OUTCOME: ${{ steps.parity.outcome }}
+          PARITY_EXIT: ${{ steps.parity.outputs.exit_code }}
+        run: |
+          set -euo pipefail
+          echo "step outcome = ${PARITY_OUTCOME} (conclusion is masked by continue-on-error)"
+          if [ ! -s parity-output.txt ]; then
+            echo "::error title=Harness::parity produced no output on ${{ matrix.label }}. Crash, not a semantic mismatch."
+            exit 1
+          fi
+          if ! grep -qE '^\s*Tests:' parity-output.txt; then
+            echo "::error title=Harness::parity never reached a result summary on ${{ matrix.label }}. Crash, not a semantic mismatch."
+            sed -n '1,40p' parity-output.txt; exit 1
+          fi
+          if grep -q 'INFRASTRUCTURE:' parity-output.txt; then
+            echo "::error title=Infrastructure::parity hit an infrastructure fault on ${{ matrix.label }}."
+            grep -m3 'INFRASTRUCTURE:' parity-output.txt; exit 1
+          fi
+          echo "::notice title=Parity::$(grep -E '^\s*Tests:' parity-output.txt | tail -1 | sed 's/^[[:space:]]*//') on ${{ matrix.label }}. Discovery only -- NOT a certification."
+
+      # 3. SECURITY PARITY -- never informational. An engine that cannot enforce the
+      # record ACL, principal separation or DATA-01 is rejected outright, regardless of
+      # how the query-semantics contract resolves.
+      - name: Security parity (mandatory)
+        if: steps.install.outcome == 'success'
+        env:
+          DB_COMPAT_GROUP: security
+          DB_COMPAT_JOB_ID: ${{ github.run_id }}x${{ strategy.job-index }}
+        run: |
+          set -euo pipefail
+          vendor/bin/pest -c phpunit.dbcompat2.xml --testsuite AppParity --colors=always \
+            --group security \
+            || { echo "::error title=Security::ACL or DATA-01 parity FAILED on ${{ matrix.label }}. This is never informational."; exit 1; }
+
+      # A missing report is not a pass. Both groups must have written one, and the
+      # contract report must actually carry the numeric findings -- the dialect-only
+      # filename previously let one group overwrite the other, leaving nulls where C3 and
+      # C3b should have been while the run still looked green.
+      - name: Validate the machine-readable reports
+        if: always() && steps.install.outcome == 'success'
+        run: |
+          set -euo pipefail
+          dir="${DB_COMPAT_REPORT_DIR}"
+          ls -1 "$dir" || true
+
+          for group in contract security; do
+            f=$(ls "$dir"/app-parity-${{ matrix.dialect }}-${group}-*.json 2>/dev/null | head -1 || true)
+            if [ -z "${f}" ]; then
+              echo "::error title=Harness::no ${group} parity report on ${{ matrix.label }}. A missing result is not a pass."
+              exit 1
+            fi
+            echo "${group} report: ${f}"
+            php -r '
+              $d = json_decode(file_get_contents($argv[1]), true);
+              if (!is_array($d) || ($d["group"] ?? null) !== $argv[2]) {
+                fwrite(STDERR, "::error title=Harness::report at {$argv[1]} is not a {$argv[2]} report\n"); exit(1);
+              }
+              if ($argv[2] === "contract") {
+                foreach (["C3_numeric_range", "C3b_thresholds", "C3c_type_eligibility"] as $k) {
+                  if (!array_key_exists($k, $d["results"]["contract"] ?? [])) {
+                    fwrite(STDERR, "::error title=Harness::contract report is missing {$k}\n"); exit(1);
+                  }
+                }
+              }
+              if ($argv[2] === "security") {
+                foreach (["SEC_FK_app_sessions", "SEC_FK_indexes"] as $k) {
+                  if (!array_key_exists($k, $d["results"]["security"] ?? [])) {
+                    fwrite(STDERR, "::error title=Harness::security report is missing {$k}\n"); exit(1);
+                  }
+                }
+              }
+            ' "${f}" "${group}"
+          done
+
+      # Mandatory, and deliberately last. These are the per-behaviour assertions behind
+      # C3/C3b/C3c -- UNSIGNED INTEGER, the signed 64-bit extremes, exponent form and
+      # exact fractional equality -- and until now they ran on the default engine only.
+      # A wrong answer here is a wrong answer to a caller, never informational.
+      #
+      # Last because Pest binds RefreshDatabase to tests/Feature: the first test migrates
+      # the database fresh and destroys the schema the install report describes. Running
+      # it after the reports are written and validated keeps that harmless.
+      - name: Numeric filtering regressions (mandatory)
+        if: always() && steps.install.outcome == 'success'
+        run: |
+          set -o pipefail
+          vendor/bin/pest -c phpunit.dbcompat2.xml --testsuite NumericRegression \
+            --colors=never 2>&1 | tee numeric-regression-output.txt \
+            || { echo "::error title=Numeric::numeric filtering regressions FAILED on ${{ matrix.label }}. This is never informational."; exit 1; }
+
+      - name: Summarise
+        if: always()
+        env:
+          PARITY_OUTCOME: ${{ steps.parity.outcome }}
+        run: |
+          {
+            echo "## ${{ matrix.label }}"
+            echo
+            echo "| Stage | Result |"
+            echo "|---|---|"
+            echo "| Fresh install | \`${{ steps.install.outcome }}\` (mandatory) |"
+            echo "| Application parity | \`${PARITY_OUTCOME:-skipped}\` — **discovery only, NOT a certification** |"
+            echo "| Security parity | see job status (mandatory) |"
+            echo
+            echo "> Engine characterisation is not application compatibility, and neither"
+            echo "> certifies production readiness."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: db-compat-02-${{ matrix.dialect }}-${{ strategy.job-index }}
+          path: |
+            db-compat-02-report/
+            parity-output.txt
+            numeric-regression-output.txt
+          if-no-files-found: warn
+
+      # Drop only the database this job created. Nothing else is touched.
+      - name: Drop the disposable database
+        if: always()
+        env:
+          PGPASSWORD: secret
+          MYSQL_PWD: rootsecret
+        run: |
+          set -euo pipefail
+          DBNAME="dbcompat_run${{ github.run_id }}x${{ strategy.job-index }}"
+          if [ "${{ matrix.driver }}" = "pgsql" ]; then
+            psql -h 127.0.0.1 -U compat -d dbcompat_bootstrap -c "DROP DATABASE IF EXISTS ${DBNAME};" || true
+          else
+            mysql -h 127.0.0.1 -P ${{ matrix.port }} -u root -e "DROP DATABASE IF EXISTS ${DBNAME};" || true
+          fi

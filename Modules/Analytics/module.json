@@ -1,0 +1,12 @@
+{
+    "name": "Analytics",
+    "alias": "analytics",
+    "description": "Analytics and event tracking module for Mozia MBaaS",
+    "keywords": ["analytics", "events", "tracking"],
+    "priority": 6,
+    "providers": [
+        "Modules\\Analytics\\app\\Providers\\AnalyticsServiceProvider",
+        "Modules\\Analytics\\app\\Providers\\RouteServiceProvider"
+    ],
+    "files": []
+}

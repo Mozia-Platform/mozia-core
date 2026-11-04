@@ -1,0 +1,443 @@
+import { toast } from 'sonner';
+import type {
+    ApiRequestLog,
+    AppOverviewStats,
+    CloudFunction,
+    CloudHook,
+    Collection,
+    Installation,
+    MoziaApp,
+    MoziaFile,
+    PaginatedResponse,
+    PushPayload,
+    QueryExplainResult,
+    QueryParams,
+    Record as MoziaRecord,
+    RecordVersion,
+} from '@/types';
+
+/** Extracts the XSRF token from cookies for CSRF-protected requests. */
+function getCsrfToken(): string {
+    const match = document.cookie.match(/XSRF-TOKEN=([^;]+)/);
+    return match ? decodeURIComponent(match[1]) : '';
+}
+
+/** API error with status code and optional validation errors. */
+export class ApiError extends Error {
+    constructor(
+        message: string,
+        public status: number,
+        public errors?: Record<string, string[]>,
+    ) {
+        super(message);
+        this.name = 'ApiError';
+    }
+}
+
+/**
+ * Core fetch wrapper with CSRF, JSON handling, and error normalization.
+ * All API methods delegate to this function.
+ */
+async function request<T>(
+    url: string,
+    options: RequestInit = {},
+    showErrorToast = true,
+): Promise<T> {
+    const headers: Record<string, string> = {
+        Accept: 'application/json',
+        'X-XSRF-TOKEN': getCsrfToken(),
+        ...(options.headers as Record<string, string>),
+    };
+
+    if (
+        options.body &&
+        typeof options.body === 'string' &&
+        !headers['Content-Type']
+    ) {
+        headers['Content-Type'] = 'application/json';
+    }
+
+    const res = await fetch(url, {
+        ...options,
+        headers,
+        credentials: 'same-origin',
+    });
+
+    if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        const message = body.message || `Request failed: ${res.status}`;
+        const error = new ApiError(message, res.status, body.errors);
+
+        if (showErrorToast) {
+            toast.error(message);
+        }
+
+        throw error;
+    }
+
+    if (res.status === 204) {
+        return undefined as T;
+    }
+
+    return res.json();
+}
+
+/** Builds an app-scoped API URL. */
+function apiUrl(appId: number, path: string): string {
+    return `/api/apps/${appId}${path}`;
+}
+
+// ---------------------------------------------------------------------------
+// Apps
+// ---------------------------------------------------------------------------
+
+export const appsApi = {
+    /** List all apps for the authenticated user. */
+    list: () => request<{ data: MoziaApp[] }>('/api/apps'),
+
+    /** Get a single app by ID. */
+    get: (id: number) => request<{ data: MoziaApp }>(`/api/apps/${id}`),
+
+    /** Create a new app. */
+    create: (data: { name: string; description?: string }) =>
+        request<{ data: MoziaApp }>('/api/apps', {
+            method: 'POST',
+            body: JSON.stringify(data),
+        }),
+};
+
+// ---------------------------------------------------------------------------
+// App Keys
+// ---------------------------------------------------------------------------
+
+export const appKeysApi = {
+    /** Generate a new key. Returns raw_key only once. */
+    create: (appId: number, data: { key_type: string; expires_at?: string }) =>
+        request<{ data: { key: unknown; raw_key: string; warning: string } }>(
+            apiUrl(appId, '/keys'),
+            {
+                method: 'POST',
+                body: JSON.stringify(data),
+            },
+        ),
+};
+
+// ---------------------------------------------------------------------------
+// Collections
+// ---------------------------------------------------------------------------
+
+export const collectionsApi = {
+    /** List all collections in an app. */
+    list: (appId: number) =>
+        request<{ data: Collection[] }>(apiUrl(appId, '/collections')),
+
+    /** Get a single collection. */
+    get: (appId: number, id: number) =>
+        request<{ data: Collection }>(apiUrl(appId, `/collections/${id}`)),
+
+    /** Create a new collection. */
+    create: (appId: number, data: { name: string; schema?: unknown }) =>
+        request<{ data: Collection }>(apiUrl(appId, '/collections'), {
+            method: 'POST',
+            body: JSON.stringify(data),
+        }),
+
+    /** Update a collection. */
+    update: (appId: number, id: number, data: Partial<Collection>) =>
+        request<{ data: Collection }>(apiUrl(appId, `/collections/${id}`), {
+            method: 'PUT',
+            body: JSON.stringify(data),
+        }),
+};
+
+// ---------------------------------------------------------------------------
+// Records
+// ---------------------------------------------------------------------------
+
+export const recordsApi = {
+    /**
+     * Query records with cursor pagination support.
+     * Builds URL search params from a QueryParams object.
+     */
+    query: (appId: number, collectionId: number, params: QueryParams = {}) => {
+        const qs = new URLSearchParams();
+        if (params.where) qs.set('where', JSON.stringify(params.where));
+        if (params.order) qs.set('order', params.order);
+        if (params.limit) qs.set('limit', String(params.limit));
+        if (params.skip) qs.set('skip', String(params.skip));
+        if (params.cursor) qs.set('cursor', params.cursor);
+        const cursorDirection =
+            params.cursorDirection ?? params.cursor_direction;
+        if (cursorDirection) qs.set('cursorDirection', cursorDirection);
+        const includeTotal = params.includeTotal ?? params.include_total;
+        if (includeTotal === false) qs.set('includeTotal', 'false');
+        const query = qs.toString();
+        return request<PaginatedResponse<MoziaRecord>>(
+            apiUrl(
+                appId,
+                `/collections/${collectionId}/records${query ? `?${query}` : ''}`,
+            ),
+        );
+    },
+
+    /** Create a new record in a collection. */
+    create: (
+        appId: number,
+        collectionId: number,
+        data: Record<string, unknown>,
+    ) =>
+        request<{ data: MoziaRecord }>(
+            apiUrl(appId, `/collections/${collectionId}/records`),
+            {
+                method: 'POST',
+                body: JSON.stringify({ data }),
+            },
+        ),
+
+    /** Update a record (PATCH for partial update). */
+    patch: (
+        appId: number,
+        collectionId: number,
+        recordId: number,
+        data: Record<string, unknown>,
+    ) =>
+        request<{ data: MoziaRecord }>(
+            apiUrl(appId, `/collections/${collectionId}/records/${recordId}`),
+            {
+                method: 'PATCH',
+                body: JSON.stringify({ data }),
+            },
+        ),
+
+    /** Delete a record. */
+    delete: (appId: number, collectionId: number, recordId: number) =>
+        request<void>(
+            apiUrl(appId, `/collections/${collectionId}/records/${recordId}`),
+            { method: 'DELETE' },
+        ),
+};
+
+// ---------------------------------------------------------------------------
+// Files
+// ---------------------------------------------------------------------------
+
+export const filesApi = {
+    /** List all files for an app. */
+    list: (appId: number) =>
+        request<{ data: MoziaFile[] }>(apiUrl(appId, '/files')),
+
+    /** Delete a file. */
+    delete: (appId: number, fileId: number) =>
+        request<void>(apiUrl(appId, `/files/${fileId}`), { method: 'DELETE' }),
+};
+
+// ---------------------------------------------------------------------------
+// Installations
+// ---------------------------------------------------------------------------
+
+export const installationsApi = {
+    /** List all push installations. */
+    list: (appId: number) =>
+        request<{ data: Installation[] }>(apiUrl(appId, '/installations')),
+};
+
+// ---------------------------------------------------------------------------
+// Realtime
+// ---------------------------------------------------------------------------
+
+export const realtimeApi = {
+    /** Create a live-query subscription. */
+    subscribe: (
+        appId: number,
+        collection: string,
+        where?: Record<string, unknown>,
+        order?: string,
+    ) =>
+        request<{
+            data: {
+                subscription_id: string;
+                channel: string;
+                collection: string;
+            };
+        }>(apiUrl(appId, '/realtime/subscribe'), {
+            method: 'POST',
+            body: JSON.stringify({ collection, where, order }),
+        }),
+
+    /** Remove a live-query subscription. */
+    unsubscribe: (appId: number, collection: string, subscriptionId: string) =>
+        request<void>(apiUrl(appId, '/realtime/unsubscribe'), {
+            method: 'POST',
+            body: JSON.stringify({
+                collection,
+                subscription_id: subscriptionId,
+            }),
+        }),
+};
+
+// ---------------------------------------------------------------------------
+// Push Notifications
+// ---------------------------------------------------------------------------
+
+export const pushApi = {
+    /** Send a push notification. */
+    send: (appId: number, payload: PushPayload) =>
+        request<{ data: { queued: number; message: string } }>(
+            apiUrl(appId, '/push/send'),
+            {
+                method: 'POST',
+                body: JSON.stringify(payload),
+            },
+        ),
+};
+
+// ---------------------------------------------------------------------------
+// Cloud Functions
+// ---------------------------------------------------------------------------
+
+export const functionsApi = {
+    /** List all cloud functions. */
+    list: (appId: number) =>
+        request<{ data: CloudFunction[] }>(apiUrl(appId, '/functions')),
+
+    /** Deploy a new cloud function. */
+    create: (
+        appId: number,
+        data: Pick<CloudFunction, 'name' | 'code'> &
+            Partial<
+                Pick<CloudFunction, 'runtime' | 'timeout' | 'memory_limit'>
+            >,
+    ) =>
+        request<{ data: CloudFunction }>(apiUrl(appId, '/functions'), {
+            method: 'POST',
+            body: JSON.stringify(data),
+        }),
+
+    /** Invoke a cloud function by name. */
+    invoke: (appId: number, name: string, params: Record<string, unknown>) =>
+        request<{ data: { result: unknown } }>(
+            apiUrl(appId, `/functions/${name}`),
+            {
+                method: 'POST',
+                body: JSON.stringify({ params }),
+            },
+        ),
+};
+
+// ---------------------------------------------------------------------------
+// Cloud Hooks
+// ---------------------------------------------------------------------------
+
+export const hooksApi = {
+    /** List all cloud hooks. */
+    list: (appId: number) =>
+        request<{ data: CloudHook[] }>(apiUrl(appId, '/hooks')),
+
+    /** Create a new cloud hook. */
+    create: (
+        appId: number,
+        data: Pick<CloudHook, 'collection_id' | 'event_type' | 'function_name'>,
+    ) =>
+        request<{ data: CloudHook }>(apiUrl(appId, '/hooks'), {
+            method: 'POST',
+            body: JSON.stringify(data),
+        }),
+
+    /** Update a cloud hook. */
+    update: (
+        appId: number,
+        hookId: number,
+        data: Partial<
+            Pick<
+                CloudHook,
+                'collection_id' | 'event_type' | 'function_name' | 'active'
+            >
+        >,
+    ) =>
+        request<{ data: CloudHook }>(apiUrl(appId, `/hooks/${hookId}`), {
+            method: 'PUT',
+            body: JSON.stringify(data),
+        }),
+
+    /** Delete a cloud hook. */
+    delete: (appId: number, hookId: number) =>
+        request<void>(apiUrl(appId, `/hooks/${hookId}`), {
+            method: 'DELETE',
+        }),
+};
+
+// ---------------------------------------------------------------------------
+// Analytics
+// ---------------------------------------------------------------------------
+
+export const analyticsApi = {
+    /** Fetch analytics summary for an app. */
+    summary: (appId: number) =>
+        request<{ data: AppOverviewStats }>(
+            apiUrl(appId, '/analytics/summary'),
+        ),
+};
+
+// ---------------------------------------------------------------------------
+// DevTools
+// ---------------------------------------------------------------------------
+
+export const devtoolsApi = {
+    /** Fetch version history for a specific record (Time Travel). */
+    recordVersions: (appId: number, recordId: number) =>
+        request<{ data: RecordVersion[] }>(
+            apiUrl(appId, `/devtools/record-versions?record_id=${recordId}`),
+        ),
+
+    /** Fetch all records for a collection (for Time Travel record selector). */
+    recordsByCollection: (appId: number, collectionId: number) =>
+        request<{
+            data: {
+                id: number;
+                data: Record<string, unknown>;
+                created_at: string;
+            }[];
+        }>(
+            apiUrl(
+                appId,
+                `/devtools/records-by-collection?collection_id=${collectionId}`,
+            ),
+        ),
+
+    /** Run EXPLAIN on a query (Query Analyzer). */
+    queryExplain: (
+        appId: number,
+        collectionId: number,
+        params: Record<string, unknown>,
+    ) =>
+        request<{ data: QueryExplainResult }>(
+            apiUrl(appId, '/devtools/query/explain'),
+            {
+                method: 'POST',
+                body: JSON.stringify({
+                    collection_id: collectionId,
+                    ...params,
+                }),
+            },
+        ),
+
+    /** Fetch recent API request logs (API Debugger). */
+    apiLogs: (appId: number, limit = 100) =>
+        request<{ data: ApiRequestLog[] }>(
+            apiUrl(appId, `/devtools/api-logs?limit=${limit}`),
+        ),
+
+    /** Replay a previous API request by log ID. */
+    replayRequest: (appId: number, logId: number) =>
+        request<{
+            data: { method: string; endpoint: string; request_body: unknown };
+        }>(apiUrl(appId, '/devtools/replay'), {
+            method: 'POST',
+            body: JSON.stringify({ log_id: logId }),
+        }),
+};
+
+// Re-export types used by consumers that previously imported from this file
+export type { RecordVersion as RecordVersionEntry } from '@/types';
+export type { QueryExplainResult } from '@/types';
+export type { ApiRequestLog as ApiRequestLogEntry } from '@/types';

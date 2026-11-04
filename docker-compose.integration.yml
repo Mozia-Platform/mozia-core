@@ -1,0 +1,71 @@
+name: mozia-integration
+
+# Backing services for the QA-01 integration suite.
+#
+# Only the services. The Laravel application, its queue worker and the WebSocket server
+# run as plain processes (scripts/integration.sh), which is what lets the suite run on a
+# GitHub Actions runner -- where these three are supplied by the job's `services:` block
+# -- and on a developer machine that has Postgres, Redis and MinIO by any other means.
+# A developer who does have Docker can bring this up instead; nobody is required to.
+#
+# Images, healthchecks and the MinIO bootstrap mirror docker-compose.staging.yml. Ports
+# are offset so an integration run never collides with a staging stack on the same host.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: "${DB_DATABASE:-mozia_integration}"
+      POSTGRES_USER: "${DB_USERNAME:-mozia}"
+      POSTGRES_PASSWORD: "${DB_PASSWORD:-secret}"
+    ports:
+      - "${INTEGRATION_POSTGRES_PORT:-55432}:5432"
+    # No volume on purpose: the stack is disposable, and a persisted volume is how a
+    # "fresh" environment quietly stops being fresh.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-mozia} -d ${DB_DATABASE:-mozia_integration}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+    networks: [integration]
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "${INTEGRATION_REDIS_PORT:-56379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 3s
+    networks: [integration]
+
+  # Object storage: Zenko CloudServer, an Apache-2.0 S3 server. The brief named MinIO
+  # and docker-compose.staging.yml pins it, but MinIO withdrew its community images
+  # (Docker Hub 404, quay.io unauthorized, dl.min.io 410) and LocalStack now requires a
+  # licence token to start. CloudServer has no licence machinery, and S3BACKEND=mem
+  # makes it disposable by construction.
+  s3:
+    image: zenko/cloudserver:latest-7.70.10
+    environment:
+      S3BACKEND: mem
+      REMOTE_MANAGEMENT_DISABLE: "1"
+      SCALITY_ACCESS_KEY_ID: "${AWS_ACCESS_KEY_ID:-integration}"
+      SCALITY_SECRET_ACCESS_KEY: "${AWS_SECRET_ACCESS_KEY:-integration}"
+    ports:
+      - "${INTEGRATION_S3_PORT:-54566}:8000"
+    healthcheck:
+      # Any HTTP answer means it is serving; an anonymous root request is legitimately
+      # refused, so waiting for a 2xx would wait forever.
+      test: ["CMD-SHELL", "curl -s -o /dev/null -m 3 http://127.0.0.1:8000/ || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+    networks: [integration]
+
+networks:
+  integration:
+    driver: bridge

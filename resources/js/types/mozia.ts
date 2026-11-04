@@ -1,0 +1,242 @@
+export type MoziaApp = {
+    id: number;
+    name: string;
+    slug: string;
+    description: string | null;
+    owner_id: number;
+    owner?: {
+        id: number;
+        name: string;
+        email: string;
+    };
+    users_count?: number;
+    collections_count?: number;
+    records_count?: number;
+    files_count?: number;
+    created_at: string;
+    updated_at: string;
+};
+
+export type Collection = {
+    id: number;
+    app_id: number;
+    name: string;
+    schema: CollectionSchema | null;
+    records_count?: number;
+    created_at: string;
+    updated_at: string;
+};
+
+export type CollectionSchema = {
+    fields?: CollectionField[];
+};
+
+export type CollectionField = {
+    name: string;
+    type: string;
+    required?: boolean;
+    indexed?: boolean;
+    target_collection?: string | null;
+    mode?: 'one' | 'many' | null;
+    on_delete?: 'restrict' | 'nullify' | 'cascade' | null;
+};
+
+export type MoziaRecord = {
+    id: number;
+    app_id: number;
+    collection_id: number;
+    data: { [key: string]: unknown };
+    /** Management detail: absent unless the viewer may change the ACL. */
+    acl?: RecordAcl | null;
+    created_at: string;
+    updated_at: string;
+};
+
+/** @deprecated Use MoziaRecord instead to avoid conflict with TypeScript's built-in Record utility type. */
+export type { MoziaRecord as Record };
+
+/**
+ * A principal is named by the key for its own id space: `app_users` holds
+ * app_users.id, `dashboard_users` holds users.id. Those sequences overlap, so the
+ * legacy bare `users` key cannot say which person it meant and grants nobody —
+ * entries still carrying it have to be rewritten to an explicit key.
+ */
+export type RecordAcl = {
+    read?: {
+        /** @deprecated Ambiguous; grants nobody. Use app_users or dashboard_users. */
+        users?: number[];
+        app_users?: number[];
+        dashboard_users?: number[];
+        roles?: string[];
+        public?: boolean;
+    };
+    write?: {
+        /** @deprecated Ambiguous; grants nobody. Use app_users or dashboard_users. */
+        users?: number[];
+        app_users?: number[];
+        dashboard_users?: number[];
+        roles?: string[];
+    };
+    field_access?: {
+        hidden_fields?: RecordFieldAccess;
+        readonly_fields?: RecordFieldAccess;
+    };
+};
+
+export type RecordFieldAccess = {
+    roles?: { [role: string]: string[] };
+    /** @deprecated Ambiguous; applies to nobody. Use app_users or dashboard_users. */
+    users?: { [userId: string]: string[] };
+    app_users?: { [appUserId: string]: string[] };
+    dashboard_users?: { [userId: string]: string[] };
+};
+
+export type MoziaFile = {
+    id: number;
+    app_id: number;
+    user_id: number;
+    filename: string;
+    mime_type: string;
+    size: number;
+    user?: {
+        id: number;
+        name: string;
+    };
+    created_at: string;
+    updated_at: string;
+};
+
+export type ApiKey = {
+    id: number;
+    app_id: number;
+    key: string;
+    type: 'read' | 'write' | 'admin';
+    scopes: string[] | null;
+    expires_at: string | null;
+    is_expired: boolean;
+    created_at: string;
+    updated_at: string;
+};
+
+export type AppRole = {
+    id: number;
+    app_id: number;
+    name: string;
+    slug: string;
+    permissions: { [key: string]: boolean };
+    is_system: boolean;
+    created_at: string;
+    updated_at: string;
+};
+
+export type PermissionGroup = {
+    [category: string]: {
+        [permission: string]: string;
+    };
+};
+
+export type AppKey = {
+    id: number;
+    app_id: number;
+    key_type: string;
+    key_type_label: string;
+    key_type_description: string;
+    key_value: string;
+    is_secret: boolean;
+    is_master: boolean;
+    scopes: string[] | null;
+    expires_at: string | null;
+    is_expired: boolean;
+    is_revoked: boolean;
+    is_active: boolean;
+    created_at: string;
+    updated_at: string;
+};
+
+export type AppSession = {
+    id: number;
+    app_id: number;
+    user_id: number;
+    user?: {
+        id: number;
+        name: string;
+        email: string;
+    };
+    token: string;
+    device_info: {
+        device_name?: string;
+        os?: string;
+        browser?: string;
+    } | null;
+    ip_address: string | null;
+    last_active_at: string | null;
+    expires_at: string | null;
+    is_active: boolean;
+    created_at: string;
+    updated_at: string;
+};
+
+export type Installation = {
+    id: number;
+    app_id: number;
+    device_token: string;
+    device_type: string;
+    user_id: number | null;
+    user?: {
+        id: number;
+        name: string;
+        email: string;
+    };
+    app_version: string | null;
+    locale: string | null;
+    push_type: string | null;
+    created_at: string;
+    updated_at: string;
+};
+
+export type Analytic = {
+    id: number;
+    app_id: number;
+    event: string;
+    payload: { [key: string]: unknown } | null;
+    created_at: string;
+};
+
+export type EventCounts = {
+    [event: string]: number;
+};
+
+export type RecordVersion = {
+    id: number;
+    record_id: number;
+    collection_id: number;
+    app_id: number;
+    data: Record<string, unknown> | null;
+    operation: 'created' | 'updated' | 'deleted';
+    actor_id: number | null;
+    created_at: string;
+};
+
+export type QueryExplainResult = {
+    sql: string;
+    bindings: unknown[];
+    explain: Record<string, unknown>[];
+    index_used: string;
+    cost: number;
+    rows_examined: number;
+    conditions_count: number;
+};
+
+export type ApiRequestLog = {
+    id: number;
+    app_id: number;
+    method: string;
+    endpoint: string;
+    status_code: number;
+    duration_ms: number;
+    request_headers: Record<string, string> | null;
+    request_body: Record<string, unknown> | null;
+    response_body: Record<string, unknown> | null;
+    ip_address: string | null;
+    created_at: string;
+};

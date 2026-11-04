@@ -1,0 +1,219 @@
+# Mozia Query Semantics Contract
+
+**Version:** 0.1.0 — DRAFT (proposed, not implemented)
+**Status:** specification only. No production code implements this yet.
+**Evidence base:** verified against PostgreSQL 16.15, MySQL 8.4.13, MariaDB 10.11.19 and MariaDB 11.4.13.
+
+---
+
+## Scope and standing
+
+This document states what a Mozia record query **should** mean, independently of which
+database serves it. It is not a description of current behaviour, and **PostgreSQL is not
+the reference**: the evidence shows PostgreSQL violates several clauses below, so adopting
+it as the contract would standardise its bugs.
+
+Three kinds of statement appear, and they are not interchangeable:
+
+| Marker | Meaning |
+| --- | --- |
+| **MUST** | Proposed binding behaviour. A dialect that cannot deliver it needs a normalisation, or the engine is not certifiable. |
+| **OPEN** | A product decision nobody has made. Listed so it is not invented by whoever implements first. |
+| *(evidence)* | What the engines actually do today, from DB-COMPAT-01. |
+
+Nothing here is certified. Engine characterisation is not application compatibility:
+every observation below came from raw SQL probes, not from `RecordQueryBuilder`, Eloquent
+or the record API. DB-COMPAT-02 exists to close that gap.
+
+---
+
+## 1. Missing key vs JSON null vs SQL NULL
+
+Three states, currently conflated in different ways by different engines.
+
+| State | Example | Must be |
+| --- | --- | --- |
+| **Absent** | `{}` | field does not exist |
+| **JSON null** | `{"s": null}` | field exists, value is null |
+| **SQL NULL** | column itself null | no record data at all |
+
+**C1.1 MUST** — `$exists: true` matches a field present with JSON null.
+**C1.2 MUST** — `$exists: false` matches only an absent field.
+**C1.3 MUST** — the three states are distinguishable through the API.
+
+*Evidence.* No engine delivers this through the production expression. PostgreSQL's `->>`
+yields SQL NULL for both absent and JSON null, so `$exists` returned `[1,2,5]` — **missing
+the JSON-null row**. The MySQL family returned `[1,2,3,5]`, but for the wrong reason:
+`JSON_UNQUOTE` renders JSON null as the four-character string `'null'`, which is not SQL
+NULL and is **indistinguishable from a stored string `"null"`**.
+
+> **The production `$exists` returns different rows on PostgreSQL than on MySQL/MariaDB
+> today.** This is a live cross-engine divergence, not a future risk.
+
+A conforming implementation needs the typed form — `jsonb_exists()` / `JSON_CONTAINS_PATH`
+— which returned `[1,2,3,5]` identically on all four engines.
+
+---
+
+## 2. Type-sensitive equality
+
+**C2.1 MUST** — JSON booleans, strings and numbers retain distinct types. A query for
+boolean `true` does not match the string `"true"`, and a query for number `9` does not
+match the string `"9"`.
+**C2.2 MUST** — `$eq` and `$ne` compare both value and JSON type.
+**C2.3 MUST** — `$ne` matches records where the field is present with a different value.
+
+**OPEN 2.a** — does `$ne` match a record where the field is **absent**? Current production
+SQL `(path IS NULL OR path != v)` includes absent and JSON-null rows on every engine
+(`[2,3,4,5]`). That may be right, but it has never been decided.
+
+*Evidence.* Every engine matched both the boolean `true` and the string `"true"` for the
+same query: `[1,5]` on all four. Type collapse on extraction is **universal**, not a MySQL
+problem. `JSON_TYPE` / `jsonb_typeof` separates them — but note the value differs in case:
+PostgreSQL returns `string`, the MySQL family returns `STRING`.
+
+---
+
+## 3. Numeric comparison
+
+**C3.1 MUST** — `$gt`, `$gte`, `$lt`, `$lte` operate on JSON **numeric** values only.
+**C3.2 MUST** — a numeric-looking string (`"9"`) does **not** match a numeric range.
+**C3.3 MUST** — booleans, objects, arrays, null and absent fields do not match numeric ranges.
+**C3.4 MUST** — a malformed stored value **never aborts the query**.
+**C3.5 MUST** — a non-numeric stored value is **never silently read as zero**.
+**C3.6 MUST** — an invalid numeric **query operand** is rejected by query validation
+(a 4xx), not by the database at row level.
+
+*Evidence — the engines fail in opposite directions.* With one `"not-a-number"` row
+present, PostgreSQL raised `22P02` and **lost the whole result set**; MySQL 8.4 and both
+MariaDB versions returned rows with the value silently coerced. Neither is acceptable:
+one is a denial of service on a single bad record, the other is a wrong answer.
+
+**OPEN 3.a — precision, overflow and large integers.** Unresolved and deliberately not
+decided here:
+
+- integers beyond 2^53, where JSON itself is ambiguous and PHP's `json_decode` and the
+  engines disagree;
+- decimal scale — PostgreSQL `numeric` is unbounded, `DECIMAL(65,10)` is not. The
+  `DECIMAL(65,10)` used in the probes is a placeholder, **not a decision**;
+- overflow behaviour — raise, saturate, or exclude the row;
+- `-0`, `NaN`, `Infinity`. PostgreSQL 16 normalised `-0` to `0`.
+
+---
+
+## 4. Ordering and cursor pagination
+
+**C4.1 MUST** — numeric fields order numerically. `9` sorts before `10`.
+**C4.2 MUST** — NULL ordering is identical on every engine. *(Proposed: NULLs last on ASC,
+first on DESC — matching PostgreSQL's default only because a choice is required.)*
+**C4.3 MUST** — the filter expression and the ORDER BY expression are the same expression.
+**C4.4 MUST** — a complete cursor walk returns every matching record exactly once.
+**C4.5 MUST** — ordering is total: a tie-break on `id` is always appended.
+
+*Evidence.* Uncast ordering is lexicographic on **all four** engines — `10` before `9`.
+NULL position diverges: PostgreSQL `[5,1,2,3,4]` (nulls last), the MySQL family
+`[4,5,1,2,3]` (nulls first). Worse, on the MySQL family the JSON-null row sorts **among
+the strings** as `'null'` rather than as a null, so it is not merely a position difference.
+
+> **Harness defect, found while reviewing this evidence:** DB-COMPAT-01's CONTRACT 6
+> expressed C4.2 using `NULLS LAST`, which is PostgreSQL-only syntax. It failed on the
+> MySQL family with `SQLSTATE[42000]` — a **syntax error, not a semantic mismatch**. That
+> contract result must be disregarded and the test rewritten portably
+> (`ORDER BY (expr IS NULL), expr`). See the correction register in the DB-COMPAT-02 report.
+
+---
+
+## 5. Case sensitivity, trailing space, collation
+
+**C5.1 MUST** — string equality on record data is case-sensitive.
+**C5.2 MUST** — trailing whitespace is significant.
+**C5.3 MUST** — collation does not vary the result of a record query between deployments.
+
+*Evidence.* Case sensitivity holds on all four — **correcting DB-01B**, which inferred that
+a `*_ci` collation would make JSON comparison case-insensitive. It does not; JSON
+extraction does not inherit the column collation.
+
+Trailing space does **not** hold: `'John ' = 'John'` matched on MySQL 8.4 and both MariaDB
+versions, and did not on PostgreSQL. PAD SPACE semantics are live.
+
+Collation defaults differ even between MariaDB LTS releases — 10.11 `utf8mb4_general_ci`,
+11.4 `utf8mb4_uca1400_ai_ci` — so C5.3 requires explicit pinning, not a default.
+
+**OPEN 5.a** — whether `app_users.email` uniqueness is case-sensitive. This is an identity
+decision, not a query one, and changes signup behaviour between engines.
+
+---
+
+## 6. Nested paths and arrays
+
+**C6.1 MUST** — dot paths address nested objects: `author.name`.
+**C6.2 MUST** — array elements are addressable by index.
+**C6.3 MUST** — a path into a non-object yields "absent", not an error.
+
+*Evidence.* Syntax is structurally different, not cosmetic: `data->'a'->>'b'` and
+`data->'arr'->>0` on PostgreSQL versus `'$.a.b'` and `'$.arr[0]'` on the MySQL family.
+Both resolved correctly where tested.
+
+---
+
+## 7. Regex
+
+**C7.1 MUST** — `$regex` has one documented dialect across all engines, or is restricted
+to the subset all three implement identically.
+**C7.2 MUST** — `$regex` against a non-text column is rejected by validation, not passed
+to the engine.
+
+*Evidence.* Three incompatible dialects. `\bJohn\b` matched on the MySQL family and
+returned nothing on PostgreSQL. `REGEXP` against the `id` column raised `42601` on
+PostgreSQL and worked on the MySQL family — **this is the live production bug** in
+`RecordQueryBuilder::applyTableColumnCondition()`, which emits `REGEXP` unconditionally.
+
+**OPEN 7.a** — restrict `$regex` to a portable subset, normalise per dialect, or drop it.
+Also unaddressed: ReDoS exposure, which differs by engine (MariaDB PCRE, MySQL ICU,
+PostgreSQL POSIX ARE).
+
+---
+
+## 8. Search and count confidentiality
+
+**C8.1 MUST** — `meta.total` counts exactly the records the caller may read.
+**C8.2 MUST** — search results and counts are identical across engines for identical data.
+**C8.3 MUST** — no hidden field is inferable through filtering, ordering, search, counts or
+pagination *(restating DATA-01, which this contract must not weaken)*.
+
+*Evidence — a confirmed cross-engine divergence with a DATA-01 consequence.* The serialized
+JSON that `plugins/search/SearchService` matches against is **engine-dependent**:
+
+| Engine | Stored form | `%": "%` | `%":"%` |
+| --- | --- | --- | --- |
+| PostgreSQL 16.15 | `{"b": true, "n": 9, …}` normalised, keys reordered | `[1,2,5]` | `[]` |
+| MySQL 8.4.13 | `{"b": true, "n": 9, …}` normalised | `[1,2,5]` | `[]` |
+| MariaDB 10.11 / 11.4 | `{"s":"John","n":9,…}` **verbatim, insertion order** | `[]` | `[1,2,5]` |
+
+A term containing a structural character matches on one engine and not the other, and the
+pre-ACL row count feeding `meta.total` moves with it. DATA-01 names `meta.total` an
+inference channel, so **C8.2 is a security clause, not an ergonomics one.**
+
+Search case sensitivity also differs: `%john%` matched on all three MySQL-family engines
+and not on PostgreSQL, because `LIKE` is case-sensitive there and the plugin's
+PostgreSQL branch uses `ILIKE` while the fallback relies on a `_ci` collation.
+
+---
+
+## 9. Principal identity and ACL
+
+**C9.1 MUST** — record and field ACL evaluation is identical on every engine.
+**C9.2 MUST** — ACL principal separation (FIX-02D) holds regardless of engine.
+**C9.3 MUST** — a denial is a denial on every engine; no engine returns a row another withholds.
+
+*Evidence.* **None.** No ACL path has been exercised on any engine but PostgreSQL. This is
+the central gap DB-COMPAT-02 exists to close, and until it is closed no engine can be
+certified regardless of how the clauses above resolve.
+
+---
+
+## Changelog
+
+| Version | Change |
+| --- | --- |
+| 0.1.0 | Initial draft from DB-COMPAT-01 runtime evidence. No clause implemented. |

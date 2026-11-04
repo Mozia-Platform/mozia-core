@@ -1,0 +1,139 @@
+<?php
+
+use App\Exceptions\CloudCode\CloudCodeDisabledException;
+use App\Http\Middleware\AddRequestId;
+use App\Http\Middleware\AuthenticateWithMoziaKey;
+use App\Http\Middleware\EnforceQuota;
+use App\Http\Middleware\EnsureDevtoolsEnabled;
+use App\Http\Middleware\EnsureResourceBelongsToApp;
+use App\Http\Middleware\HandleAppearance;
+use App\Http\Middleware\HandleInertiaRequests;
+use App\Http\Middleware\LimitRequestSize;
+use App\Http\Middleware\LogApiRequest;
+use App\Http\Middleware\ResolveAppContext;
+use Illuminate\Foundation\Application;
+use Illuminate\Foundation\Configuration\Exceptions;
+use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets;
+use Illuminate\Http\Request;
+use Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful;
+
+return Application::configure(basePath: dirname(__DIR__))
+    ->withRouting(
+        web: __DIR__.'/../routes/web.php',
+        api: __DIR__.'/../routes/api.php',
+        commands: __DIR__.'/../routes/console.php',
+        channels: __DIR__.'/../routes/channels.php',
+        health: '/up',
+    )
+    ->withMiddleware(function (Middleware $middleware): void {
+        // Trusted proxies are configured in config/trustedproxy.php, NOT here: this
+        // closure runs when the HTTP kernel is resolved, before .env is loaded, so an
+        // env() call at this point reads nothing and silently trusts no proxy.
+        //
+        // Only the header set is fixed here, because it is a constant. X-Forwarded-Host
+        // is deliberately excluded: trusting it would let a caller control the host used
+        // for URL generation, and nothing in Mozia needs a proxy-supplied host.
+        $middleware->trustProxies(headers: Request::HEADER_X_FORWARDED_FOR
+            | Request::HEADER_X_FORWARDED_PORT
+            | Request::HEADER_X_FORWARDED_PROTO);
+
+        $middleware->encryptCookies(except: ['appearance', 'sidebar_state']);
+
+        $middleware->web(append: [
+            HandleAppearance::class,
+            HandleInertiaRequests::class,
+            AddLinkHeadersForPreloadedAssets::class,
+        ]);
+
+        $middleware->api(prepend: [
+            EnsureFrontendRequestsAreStateful::class,
+            AddRequestId::class,
+        ]);
+
+        $middleware->statefulApi();
+
+        $middleware->alias([
+            'mozia.api-key' => AuthenticateWithMoziaKey::class,
+            'mozia.app-auth' => \App\Http\Middleware\AuthenticateAppUser::class,
+            'mozia.context' => ResolveAppContext::class,
+            'mozia.quota' => EnforceQuota::class,
+            'mozia.scope' => EnsureResourceBelongsToApp::class,
+            'mozia.devtools' => EnsureDevtoolsEnabled::class,
+            'mozia.limit-size' => LimitRequestSize::class,
+            'mozia.log-request' => LogApiRequest::class,
+        ]);
+    })
+    ->withExceptions(function (Exceptions $exceptions): void {
+        $exceptions->dontFlash([
+            'config',
+            'password',
+            'password_confirmation',
+            'current_password',
+        ]);
+
+        if (class_exists(\Sentry\Laravel\Integration::class)) {
+            \Sentry\Laravel\Integration::handles($exceptions);
+        }
+
+        $exceptions->render(function (\Illuminate\Auth\AuthenticationException $e, Request $request) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Unauthenticated.',
+                    'code' => 'UNAUTHENTICATED',
+                ], 401);
+            }
+        });
+
+        $exceptions->render(function (CloudCodeDisabledException $e, Request $request) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => CloudCodeDisabledException::MESSAGE,
+                    'code' => CloudCodeDisabledException::ERROR_CODE,
+                ], 503);
+            }
+        });
+
+        $exceptions->render(function (\Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException $e, Request $request) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => $e->getMessage() ?: 'You do not have permission to perform this action.',
+                    'code' => 'FORBIDDEN',
+                ], 403);
+            }
+        });
+
+        $exceptions->render(function (\Illuminate\Validation\ValidationException $e, Request $request) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Validation failed.',
+                    'code' => 'VALIDATION_ERROR',
+                    'errors' => $e->errors(),
+                ], 422);
+            }
+        });
+
+        $exceptions->render(function (\Symfony\Component\HttpKernel\Exception\NotFoundHttpException $e, Request $request) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Resource not found.',
+                    'code' => 'NOT_FOUND',
+                ], 404);
+            }
+        });
+
+        $exceptions->render(function (\Illuminate\Http\Exceptions\ThrottleRequestsException $e, Request $request) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Rate limit exceeded',
+                    'code' => 'RATE_LIMIT',
+                ], 429);
+            }
+        });
+    })->create();

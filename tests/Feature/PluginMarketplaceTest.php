@@ -1,0 +1,21 @@
+<?php
+
+use App\Models\User;
+use Modules\Apps\app\Models\App;
+
+test('plugin marketplace lists available plugins', function () {
+    $response = $this->getJson('/api/plugins');
+    $response->assertOk();
+    $ids = collect($response->json('data'))->pluck('id')->toArray();
+    expect($ids)->toContain('search', 'rate-limit', 'analytics', 'payments');
+});
+
+test('app owner can enable plugin for app', function () {
+    $user = User::factory()->create();
+    $app = App::factory()->create(['owner_id' => $user->id]);
+    $app->users()->attach($user->id, ['role' => 'admin']);
+    $response = $this->actingAs($user, 'sanctum')
+        ->postJson("/api/apps/{$app->id}/plugins", ['plugin_id' => 'rate-limit', 'config' => ['requests_per_minute' => 200]]);
+    $response->assertCreated();
+    $this->assertDatabaseHas('app_plugins', ['app_id' => $app->id, 'plugin_id' => 'rate-limit']);
+});

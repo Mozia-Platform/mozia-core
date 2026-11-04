@@ -1,0 +1,12 @@
+{
+    "name": "Records",
+    "alias": "records",
+    "description": "Dynamic records (Parse Objects) module for Mozia MBaaS",
+    "keywords": ["records", "objects", "data"],
+    "priority": 3,
+    "providers": [
+        "Modules\\Records\\app\\Providers\\RecordsServiceProvider",
+        "Modules\\Records\\app\\Providers\\RouteServiceProvider"
+    ],
+    "files": []
+}
