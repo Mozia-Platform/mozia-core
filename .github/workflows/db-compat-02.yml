@@ -275,13 +275,13 @@ jobs:
       # Last because Pest binds RefreshDatabase to tests/Feature: the first test migrates
       # the database fresh and destroys the schema the install report describes. Running
       # it after the reports are written and validated keeps that harmless.
-      - name: Numeric filtering regressions (mandatory)
+      - name: Query regressions, numeric and type-sensitive (mandatory)
         if: always() && steps.install.outcome == 'success'
         run: |
           set -o pipefail
-          vendor/bin/pest -c phpunit.dbcompat2.xml --testsuite NumericRegression \
-            --colors=never 2>&1 | tee numeric-regression-output.txt \
-            || { echo "::error title=Numeric::numeric filtering regressions FAILED on ${{ matrix.label }}. This is never informational."; exit 1; }
+          vendor/bin/pest -c phpunit.dbcompat2.xml --testsuite QueryRegression \
+            --colors=never 2>&1 | tee query-regression-output.txt \
+            || { echo "::error title=Query::query regressions (numeric filtering, ordering, type-sensitive equality, field existence, JSON-null semantics) FAILED on ${{ matrix.label }}. This is never informational."; exit 1; }
 
       - name: Summarise
         if: always()
@@ -308,7 +308,7 @@ jobs:
           path: |
             db-compat-02-report/
             parity-output.txt
-            numeric-regression-output.txt
+            query-regression-output.txt
           if-no-files-found: warn
 
       # Drop only the database this job created. Nothing else is touched.

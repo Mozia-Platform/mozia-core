@@ -282,7 +282,7 @@ class RecordQueryBuilder
         $numericOperand = is_int($value) || is_float($value);
         $useNumeric = $numericOperand && in_array(
             $operator,
-            [Operators::Gt, Operators::Gte, Operators::Lt, Operators::Lte, Operators::Eq],
+            [Operators::Gt, Operators::Gte, Operators::Lt, Operators::Lte],
             true,
         );
 
@@ -290,43 +290,285 @@ class RecordQueryBuilder
             ? $this->jsonNumericExpression($field)
             : $this->jsonExtract($field);
         $nullCheck = $this->jsonNullCheck($field);
+        $missingCheck = $this->jsonKeyMissingCheck($field);
 
         match ($operator) {
-            Operators::Eq => $useNumeric
-                ? $builder->whereRaw("{$extract} = ?", [$value])
-                : $this->applyEqCondition($builder, $extract, $value),
-            Operators::Ne => $builder->where(function (Builder $q) use ($extract, $value, $nullCheck): void {
-                $q->whereRaw("({$nullCheck} OR {$extract} != ?)", [$value]);
-            }),
+            Operators::Eq => $this->applyEqCondition($builder, $field, $value),
+            Operators::Ne => $this->applyNotEqualCondition($builder, $field, $value, $nullCheck),
             Operators::Gt => $builder->whereRaw("{$extract} > ?", [$value]),
             Operators::Gte => $builder->whereRaw("{$extract} >= ?", [$value]),
             Operators::Lt => $builder->whereRaw("{$extract} < ?", [$value]),
             Operators::Lte => $builder->whereRaw("{$extract} <= ?", [$value]),
-            Operators::In => $builder->where(function (Builder $q) use ($field, $value): void {
-                $extract = $this->jsonExtract($field);
-                $placeholders = implode(',', array_fill(0, count((array) $value), '?'));
-                $q->whereRaw("{$extract} IN ({$placeholders})", array_values((array) $value));
-            }),
-            Operators::Nin => $builder->where(function (Builder $q) use ($field, $value): void {
-                $extract = $this->jsonExtract($field);
-                $placeholders = implode(',', array_fill(0, count((array) $value), '?'));
-                $q->whereRaw("({$extract} IS NULL OR {$extract} NOT IN ({$placeholders}))", array_values((array) $value));
-            }),
+            Operators::In => $this->applyInCondition($builder, $field, (array) $value),
+            Operators::Nin => $this->applyNotInCondition($builder, $field, (array) $value, $nullCheck),
             Operators::Exists => $value
-                ? $builder->whereRaw("NOT ({$nullCheck})")
-                : $builder->whereRaw($nullCheck),
+                ? $builder->whereRaw("NOT ({$missingCheck})")
+                : $builder->whereRaw($missingCheck),
             Operators::Regex => $this->applyRegexCondition($builder, $extract, $value),
         };
     }
 
-    protected function applyEqCondition(Builder $builder, string $extract, mixed $value): void
+    /**
+     * FIX-QUERY-C2: a JSON boolean is not the JSON string spelling the same word.
+     *
+     * Equality compared the extracted value as TEXT, and `true` and `"true"` both render
+     * as the characters t-r-u-e once the type tag is gone. So `{"b": true}` matched a row
+     * storing the string "true", and the reverse matched the boolean -- one query, two
+     * different types, no error. DB-COMPAT-02 measured boolean_true_matched = 2 against a
+     * contract of 1 on PostgreSQL 16, MariaDB 10.11 and MariaDB 11.4.
+     *
+     * MySQL 8.4 reported 1 and so appeared to pass, but by count alone: its JSON_EXTRACT
+     * keeps the value JSON-typed, so comparing it to the characters 'true' coerces the
+     * operand to the JSON string "true" and matches the STRING row -- the one record the
+     * caller did not ask for. Passing for the wrong reason is why this is fixed on all
+     * four engines rather than only the three that failed.
+     *
+     * The guard is the stored type, the same discrimination FIX-NUMERIC-01a uses for
+     * numbers, so neither side of the pair can be reached by the other.
+     */
+    /**
+     * FIX-QUERY-OPERATORS-01: one typed-equality predicate, shared by $eq, $ne, $in, $nin.
+     *
+     * Each of those four asks the same question -- does the stored value equal this
+     * operand -- and each used to answer it its own way, so fixing $eq in FIX-QUERY-C2
+     * left the other three wrong. Issue #17 measured what that cost:
+     *
+     *   {"b": {"$ne":  true}}   returned every record, including the boolean it excludes
+     *   {"b": {"$in":  [true]}} returned nothing
+     *   {"b": {"$nin": [true]}} excluded nothing
+     *   {"n": "9"}              matched the stored NUMBER 9 as well as the string "9"
+     *
+     * The first three share a cause beyond type confusion: they bound the raw PHP bool,
+     * which PDO sends as 1. The left side is the text `true`, so `'true' != '1'` is true
+     * for every row and `'true' IN ('1')` is false for every row -- filters that look
+     * applied and are not. Routing all four through one predicate makes that unrepresentable:
+     * the operand is converted exactly once, where its type is decided.
+     *
+     * The predicate is built so it is never NULL for a present field. `expr IS NOT NULL AND
+     * expr = ?` yields FALSE -- not unknown -- when the stored type is ineligible, which is
+     * what $ne and $nin need: a stored boolean must NOT equal the string "true", so it must
+     * be RETURNED by `$ne: "true"`. Written as a bare `expr = ?` the comparison would be
+     * unknown, NOT unknown is unknown, and the row would vanish from both sides of the
+     * question.
+     *
+     * @return array{0: string, 1: array<int, mixed>} SQL fragment and its bindings
+     */
+    protected function typedEqualityPredicate(string $field, mixed $value): array
     {
         if (is_bool($value)) {
-            $str = $value ? 'true' : 'false';
-            $builder->whereRaw("{$extract} = ?", [$str]);
-        } else {
-            $builder->whereRaw("{$extract} = ?", [$value]);
+            $expr = $this->jsonBooleanExpression($field);
+
+            return ["({$expr} IS NOT NULL AND {$expr} = ?)", [$value ? 'true' : 'false']];
         }
+
+        if (is_int($value) || is_float($value)) {
+            // FIX-NUMERIC-01a's expression: NULL for anything not a stored JSON number,
+            // so a numeric-looking string is ineligible rather than coerced.
+            $expr = $this->jsonNumericExpression($field);
+
+            return ["({$expr} IS NOT NULL AND {$expr} = ?)", [$value]];
+        }
+
+        if (is_string($value)) {
+            $expr = $this->jsonStringExpression($field);
+
+            if (Record::query()->getConnection()->getDriverName() === 'pgsql') {
+                return ["({$expr} IS NOT NULL AND {$expr} = ?)", [$value]];
+            }
+
+            // FIX-QUERY-C5: the MySQL family needs the length guard, because the collation
+            // behind MariaDB's comparison is PAD SPACE and would equate "John" with "John ".
+            return [
+                "({$expr} IS NOT NULL AND {$expr} = ? AND CHAR_LENGTH({$expr}) = CHAR_LENGTH(?))",
+                [$value, $value],
+            ];
+        }
+
+        if ($value === null) {
+            // FIX-QUERY-NULL-MEMBERSHIP: a null ELEMENT means "stored as JSON null", the
+            // same meaning FIX-QUERY-NULL-01 gave the null operand on $eq.
+            //
+            // Only inPredicate() reaches this branch: applyEqCondition() and
+            // applyNotEqualCondition() short-circuit a null operand before calling here,
+            // so adding it does not alter $eq or $ne.
+            return [$this->jsonIsNullExpression($field), []];
+        }
+
+        // Anything else: unchanged.
+        $extract = $this->jsonExtract($field);
+
+        return ["({$extract} = ?)", [$value]];
+    }
+
+    /**
+     * The stored value's text, but only when it really is a JSON string; NULL otherwise.
+     *
+     * The third member of the set beside jsonNumericExpression() and jsonBooleanExpression(),
+     * and the one Issue #17 item 4 needed: without it a string operand reached a stored
+     * number, because both render as the same characters once the type tag is gone.
+     */
+    protected function jsonStringExpression(string $field): string
+    {
+        if (Record::query()->getConnection()->getDriverName() === 'pgsql') {
+            $json = $this->jsonPathAsJson($field);
+            $text = $this->jsonPathExpression($field);
+
+            return "(CASE WHEN jsonb_typeof({$json}) = 'string' THEN {$text} END)";
+        }
+
+        $json = $this->jsonPathExpression($field);
+
+        return "(CASE WHEN JSON_TYPE({$json}) = 'STRING' THEN JSON_UNQUOTE({$json}) END)";
+    }
+
+    protected function applyEqCondition(Builder $builder, string $field, mixed $value): void
+    {
+        if ($value === null) {
+            // FIX-QUERY-NULL-01: `{"v": null}` means "stored as JSON null".
+            //
+            // A missing key makes the type test NULL, not false, so the row is simply not
+            // matched -- which is the approved contract: missing is false for $eq: null.
+            $builder->whereRaw($this->jsonIsNullExpression($field));
+
+            return;
+        }
+
+        [$sql, $bindings] = $this->typedEqualityPredicate($field, $value);
+
+        $builder->whereRaw($sql, $bindings);
+    }
+
+    /**
+     * A null or missing field still satisfies $ne.
+     *
+     * That is deliberate and unchanged. $ne reads jsonNullCheck() -- the TEXT path, under
+     * which a JSON null and a missing key are one state -- while $exists reads
+     * jsonKeyMissingCheck() and tells them apart. The codebase therefore holds two answers
+     * to "is this field null or missing", each correct for its own operator. Changing $ne
+     * here would be a third semantics decision wearing a type-discrimination label.
+     */
+    protected function applyNotEqualCondition(
+        Builder $builder,
+        string $field,
+        mixed $value,
+        string $nullCheck,
+    ): void {
+        if ($value === null) {
+            // FIX-QUERY-NULL-01: true only for a field PRESENT and not JSON null.
+            //
+            // This is the one place the explicit null operand departs from how $ne treats
+            // a missing field everywhere else. For every other operand a missing field
+            // satisfies $ne, via $nullCheck -- that is unchanged and deliberately so. For
+            // the null operand the approved contract is that missing is FALSE on both
+            // sides: a field that is not there is neither equal to null nor unequal to it,
+            // and `$exists: false` is the question that asks about absence.
+            //
+            // The missing conjunct is evaluated first and is already false for an absent
+            // key, so the NULL that the type test yields there cannot leak into the result.
+            $missing = $this->jsonKeyMissingCheck($field);
+            $isNull = $this->jsonIsNullExpression($field);
+
+            $builder->whereRaw("(NOT {$missing} AND NOT {$isNull})");
+
+            return;
+        }
+
+        [$sql, $bindings] = $this->typedEqualityPredicate($field, $value);
+
+        $builder->whereRaw("({$nullCheck} OR NOT {$sql})", $bindings);
+    }
+
+    /**
+     * @param  array<int, mixed>  $values
+     * @return array{0: string, 1: array<int, mixed>}
+     */
+    protected function inPredicate(string $field, array $values): array
+    {
+        if ($values === []) {
+            // An empty list matches nothing, and must say so in SQL rather than produce
+            // `IN ()`, which is a syntax error on every engine here.
+            return ['(1 = 0)', []];
+        }
+
+        $parts = [];
+        $bindings = [];
+
+        // Per ELEMENT, not per list: `$in: [true, "true", 9, "9"]` is four different
+        // questions, and the old single IN list forced them all through one text
+        // comparison. Each element is discriminated by its own PHP type.
+        foreach ($values as $value) {
+            [$sql, $valueBindings] = $this->typedEqualityPredicate($field, $value);
+            $parts[] = $sql;
+            $bindings = array_merge($bindings, $valueBindings);
+        }
+
+        return ['('.implode(' OR ', $parts).')', $bindings];
+    }
+
+    /** @param  array<int, mixed>  $values */
+    protected function applyInCondition(Builder $builder, string $field, array $values): void
+    {
+        [$sql, $bindings] = $this->inPredicate($field, array_values($values));
+
+        $builder->whereRaw($sql, $bindings);
+    }
+
+    /**
+     * @param  array<int, mixed>  $values
+     *
+     * As with $ne, a null or missing field satisfies $nin, unchanged.
+     */
+    protected function applyNotInCondition(
+        Builder $builder,
+        string $field,
+        array $values,
+        string $nullCheck,
+    ): void {
+        [$sql, $bindings] = $this->inPredicate($field, array_values($values));
+
+        if (in_array(null, $values, true)) {
+            // The list names null explicitly, so the caller has said something about the
+            // null state and `$nullCheck` -- which lumps JSON null together with missing --
+            // can no longer stand in for it. Excluding both, then re-admitting nothing,
+            // mirrors `$ne: null`: a missing field is neither in the list nor out of it.
+            //
+            // Without this branch `$nullCheck` would return the very JSON-null record the
+            // caller asked to exclude, which is the defect.
+            $missing = $this->jsonKeyMissingCheck($field);
+
+            $builder->whereRaw("(NOT {$missing} AND NOT {$sql})", $bindings);
+
+            return;
+        }
+
+        // No null in the list: a null or missing field still satisfies $nin, unchanged.
+        $builder->whereRaw("({$nullCheck} OR NOT {$sql})", $bindings);
+    }
+
+    /**
+     * The stored value's text, but only when it really is a JSON boolean; NULL otherwise.
+     *
+     * Shaped like jsonNumericExpression(): the CASE guarantees the unquote is not reached
+     * for an ineligible value, and NULL -- rather than a false -- is what keeps an
+     * ineligible row out of the result without an error.
+     */
+    protected function jsonBooleanExpression(string $field): string
+    {
+        $driver = Record::query()->getConnection()->getDriverName();
+
+        if ($driver === 'pgsql') {
+            $json = $this->jsonPathAsJson($field);
+            $text = $this->jsonPathExpression($field);
+
+            return "(CASE WHEN jsonb_typeof({$json}) = 'boolean' THEN {$text} END)";
+        }
+
+        // MariaDB stores JSON as LONGTEXT, so the value still has to be unquoted before
+        // it can be compared; MySQL needs the same unquote to leave JSON-typed comparison
+        // behind, which is what made it match the string row.
+        $json = $this->jsonPathExpression($field);
+
+        return "(CASE WHEN JSON_TYPE({$json}) = 'BOOLEAN' THEN JSON_UNQUOTE({$json}) END)";
     }
 
     protected function applyRegexCondition(Builder $builder, string $extract, string $value): void
@@ -338,6 +580,72 @@ class RecordQueryBuilder
         } else {
             $builder->whereRaw("{$extract} REGEXP ?", [$value]);
         }
+    }
+
+    /**
+     * FIX-QUERY-C1: true only when the JSON key is ABSENT -- a stored JSON null is present.
+     *
+     * `$exists` asks whether the field is there, which is a different question from whether
+     * its value is null. jsonNullCheck() cannot answer it on PostgreSQL because it reads the
+     * TEXT path, and `data->>'s'` yields SQL NULL for a missing key and for a stored JSON
+     * null alike. So a record holding `{"s": null}` was reported as not having the field,
+     * and `$exists: true` returned 1 of 2 records -- the C1 contract failure, PostgreSQL
+     * only. Measured: for `{"s": null}`, `data->>'s' IS NULL` is true while `data->'s' IS
+     * NULL` is false; for `{"other": 1}` both are true.
+     *
+     * The JSON-typed path is the fix, and jsonPathAsJson() already is that path -- it was
+     * added for FIX-NUMERIC-01a's jsonb_typeof guard, and off PostgreSQL it returns the
+     * plain path expression, so the MySQL-family SQL here is byte-identical to what
+     * jsonNullCheck() produced. MySQL and MariaDB already satisfied C1: their JSON_EXTRACT
+     * returns a JSON null, which is not SQL NULL, so nothing needed changing there.
+     *
+     * This is deliberately a SEPARATE helper rather than a change to jsonNullCheck(), which
+     * `$ne` also uses. `$ne` treats a null or missing field as satisfying the comparison;
+     * switching that helper to key-presence would stop a JSON-null record satisfying `$ne`
+     * and quietly ship an unrelated semantics change under a C1 heading.
+     *
+     * Not `data ? 's'`: PostgreSQL's jsonb existence operator is a literal question mark and
+     * collides with PDO's positional placeholders. The `->` form avoids that entirely and
+     * needs no escaping convention.
+     */
+    /**
+     * FIX-QUERY-NULL-01: true only when the field is PRESENT and stored as JSON null.
+     *
+     * The three states -- present with a value, present and JSON null, missing -- had no
+     * expression that could tell the middle one apart. jsonNullCheck() reads the TEXT path,
+     * where a JSON null and a missing key are indistinguishable, and jsonKeyMissingCheck()
+     * answers presence, not nullness.
+     *
+     * The obvious composition, "present AND text-null", is wrong off PostgreSQL. There
+     * jsonPathAsJson() falls back to the plain path, so jsonKeyMissingCheck() and
+     * jsonNullCheck() are the SAME expression on MySQL and MariaDB -- both false for a
+     * stored JSON null, because JSON_EXTRACT returns a JSON null that is not SQL NULL. The
+     * composition would have reported false on three of four engines while looking correct
+     * on the reference one.
+     *
+     * So this asks the stored TYPE, the same discrimination jsonNumericExpression(),
+     * jsonBooleanExpression() and jsonStringExpression() use:
+     *
+     *   PostgreSQL     jsonb_typeof(data->'v') = 'null'
+     *   MySQL/MariaDB  JSON_TYPE(json_extract(...)) = 'NULL'
+     *
+     * For a missing key both type functions yield NULL, so the comparison is unknown and
+     * the row does not match -- which is exactly the approved contract for a missing field.
+     */
+    protected function jsonIsNullExpression(string $field): string
+    {
+        if (Record::query()->getConnection()->getDriverName() === 'pgsql') {
+            return "(jsonb_typeof({$this->jsonPathAsJson($field)}) = 'null')";
+        }
+
+        return "(JSON_TYPE({$this->jsonPathExpression($field)}) = 'NULL')";
+    }
+
+    protected function jsonKeyMissingCheck(string $field): string
+    {
+        $path = $this->jsonPathAsJson($field);
+
+        return "({$path} IS NULL)";
     }
 
     /**

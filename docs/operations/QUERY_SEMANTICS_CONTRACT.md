@@ -1,7 +1,9 @@
 # Mozia Query Semantics Contract
 
-**Version:** 0.1.0 — DRAFT (proposed, not implemented)
-**Status:** specification only. No production code implements this yet.
+**Version:** 0.2.0 — PARTIALLY IMPLEMENTED
+**Status:** sections 1, 2 and the string clauses of section 5 are implemented and are
+enforced by regression tests on all four engines below. Everything else remains a
+proposal that no production code implements.
 **Evidence base:** verified against PostgreSQL 16.15, MySQL 8.4.13, MariaDB 10.11.19 and MariaDB 11.4.13.
 
 ---
@@ -21,15 +23,19 @@ Three kinds of statement appear, and they are not interchangeable:
 | **OPEN** | A product decision nobody has made. Listed so it is not invented by whoever implements first. |
 | *(evidence)* | What the engines actually do today, from DB-COMPAT-01. |
 
-Nothing here is certified. Engine characterisation is not application compatibility:
-every observation below came from raw SQL probes, not from `RecordQueryBuilder`, Eloquent
-or the record API. DB-COMPAT-02 exists to close that gap.
+Implemented does not mean certified, and it does not make an engine supported.
+**PostgreSQL 16 remains the only certified engine.** The clauses marked IMPLEMENTED are
+exercised on MySQL 8.4 and MariaDB 10.11 and 11.4 so that a divergence is caught rather
+than discovered later; that is regression coverage, not production certification. The
+clauses still marked MUST without that label came from raw SQL probes rather than from
+`RecordQueryBuilder`, and nothing about them has changed.
 
 ---
 
-## 1. Missing key vs JSON null vs SQL NULL
+## 1. Missing key vs JSON null vs SQL NULL — IMPLEMENTED
 
-Three states, currently conflated in different ways by different engines.
+Three states. They were conflated in different ways by different engines; they are now
+distinguished identically on all four.
 
 | State | Example | Must be |
 | --- | --- | --- |
@@ -41,21 +47,25 @@ Three states, currently conflated in different ways by different engines.
 **C1.2 MUST** — `$exists: false` matches only an absent field.
 **C1.3 MUST** — the three states are distinguishable through the API.
 
-*Evidence.* No engine delivers this through the production expression. PostgreSQL's `->>`
-yields SQL NULL for both absent and JSON null, so `$exists` returned `[1,2,5]` — **missing
-the JSON-null row**. The MySQL family returned `[1,2,3,5]`, but for the wrong reason:
-`JSON_UNQUOTE` renders JSON null as the four-character string `'null'`, which is not SQL
-NULL and is **indistinguishable from a stored string `"null"`**.
+*Original evidence.* PostgreSQL's `->>` yielded SQL NULL for both absent and JSON null, so
+`$exists` returned `[1,2,5]` — **missing the JSON-null row**. The MySQL family returned
+`[1,2,3,5]`, but for the wrong reason: `JSON_UNQUOTE` renders JSON null as the
+four-character string `'null'`, which is not SQL NULL and is **indistinguishable from a
+stored string `"null"`**.
 
-> **The production `$exists` returns different rows on PostgreSQL than on MySQL/MariaDB
-> today.** This is a live cross-engine divergence, not a future risk.
+*Resolution.* `$exists` now uses the typed form — `jsonb_exists()` / `JSON_CONTAINS_PATH`
+— so the three states are distinguished through the record API on every engine.
+`tests/Feature/FieldExistenceTest.php` and `tests/Feature/JsonNullSemanticsTest.php` pin
+it, and both run on all four engines in the mandatory suite.
 
-A conforming implementation needs the typed form — `jsonb_exists()` / `JSON_CONTAINS_PATH`
-— which returned `[1,2,3,5]` identically on all four engines.
+The null operand has a rule worth stating plainly, because it differs from every other
+operand: `{"v": {"$eq": null}}` and `{"v": {"$ne": null}}` are disjoint and **neither**
+matches a record where the field is absent. A field that is not there is neither equal to
+null nor unequal to it; `$exists: false` is the question that asks about absence.
 
 ---
 
-## 2. Type-sensitive equality
+## 2. Type-sensitive equality — IMPLEMENTED
 
 **C2.1 MUST** — JSON booleans, strings and numbers retain distinct types. A query for
 boolean `true` does not match the string `"true"`, and a query for number `9` does not
@@ -63,14 +73,21 @@ match the string `"9"`.
 **C2.2 MUST** — `$eq` and `$ne` compare both value and JSON type.
 **C2.3 MUST** — `$ne` matches records where the field is present with a different value.
 
-**OPEN 2.a** — does `$ne` match a record where the field is **absent**? Current production
-SQL `(path IS NULL OR path != v)` includes absent and JSON-null rows on every engine
-(`[2,3,4,5]`). That may be right, but it has never been decided.
+**C2.4 MUST** — for any operand other than null, an absent field and a JSON-null field
+both satisfy `$ne`. For the null operand see section 1.
 
-*Evidence.* Every engine matched both the boolean `true` and the string `"true"` for the
-same query: `[1,5]` on all four. Type collapse on extraction is **universal**, not a MySQL
-problem. `JSON_TYPE` / `jsonb_typeof` separates them — but note the value differs in case:
-PostgreSQL returns `string`, the MySQL family returns `STRING`.
+*Original evidence.* Every engine matched both the boolean `true` and the string `"true"`
+for the same query: `[1,5]` on all four. Type collapse on extraction was **universal**, not
+a MySQL problem.
+
+*Resolution.* Each JSON type now has its own predicate, built from `JSON_TYPE` /
+`jsonb_typeof` (whose result differs in case between families — PostgreSQL `string`, the
+MySQL family `STRING` — which the implementation accounts for). `$eq`, `$ne`, `$in` and
+`$nin` all ask that one question in one place rather than each deciding separately.
+`tests/Feature/TypeSensitiveEqualityTest.php` and `tests/Feature/TypedOperatorsTest.php`
+pin the types; `tests/Feature/NullMembershipTest.php` pins `$in`/`$nin`.
+
+**OPEN 2.a is resolved** by C2.4, which was previously undecided.
 
 ---
 
@@ -123,7 +140,7 @@ the strings** as `'null'` rather than as a null, so it is not merely a position 
 
 ---
 
-## 5. Case sensitivity, trailing space, collation
+## 5. Case sensitivity, trailing space, collation — PARTIALLY IMPLEMENTED
 
 **C5.1 MUST** — string equality on record data is case-sensitive.
 **C5.2 MUST** — trailing whitespace is significant.
@@ -133,11 +150,18 @@ the strings** as `'null'` rather than as a null, so it is not merely a position 
 a `*_ci` collation would make JSON comparison case-insensitive. It does not; JSON
 extraction does not inherit the column collation.
 
-Trailing space does **not** hold: `'John ' = 'John'` matched on MySQL 8.4 and both MariaDB
-versions, and did not on PostgreSQL. PAD SPACE semantics are live.
+Trailing space originally did **not** hold: `'John ' = 'John'` matched on MySQL 8.4 and
+both MariaDB versions, and did not on PostgreSQL. PAD SPACE semantics were live.
 
-Collation defaults differ even between MariaDB LTS releases — 10.11 `utf8mb4_general_ci`,
-11.4 `utf8mb4_uca1400_ai_ci` — so C5.3 requires explicit pinning, not a default.
+*Resolution (C5.1, C5.2).* String equality compares the unquoted value and, on the MySQL
+family only, additionally requires equal character length. Two strings equal under a PAD
+SPACE collation differ only by trailing blanks, so the length requirement removes exactly
+that difference and nothing else. PostgreSQL needs no guard and does not get one.
+`tests/Feature/StringEqualityTest.php` pins it on all four engines.
+
+**C5.3 is NOT implemented.** Collation defaults still differ even between MariaDB LTS
+releases — 10.11 `utf8mb4_general_ci`, 11.4 `utf8mb4_uca1400_ai_ci` — so a deployment that
+wants C5.3 must pin collation explicitly. Nothing in this correction pins it.
 
 **OPEN 5.a** — whether `app_users.email` uniqueness is case-sensitive. This is an identity
 decision, not a query one, and changes signup behaviour between engines.
@@ -217,3 +241,4 @@ certified regardless of how the clauses above resolve.
 | Version | Change |
 | --- | --- |
 | 0.1.0 | Initial draft from DB-COMPAT-01 runtime evidence. No clause implemented. |
+| 0.2.0 | Sections 1 and 2 implemented and pinned by regression tests on PostgreSQL 16, MySQL 8.4 and MariaDB 10.11 and 11.4. C5.1 and C5.2 implemented; C5.3 explicitly not. OPEN 2.a resolved as C2.4. Sections 3, 4, 6, 7, 8 and 9 unchanged and still unimplemented. |

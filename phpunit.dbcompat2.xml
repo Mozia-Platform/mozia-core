@@ -35,9 +35,15 @@
             describes, which is why the workflow runs this suite last: after the reports
             have been written and validated.
         -->
-        <testsuite name="NumericRegression">
+        <testsuite name="QueryRegression">
             <file>tests/Feature/NumericFilteringTest.php</file>
             <file>tests/Feature/NumericOrderingTest.php</file>
+            <file>tests/Feature/TypeSensitiveEqualityTest.php</file>
+            <file>tests/Feature/StringEqualityTest.php</file>
+            <file>tests/Feature/FieldExistenceTest.php</file>
+            <file>tests/Feature/TypedOperatorsTest.php</file>
+            <file>tests/Feature/JsonNullSemanticsTest.php</file>
+            <file>tests/Feature/NullMembershipTest.php</file>
         </testsuite>
     </testsuites>
     <php>
