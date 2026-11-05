@@ -1,0 +1,15 @@
+{
+  "name": "mozia-docs-site",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Mozia developer documentation site. Isolated from the application's own Node and PHP dependencies.",
+  "type": "module",
+  "scripts": {
+    "dev": "vitepress dev",
+    "build": "vitepress build",
+    "preview": "vitepress preview"
+  },
+  "devDependencies": {
+    "vitepress": "^1.5.0"
+  }
+}
