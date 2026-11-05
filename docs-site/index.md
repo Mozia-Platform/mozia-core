@@ -56,6 +56,22 @@ the hosting is yours to choose.
 - **[API reference](/api/)** — the endpoints that actually exist, taken from the
   application's own route table.
 
+## Use it from your stack
+
+One Notes collection, the same four fields, read and written from each of these:
+
+| Web | Native |
+|---|---|
+| [JavaScript / Node](/frameworks/javascript) | [React Native](/sdks/react-native) |
+| [React](/frameworks/react) | [Flutter](/sdks/flutter) |
+| [Next.js](/frameworks/nextjs) | [iOS / Swift](/sdks/ios) |
+| [Vue](/frameworks/vue) | [Android / Kotlin](/sdks/android) |
+| [REST](/api/) · [CLI](/sdks/cli) | |
+
+The four web versions were installed, built and run against a live server — see
+[what was verified](/frameworks/). The native snippets come from each SDK's public
+API but could not be executed, because none of those packages is installable yet.
+
 ## Scope of this documentation
 
 Everything here describes **self-hosted Mozia Core**. Hosted and commercial functionality

@@ -80,3 +80,14 @@
   .vp-doc table { font-size: 0.9em; }
   .VPHero .text { max-width: 100%; }
 }
+
+/* A wide table must not widen the page. The compatibility matrices have six
+   columns, which cannot fit a phone, so let the table scroll inside its own box
+   instead of pushing the whole document sideways. */
+@media (max-width: 640px) {
+  .vp-doc table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+}

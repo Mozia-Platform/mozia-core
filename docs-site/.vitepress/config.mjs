@@ -48,6 +48,7 @@ export default defineConfig({
     nav: [
       { text: 'Get Started', link: '/guide/quick-start' },
       { text: 'Documentation', link: '/guide/concepts' },
+      { text: 'Frameworks', link: '/frameworks/' },
       { text: 'API', link: '/api/' },
       { text: 'SDKs', link: '/sdks/' },
     ],
@@ -59,6 +60,7 @@ export default defineConfig({
           items: [
             { text: 'Quick Start', link: '/guide/quick-start' },
             { text: 'Core concepts', link: '/guide/concepts' },
+            { text: 'Example: Notes app', link: '/guide/example-app' },
           ],
         },
         {
@@ -76,6 +78,27 @@ export default defineConfig({
             { text: 'Deployment', link: '/guide/deployment' },
             { text: 'Compatibility', link: '/guide/compatibility' },
             { text: 'Troubleshooting', link: '/guide/troubleshooting' },
+          ],
+        },
+      ],
+      '/frameworks/': [
+        {
+          text: 'Frameworks',
+          items: [
+            { text: 'Overview', link: '/frameworks/' },
+            { text: 'JavaScript and Node', link: '/frameworks/javascript' },
+            { text: 'React', link: '/frameworks/react' },
+            { text: 'Next.js', link: '/frameworks/nextjs' },
+            { text: 'Vue', link: '/frameworks/vue' },
+          ],
+        },
+        {
+          text: 'Native SDKs',
+          items: [
+            { text: 'React Native', link: '/sdks/react-native' },
+            { text: 'Flutter', link: '/sdks/flutter' },
+            { text: 'iOS', link: '/sdks/ios' },
+            { text: 'Android', link: '/sdks/android' },
           ],
         },
       ],
@@ -105,6 +128,15 @@ export default defineConfig({
             { text: 'iOS', link: '/sdks/ios' },
             { text: 'Android', link: '/sdks/android' },
             { text: 'CLI', link: '/sdks/cli' },
+          ],
+        },
+        {
+          text: 'Web frameworks',
+          items: [
+            { text: 'Overview', link: '/frameworks/' },
+            { text: 'React', link: '/frameworks/react' },
+            { text: 'Next.js', link: '/frameworks/nextjs' },
+            { text: 'Vue', link: '/frameworks/vue' },
           ],
         },
       ],

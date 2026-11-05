@@ -1,53 +1,114 @@
-# Android SDK
+# Android and Kotlin
 
-Kotlin library, namespace `io.mozia.sdk`. `minSdk` 24, `compileSdk` 34, JVM target 17.
+## Status
 
-::: warning No Maven distribution
-There is **nothing published under `io.mozia`**, and the module declares no `group`,
-`version` or publishing configuration. A Gradle coordinate cannot resolve it today.
-:::
+**No published artifact.** The library is not on Maven Central or any other
+repository, and the Gradle build declares **no `group` and no `version`**, so it
+cannot be published as it stands. The source compiles, lints and its unit tests
+pass in CI.
 
-## Verified
+## Runtime and platform
 
-- **8 JVM unit tests** pass (request contracts, and paginated decoding).
-- **Runs on an Android emulator**: 9 tests executed on **Pixel_9_Pro_XL_2, API 36**,
-  issuing real HTTP against a live Core — client init, signup with `name`, typed login
-  failure, invalid key `401`, records CRUD ending in `404`, typed JSON equality,
-  pagination decoding, a refused missing collection.
+| | |
+|---|---|
+| `minSdk` | 24 |
+| `compileSdk` | 34 |
+| JVM target | 17 |
+| HTTP | OkHttp |
+| JSON | Gson |
 
-Not verified: physical device, realtime, file APIs.
+The API is built on Kotlin coroutines — every call is a `suspend` function.
 
-## A defect found on the emulator, now fixed
+## Install
 
-Paginated responses deserialized with an erased generic, so `data` came back full of
-Gson's `LinkedTreeMap`. Parsing succeeded and the `ClassCastException` landed at the
-caller's first element access — **any app iterating a query result crashed**. It was
-invisible to tests that only checked `data.size`.
+Once an artifact is published:
 
-Fixed, and pinned by a regression test that runs without an emulator.
+```kotlin
+dependencies {
+    implementation("io.mozia:mozia-android:1.0.0")
+}
+```
 
-## Usage (unpublished draft)
+No such coordinate exists today. Do not substitute a Git dependency on the private
+repository.
+
+## Initialize
 
 ```kotlin
 import io.mozia.sdk.Mozia
 import io.mozia.sdk.MoziaConfig
-import io.mozia.sdk.QueryParams
 
 val mozia = Mozia(
     MoziaConfig(
-        serverURL = "https://your-mozia-server.com",
-        appKey = "your-public-app-key",
+        serverURL = "https://your-mozia-server.example",
+        appKey = "mz_js_your_public_key",
     )
 )
-
-val page = mozia.records.query(appId = 1, collectionId = 1, params = QueryParams(limit = 10))
 ```
 
-Suspending functions — call them from a coroutine. Errors are raised as `MoziaError`
-carrying `status`, `code` and `errors`.
+Never ship a `rest_api_key` or `master_key` in an APK — it can be read out of the
+shipped binary and carries write access to every record in the app.
 
-## Emulator networking
+## Authenticate
 
-Inside an emulator, `localhost` is the emulator. Reach a Core running on your machine at
-**`10.0.2.2`**. Plain HTTP additionally needs `usesCleartextTraffic` in a development
-build.
+```kotlin
+val auth = mozia.auth.login(
+    appId,
+    LoginParams(email = "ada@example.test", password = "correct horse battery staple"),
+)
+
+val client = mozia.withSession(auth.data.sessionToken)
+```
+
+`SignupParams` requires `name`, `email`, `password` and `passwordConfirmation`
+(sent as `password_confirmation`).
+
+## Create and read records
+
+```kotlin
+client.records.create(
+    appId, collectionId,
+    mapOf("title" to "From Android", "done" to false, "priority" to 2),
+)
+
+val page = client.records.query(
+    appId, collectionId,
+    QueryParams(where = mapOf("done" to false), order = "-priority"),
+)
+
+page.data.forEach { println(it.data["title"]) }
+```
+
+Call these from a coroutine scope — `lifecycleScope` or `viewModelScope`, not the
+main thread directly.
+
+A **public key alone returns an empty list** for owner-scoped records.
+
+## Handle errors
+
+```kotlin
+try {
+    client.records.create(appId, collectionId, mapOf("body" to "no title"))
+} catch (e: MoziaError) {
+    Log.w("Mozia", "${e.status} ${e.code}: ${e.message}")
+}
+```
+
+`MoziaError` is an `Exception` carrying `status`, optional `code` and optional field
+`errors`.
+
+## Known limitations
+
+- **No published artifact, no `group`, no `version`.**
+- Verified on an **emulator** only. **Physical-device behaviour is not verified.**
+  An emulator reaches a host machine's server at `10.0.2.2`, not `localhost`.
+- Realtime needs a broadcaster; without one, subscribe fails with
+  `REALTIME_UNAVAILABLE`.
+- Paginated responses decode into their element type — a fix for a generic-erasure
+  bug that previously produced `LinkedTreeMap` and crashed consumers. Make sure you
+  are past that change before relying on typed iteration.
+
+## Full API
+
+See the [API reference](../api/). `Mozia` exposes `auth`, `records`, `files`,
+`push`, `functions` and `livequery`.

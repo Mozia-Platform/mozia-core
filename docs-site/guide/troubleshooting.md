@@ -19,6 +19,34 @@ docker exec mozia-app php artisan mozia:deployment-check
 
 `database` reports `OK` with the engine when the connection works.
 
+## The list is empty, but the request succeeded
+
+HTTP 200, `"data": []`, no error — and you know the records exist.
+
+Almost always this is a read without a session. A record created by an app user is
+**owner-scoped**: its ACL names only its creator, so anyone else reads zero rows
+rather than being refused. Measured against the same three records:
+
+| Principal | Rows |
+|---|---|
+| `javascript_key` (public) | 0 |
+| `rest_api_key` (secret) | 0 |
+| `master_key` | 3 |
+| The app-user session that created them | 3 |
+
+Fix it by signing the user in and passing the session:
+
+```js
+const { data } = await mozia.auth.login(appId, { email, password });
+const client = mozia.withSession(data.session_token);
+```
+
+If you need a server-side view of every record, use a `master_key` — on a server
+only, never in a bundle or a binary.
+
+If it is still empty with a session, the record's ACL does not name that user. Pass
+an explicit `acl` when creating records you intend to share.
+
 ## `401 UNAUTHENTICATED`
 
 - `X-Mozia-App-Key` missing, mistyped, or from a different app.

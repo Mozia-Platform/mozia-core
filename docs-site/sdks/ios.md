@@ -1,50 +1,108 @@
-# iOS SDK
+# iOS and Swift
 
-Swift package `Mozia`. iOS 15+, macOS 12+, Swift tools 5.9.
+## Status
 
-::: warning No release tag
-Swift Package Manager resolves versions from **Git tags**, and this repository has none.
-There is no version to pin, so it cannot be added as a dependency yet.
-:::
+**No released version.** The repository carries **zero git tags**, and Swift Package
+Manager resolves by tag — so there is no version for `.package(url:from:)` to find.
+The source builds and its unit tests pass; distribution does not exist yet.
 
-## Verified
+## Runtime and platform
 
-- **13 unit tests** (request encoding) pass; the package compiles under Swift 6.2.
-- **Runs on an iOS simulator**: 9 tests executed on **iPhone 17 Pro / iOS 26.0**, issuing
-  real HTTP from inside the simulator against a live Core — client init, signup with
-  `name`, typed login failure, invalid key `401`, records CRUD ending in `404`, typed JSON
-  equality, pagination decoding, a refused missing collection.
+| | |
+|---|---|
+| Swift tools | 5.9 |
+| iOS | 15 or newer |
+| macOS | 12 or newer |
+| Dependencies | **none** — Foundation only |
 
-Not verified: physical device, realtime, file APIs.
+The API is `async`/`await` throughout.
 
-## Usage (unpublished draft)
+## Install
+
+Once a version is tagged:
+
+```swift
+.package(url: "https://github.com/Mozia-Platform/mozia-ios", from: "1.0.0")
+```
+
+That tag does not exist today, so this will fail to resolve. Do not point SwiftPM at
+a branch of a private repository as a substitute.
+
+## Initialize
 
 ```swift
 import Mozia
 
 let mozia = Mozia(config: MoziaConfig(
-    serverURL: "https://your-mozia-server.com",
-    appKey: "your-public-app-key"
+    serverURL: "https://your-mozia-server.example",
+    appKey: "mz_js_your_public_key"
 ))
-
-let auth = try await mozia.auth.signup(
-    appId: .int(1),
-    params: SignupParams(
-        name: "Ada Lovelace",
-        email: "user@example.com",
-        password: "secret",
-        passwordConfirmation: "secret"
-    )
-)
 ```
 
-## Reading record fields
+Never ship a `rest_api_key` or `master_key` in an app binary — it can be read
+straight out of the bundle.
 
-Record payloads decode as `[String: AnyCodable]`, so values are behind `.value`:
+## Authenticate
 
 ```swift
-let title = record.data["title"]?.value as? String
+let auth = try await mozia.auth.login(
+    appId: appId,
+    params: LoginParams(email: "ada@example.test", password: "correct horse battery staple")
+)
+
+let client = mozia.withSession(auth.data.sessionToken)
 ```
 
-A plain `record.data["title"] as? String` is always `nil`. This differs from the other
-SDKs, which return native values.
+`SignupParams` requires `name`, `email`, `password` and `passwordConfirmation`.
+
+## Create and read records
+
+```swift
+_ = try await client.records.create(
+    appId: appId,
+    collectionId: collectionId,
+    data: ["title": "From iOS", "done": false, "priority": 2]
+)
+
+let page = try await client.records.query(
+    appId: appId,
+    collectionId: collectionId,
+    params: QueryParams(where: ["done": false], order: "-priority")
+)
+
+for record in page.data {
+    print(record.data["title"] ?? "")
+}
+```
+
+`record.data` is `[String: AnyCodable]`, so unwrap through the `AnyCodable` value
+rather than casting straight to `String`.
+
+A **public key alone returns an empty list** for owner-scoped records.
+
+## Handle errors
+
+```swift
+do {
+    _ = try await client.records.create(appId: appId, collectionId: collectionId, data: ["body": "no title"])
+} catch let error as MoziaError {
+    print(error.status, error.code ?? "", error.message)
+}
+```
+
+`MoziaError` carries `message`, `status`, optional `code` and optional field
+`errors`.
+
+## Known limitations
+
+- **No tags, so no SwiftPM installation.**
+- Verified in the **iOS Simulator** only. **Physical-device behaviour is not
+  verified**, nor is background execution or push delivery.
+- Realtime needs a broadcaster; without one, subscribe fails with
+  `REALTIME_UNAVAILABLE`.
+- No Objective-C bridging header; this is a Swift-only package.
+
+## Full API
+
+See the [API reference](../api/). `Mozia` exposes `auth`, `records`, `files`,
+`push`, `functions`, plus `livequerySubscribe(appId:collection:query:callbacks:)`.

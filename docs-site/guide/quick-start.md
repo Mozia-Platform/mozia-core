@@ -77,10 +77,24 @@ curl -i http://127.0.0.1:8080/up
 Visit **http://127.0.0.1:8080** and register the first account. That account administers
 the platform; it is **not** an app user.
 
+![The Mozia dashboard after signing in, showing the platform navigation and the apps section](/images/dashboard-home.png)
+
 ## 6. Create an app, a key and a collection
 
 Do this in the dashboard: create an app, then a collection with the fields you need, then
 generate an API key.
+
+An app's overview collects everything it owns — collections, files, app users, keys:
+
+![App overview for a demo app, with cards for Collections, Files, Realtime, App Users and Settings](/images/app-overview.png)
+
+Collections live under the app you created:
+
+![Collections list for the demo app showing a single notes collection](/images/collections-list.png)
+
+A collection is a named schema. Each field has a name, a type and whether it is required:
+
+![Collection schema view listing the title, body, done and priority fields with their types](/images/collection-schema.png)
 
 ::: tip A key's value is shown once
 Creating an app also creates keys, but `GET /api/apps/{app}/keys` returns **metadata
@@ -139,6 +153,11 @@ curl -s -X POST http://127.0.0.1:8080/api/apps/APP_ID/collections/COLLECTION_ID/
   -d '{"data":{"title":"Hello"}}'
 ```
 
+Records you write show up in the dashboard immediately. `Restricted` in the ACL column
+means the record is owner-scoped — only its creator can read it back:
+
+![Records table listing three note records with their fields and a Restricted ACL badge on each](/images/records-table.png)
+
 ::: warning A new collection is closed
 If this returns `404`, that is the default: a new collection grants nothing to app users
 or to public keys. Grant access on the collection first — see
@@ -146,8 +165,19 @@ or to public keys. Grant access on the collection first — see
 so a collection's existence is not revealed to someone who cannot read it.
 :::
 
-## Next
+## Next: pick your framework
+
+| | |
+|---|---|
+| [JavaScript / Node](/frameworks/javascript) | a runnable script, start to finish |
+| [React](/frameworks/react) | Vite, session, cleanup on unmount |
+| [Next.js](/frameworks/nextjs) | Server Components, and the Suspense boundary you need |
+| [Vue](/frameworks/vue) | Vue 3 with `<script setup>` |
+| [React Native](/sdks/react-native) · [Flutter](/sdks/flutter) · [iOS](/sdks/ios) · [Android](/sdks/android) | native SDKs, and what still blocks each one |
+
+Or keep reading:
 
 - [Core concepts](/guide/concepts) — apps, collections, records, app users, keys
 - [Data](/guide/data) — filtering, JSON queries, pagination
 - [API reference](/api/) — the endpoints that exist
+- [Troubleshooting](/guide/troubleshooting) — when the list comes back empty
