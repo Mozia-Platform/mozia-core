@@ -114,7 +114,7 @@ export default defineConfig({
 
     footer: {
       message: 'Your Backend. Your Database. Your Hosting.',
-      copyright: 'Open-source, self-hosted Backend-as-a-Service.',
+      copyright: 'Mozia Core is licensed under the Apache License, Version 2.0.',
     },
 
     docFooter: { prev: 'Previous', next: 'Next' },
