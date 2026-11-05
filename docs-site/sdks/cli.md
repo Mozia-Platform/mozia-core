@@ -3,8 +3,9 @@
 `mozia-cli` — a command-line client for apps, collections, records and keys.
 
 ::: warning Published version is behind the source
-npm has **0.1.0**. The source is **0.2.0**, unpublished. `npm install -g mozia-cli`
-installs the older client.
+`mozia-cli` **is on npm** at version **0.1.0**. The source is **0.2.0**, which is **not**
+published. `npm install -g mozia-cli` therefore succeeds and installs 0.1.0, an older
+client than this page describes.
 :::
 
 ## Verified

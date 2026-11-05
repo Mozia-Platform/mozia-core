@@ -1,62 +1,69 @@
 ---
 layout: home
+title: Mozia — Your Backend. Your Database. Your Hosting.
+titleTemplate: false
 hero:
   name: Mozia
-  text: A backend you host yourself
-  tagline: Apps, collections, typed records, app users, API keys, file storage and a dashboard — on PHP 8.4, Laravel 12 and PostgreSQL.
+  text: Your Backend. Your Database. Your Hosting.
+  tagline: Build freely. Deploy on your terms. An open-source, self-hosted Backend-as-a-Service — you own the backend, the database and the infrastructure it runs on.
   actions:
     - theme: brand
-      text: Quick Start
+      text: Get Started
       link: /guide/quick-start
+    - theme: alt
+      text: Explore Documentation
+      link: /guide/concepts
     - theme: alt
       text: API reference
       link: /api/
-    - theme: alt
-      text: SDK status
-      link: /sdks/
 features:
-  - title: Collections and typed records
-    details: Define fields with types. Queries respect them — a boolean never matches the string that spells it, and a stored JSON null is distinguishable from a missing field.
-    link: /guide/data
-  - title: Authentication that separates concerns
-    details: Dashboard users run the platform. App users belong to your application. API keys are scoped by type, and public keys can never write.
-    link: /guide/authentication
-  - title: Closed by default
-    details: A new collection grants nothing. App users and public keys each get their own permissions, and neither is granted until you grant it.
+  - title: Your backend
+    details: Apps, collections, typed records, app users, API keys and file storage, behind a REST API you run. No proprietary hosted service is required, and none is assumed.
     link: /guide/concepts
-  - title: File storage
-    details: Upload and download through the API, on local disk or any S3-compatible backend.
-    link: /guide/files
-  - title: Self-hosted, no hosted tier required
-    details: Core runs standalone. It requires no private package and no external service beyond a database.
+  - title: Your database
+    details: Mozia connects to a PostgreSQL 16 instance you control. Your data stays in your database, reachable with the tools you already use.
+    link: /guide/compatibility
+  - title: Your hosting
+    details: Docker, a server, or your own infrastructure. The image is built from source and the application has no external dependency beyond its database.
     link: /guide/deployment
+  - title: Typed, predictable queries
+    details: Field types are enforced where it counts — a boolean never matches the string that spells it, and a stored JSON null stays distinguishable from a missing field.
+    link: /guide/data
+  - title: Closed by default
+    details: A new collection grants nothing. App users and public keys are permitted separately, and neither is granted until you say so.
+    link: /guide/concepts#acl-and-roles
   - title: Honest about its limits
-    details: What is verified, what is not, and which database engine is actually certified — stated on the page rather than implied.
+    details: What is verified, what is not, and which database engine is actually certified — written on the page rather than implied.
     link: /guide/compatibility
 ---
 
-## What Mozia is
+## Build freely. Deploy on your terms.
 
-A backend you run on your own infrastructure. You create an **app**, define **collections**
-with typed fields, and read and write **records** over a REST API. Your application's end
-users are **app users**, authenticated separately from the people who administer the
-platform. Access is controlled per collection, for app users and public keys
-independently.
+Mozia is an open-source, self-hosted **Backend-as-a-Service**. You create an **app**,
+define **collections** with typed fields, and read and write **records** over a REST API.
+Your application's end users are **app users**, authenticated separately from the people
+who administer the platform.
 
-There is a web dashboard for creating apps, collections and API keys, and a REST API for
-everything your application does at runtime.
+The point is control. The backend is yours to run, the database is yours to connect, and
+the hosting is yours to choose.
 
-## What this documentation covers
+## Start here
+
+- **[Get Started](/guide/quick-start)** — from a clean machine to your first authenticated
+  API request, in copy-paste steps.
+- **[Explore Documentation](/guide/concepts)** — apps, collections, records, app users,
+  permissions and keys.
+- **[API reference](/api/)** — the endpoints that actually exist, taken from the
+  application's own route table.
+
+## Scope of this documentation
 
 Everything here describes **self-hosted Mozia Core**. Hosted and commercial functionality
 is a separate, private product and is not documented here.
 
-Start with the [Quick Start](/guide/quick-start) — it goes from a fresh checkout to a
-successful authenticated API request. If you would rather read the contracts first, the
-[API reference](/api/) lists the endpoints that actually exist.
-
 ::: warning Current status
-Mozia has not had a public release. The SDKs are **not published** to their registries
-yet — see [SDK status](/sdks/) for exactly what is and is not available. The REST API is
-usable today with any HTTP client.
+Mozia has not had a public release. Most SDKs are not installable yet, and two are
+published only at **older versions** than the source documented here — see
+[SDK status](/sdks/) for exactly what is available. The REST API is usable today with any
+HTTP client.
 :::

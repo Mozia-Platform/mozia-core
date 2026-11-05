@@ -3,9 +3,10 @@
 `@mozia/js` — browser and Node, ESM, with TypeScript declarations.
 
 ::: warning Published version is behind the source
-npm has **0.2.0**. The documented and verified source is **0.3.0**, which is **not
-published**. `npm install @mozia/js` installs 0.2.0 — an older client than this page
-describes.
+`@mozia/js` **is on npm** — versions **0.1.0** and **0.2.0**, both published 2026-03-14.
+The documented and verified source is **0.3.0**, which is **not** published.
+`npm install @mozia/js` therefore succeeds and installs **0.2.0**, an older client than
+this page describes.
 :::
 
 ## Verified

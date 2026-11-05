@@ -9,7 +9,9 @@ export default defineConfig({
   base,
   lang: 'en-GB',
   title: 'Mozia',
-  description: 'Self-hostable backend platform: apps, collections, typed records, auth, files.',
+  // The official tagline, used verbatim as the site's title suffix and description.
+  titleTemplate: ':title — Mozia',
+  description: 'Your Backend. Your Database. Your Hosting. Mozia is an open-source, self-hosted Backend-as-a-Service.',
   cleanUrls: true,
   lastUpdated: true,
   // A broken internal link fails the build instead of shipping a dead page.
@@ -18,15 +20,34 @@ export default defineConfig({
   head: [
     ['meta', { name: 'theme-color', content: '#2d6cdf' }],
     ['meta', { name: 'viewport', content: 'width=device-width, initial-scale=1' }],
+
+    // Social preview. No image is referenced: shipping a branded asset is a design
+    // decision for the owner, and a <meta> pointing at a file that does not exist is
+    // worse than none at all.
+    ['meta', { property: 'og:type', content: 'website' }],
+    ['meta', { property: 'og:site_name', content: 'Mozia' }],
+    ['meta', { property: 'og:title', content: 'Mozia — Your Backend. Your Database. Your Hosting.' }],
+    ['meta', {
+      property: 'og:description',
+      content: 'Build freely. Deploy on your terms. An open-source, self-hosted Backend-as-a-Service: apps, collections, typed records, auth and file storage on infrastructure you control.',
+    }],
+    ['meta', { name: 'twitter:card', content: 'summary' }],
+    ['meta', { name: 'twitter:title', content: 'Mozia — Your Backend. Your Database. Your Hosting.' }],
+    ['meta', {
+      name: 'twitter:description',
+      content: 'Build freely. Deploy on your terms. Open-source, self-hosted Backend-as-a-Service.',
+    }],
   ],
 
   themeConfig: {
     // Local index: no hosted search service, no external request, works offline.
     search: { provider: 'local' },
 
+    siteTitle: 'Mozia',
+
     nav: [
-      { text: 'Quick Start', link: '/guide/quick-start' },
-      { text: 'Guide', link: '/guide/concepts' },
+      { text: 'Get Started', link: '/guide/quick-start' },
+      { text: 'Documentation', link: '/guide/concepts' },
       { text: 'API', link: '/api/' },
       { text: 'SDKs', link: '/sdks/' },
     ],
@@ -90,6 +111,12 @@ export default defineConfig({
     },
 
     outline: { level: [2, 3], label: 'On this page' },
+
+    footer: {
+      message: 'Your Backend. Your Database. Your Hosting.',
+      copyright: 'Open-source, self-hosted Backend-as-a-Service.',
+    },
+
     docFooter: { prev: 'Previous', next: 'Next' },
     darkModeSwitchLabel: 'Theme',
     returnToTopLabel: 'Back to top',
