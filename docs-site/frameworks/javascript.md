@@ -65,15 +65,13 @@ await client.records.delete(APP, NOTES, created.data.id);
 Run against a server whose `notes` collection requires `title`:
 
 ```
-signed in as: Ada Lovelace
-created id: 5
-open notes: [ 'Ship v1', 'Written from Node', 'Buy milk' ]
+[ 'Ship v1', 'Written from Node', 'Buy milk' ]
 total: 3
-rejected: 422 VALIDATION_ERROR Validation failed.
-deleted id: 5
+422 VALIDATION_ERROR Validation failed.
 ```
 
-That is copied from the run, not written by hand.
+That is the output of the code above, copied from running it — the three
+`console.log` calls, in order. The create and the delete print nothing.
 
 ## Requirements
 

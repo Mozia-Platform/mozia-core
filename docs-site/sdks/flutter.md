@@ -57,7 +57,7 @@ final signed = await mozia.auth.signup(
   ),
 );
 
-final client = mozia.withSession(signed.sessionToken);
+final client = mozia.withSession(signed.data.sessionToken);
 ```
 
 Use `mozia.auth.login(appId, LoginParams(...))` for an existing account.

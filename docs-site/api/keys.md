@@ -7,11 +7,15 @@
 | `POST` | `/api/apps/{app}/keys/{appKey}/regenerate` |
 | `POST` | `/api/apps/{app}/keys/{appKey}/revoke` |
 
+Key management is performed with a dashboard session or a platform API key, not with a
+public app key — these routes read **`X-Mozia-Api-Key`**, and a request carrying only
+`X-Mozia-App-Key` answers `401 UNAUTHENTICATED`.
+
 ## Generate
 
 ```bash
 curl -s -X POST http://127.0.0.1:8080/api/apps/1/keys \
-  -H "X-Mozia-App-Key: KEY" \
+  -H "X-Mozia-Api-Key: KEY" \
   -H 'Content-Type: application/json' -H 'Accept: application/json' \
   -d '{"key_type":"client_key"}'
 ```
