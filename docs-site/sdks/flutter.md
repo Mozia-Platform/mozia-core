@@ -1,22 +1,19 @@
 # Flutter
 
-## Status
+The Dart client for Mozia: auth, records, files, push, functions and live queries.
 
-**Not on pub.dev.** `pub.dev/api/packages/mozia_flutter` returns 404. The package
-source exists and its tests pass in CI, but there is no published release, so
-`flutter pub add mozia_flutter` does not work.
+::: warning Not installable yet
+`mozia_flutter` is **not on pub.dev** — `flutter pub add mozia_flutter` will not work.
+The source exists and its tests pass in CI, and the examples below are checked against
+it with `dart analyze`, but there is no release to install. See
+[packaging status](#packaging-status) for the detail.
+:::
 
-## Runtime and platform
-
-| | |
-|---|---|
-| Dart SDK | `>=3.3.0 <4.0.0` |
-| Declared version | 0.1.0 on `main`, 0.2.0 on the stabilization branch |
-| License | **No LICENSE file on `main`.** pub.dev derives the licence from that file, so a publish from `main` today would carry none. |
+**Requires Dart `>=3.3.0 <4.0.0`.**
 
 ## Install
 
-There is no supported installation path yet. When the package is published:
+When the package is published:
 
 ```yaml
 dependencies:
@@ -100,13 +97,24 @@ an unhandled error.
 
 ## Known limitations
 
-- **Unpublished**, and `main` has no LICENSE file.
-- `homepage`, `repository` and `issue_tracker` in `pubspec.yaml` on `main` point at
-  a repository that does not exist. A correction is in an open draft PR.
-- **Realtime requires a Reverb-compatible broadcaster.** Without one, subscribe
-  fails with `REALTIME_UNAVAILABLE`.
-- Verification so far is unit and serialization tests. **No live end-to-end run
-  against a Mozia Core has been recorded for this SDK**, and no physical-device run.
+- **Realtime requires a Reverb-compatible broadcaster.** Without one, subscribe fails
+  with `REALTIME_UNAVAILABLE`.
+- Verification so far is unit, serialization and static analysis. **No live end-to-end
+  run against a Mozia Core has been recorded for this SDK**, and no physical-device run.
+- The package is not installable — see below.
+
+## Packaging status
+
+These are release blockers, not usage problems. They do not affect the code above.
+
+| | |
+|---|---|
+| pub.dev | not published — `pub.dev/api/packages/mozia_flutter` returns 404 |
+| Declared version | 0.1.0 on `main`, 0.2.0 on the stabilization branch |
+| Licence | **no LICENSE file on `main`.** pub.dev derives the licence from that file, so a publish from `main` today would carry none. An Apache-2.0 LICENSE is in an open draft PR. |
+| Metadata URLs | `homepage`, `repository` and `issue_tracker` on `main` point at a repository that does not exist; a correction is in an open draft PR |
+
+Licensing and ownership remain open questions for the owner and are not resolved here.
 
 ## Full API
 

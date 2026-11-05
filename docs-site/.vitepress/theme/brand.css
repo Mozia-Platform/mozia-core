@@ -91,3 +91,167 @@
     overflow-x: auto;
   }
 }
+
+/* ------------------------------------------------------------------
+   Homepage composition
+   Plain CSS on the stock theme: no component overrides, no JS, no
+   animation library. Everything below styles Markdown the theme
+   already renders.
+   ------------------------------------------------------------------ */
+
+/* The lede sits directly under the hero and should read as one breath,
+   not as body copy. */
+.mz-lede {
+  max-width: 46rem;
+  margin: 0 0 1rem;
+  font-size: 1.05rem;
+  line-height: 1.7;
+  color: var(--vp-c-text-2);
+}
+.mz-lede p { margin: 0 0 0.75rem; }
+
+/* Product screenshot: give it a frame so it reads as a window onto the
+   product rather than a floating image. */
+.vp-doc img[src*="/images/"] {
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 10px;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 6%), 0 8px 24px rgb(0 0 0 / 6%);
+}
+.dark .vp-doc img[src*="/images/"] {
+  box-shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 8px 24px rgb(0 0 0 / 30%);
+}
+
+/* Verification badges. Colour is a reinforcement, never the only signal:
+   each badge also carries its own word. */
+.mz-ok,
+.mz-warn,
+.mz-no {
+  display: inline-block;
+  padding: 0.05em 0.5em;
+  border-radius: 999px;
+  font-size: 0.8em;
+  font-weight: 600;
+  white-space: nowrap;
+}
+/* Colours are set explicitly rather than taken from the theme's *-soft/*-1
+   pairs: measured on this background those pairs come out between 1.07:1 and
+   2.98:1, far below the 4.5:1 a small badge needs. Each pair below was
+   measured instead of assumed. */
+.mz-ok { background: #dcf3e4; color: #10562b; }
+.mz-warn { background: #fdeed3; color: #6b4300; }
+.mz-no { background: #fbe2e0; color: #8c1d14; }
+
+.dark .mz-ok { background: #16311f; color: #86e0a6; }
+.dark .mz-warn { background: #332611; color: #f0c173; }
+.dark .mz-no { background: #371c19; color: #f3a097; }
+
+/* The stack table is a chooser, so let the first column lead. */
+.mz-stack table { width: 100%; }
+.mz-stack td:first-child,
+.mz-stack th:first-child { white-space: nowrap; }
+
+/* Numbered steps as cards rather than a bare list. */
+.mz-steps ol {
+  list-style: none;
+  counter-reset: mz-step;
+  padding: 0;
+  margin: 1.25rem 0 0;
+  display: grid;
+  gap: 0.75rem;
+}
+.mz-steps ol li {
+  counter-increment: mz-step;
+  position: relative;
+  margin: 0;
+  padding: 0.9rem 1rem 0.9rem 3rem;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 10px;
+  background: var(--vp-c-bg-soft);
+}
+.mz-steps ol li::before {
+  content: counter(mz-step);
+  position: absolute;
+  left: 0.9rem;
+  top: 0.85rem;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  background: var(--vp-c-brand-1);
+  color: #fff;
+  font-size: 0.8rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+@media (min-width: 720px) {
+  .mz-steps ol { grid-template-columns: 1fr 1fr; }
+}
+
+/* ------------------------------------------------------------------
+   Mobile
+   ------------------------------------------------------------------ */
+/* The mark is a square PNG. Round it the way the dashboard does, so the
+   documentation and the product show the same logo treatment. */
+.VPHero .VPImage,
+.VPNavBarTitle .VPImage {
+  border-radius: 12px;
+}
+.VPNavBarTitle .VPImage { border-radius: 6px; }
+
+@media (max-width: 639px) {
+  /* The stock hero reserves a fixed 320px box for the mark, so a 76px logo
+     sits in the middle of 244px of nothing and pushes the headline and both
+     buttons down the screen. Collapse the box to the image. */
+  .VPHome .VPHero .image { margin: 0 auto 8px; }
+  .VPHome .VPHero .image-container {
+    width: auto;
+    height: auto;
+    padding: 0;
+    margin: 0;
+    transform: none;
+  }
+  .VPHome .VPHero .image-src {
+    position: static;
+    top: auto;
+    left: auto;
+    max-width: 76px;
+    max-height: 76px;
+    transform: none;
+  }
+
+  /* The hero headline is three sentences; at phone width the stock size
+     wraps to five or six lines and pushes the buttons off-screen. */
+  .VPHero .name { font-size: 2.1rem; line-height: 1.15; }
+  .VPHero .text { font-size: 1.75rem; line-height: 1.2; }
+  .VPHero .tagline { font-size: 1rem; line-height: 1.55; margin-top: 0.75rem; }
+
+  /* Two full-width actions, stacked. Avoids a half-width button orphaned
+     on its own row. */
+  .VPHero .actions { flex-direction: column; gap: 0.6rem; }
+  .VPHero .actions .action { flex: 1 1 auto; width: 100%; }
+  .VPHero .actions .action .VPButton { width: 100%; text-align: center; }
+
+  .VPHero .image { margin-bottom: 0.5rem; }
+  .mz-lede { font-size: 1rem; }
+}
+
+/* A code block scrolls inside its own box. Without this the longest line
+   sets the page width and the whole document scrolls sideways. */
+.vp-doc div[class*='language-'] > pre {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.vp-doc div[class*='language-'] code {
+  white-space: pre;
+}
+
+/* Focus must stay visible everywhere, including on the hero buttons. */
+.VPButton:focus-visible,
+.vp-doc a:focus-visible,
+.VPNavBarMenuLink:focus-visible,
+.copy:focus-visible {
+  outline: 2px solid var(--vp-c-brand-1);
+  outline-offset: 2px;
+  border-radius: 6px;
+}

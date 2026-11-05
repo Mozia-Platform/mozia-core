@@ -1,23 +1,21 @@
 # React Native
 
-## Status
+`@mozia/js` plus a provider and two hooks: `MoziaProvider`, `useMozia`,
+`useLiveQuery` and `useLiveQueryState`.
 
-**Not installable from a registry.** `@mozia/react-native` has never been published
-to npm, and it requires `@mozia/js@>=0.3.0`, which has not been published either —
-the newest published JS SDK is `0.2.0`. Both have to ship before `npm install`
-works. Source exists and compiles; distribution does not.
+::: warning Not installable yet
+`@mozia/react-native` has never been published to npm, and it needs
+`@mozia/js@>=0.3.0`, which is also unpublished — npm latest is `0.2.0`. **Both** have
+to ship before `npm install` works. The source compiles and the examples below are
+type-checked against it. See [packaging status](#packaging-status).
+:::
 
-## Runtime and platform
+**Requires React 18+, React Native 0.72+, and the `@react-native-community/netinfo`
+native module.**
 
-| | |
-|---|---|
-| React | 18 or newer |
-| React Native | 0.72 or newer |
-| Peer dependency | `@react-native-community/netinfo` >= 9.0.0 |
-
-`netinfo` is a **native module**, not optional. `pusher-js` resolves its React
-Native build through it, so without it the bundle fails to resolve. It needs a
-rebuild of the native app after installation — a Metro restart is not enough.
+`netinfo` is not optional: `pusher-js` resolves its React Native build through it, so
+without it the bundle fails to resolve. Being a native module, it needs a rebuild of the
+app after installation — a Metro restart is not enough.
 
 ## Install
 
@@ -110,13 +108,22 @@ const { records, error, status } = useLiveQueryState(APP_ID, 'notes', {
 
 ## Known limitations
 
-- **Unpublished.** Blocked on `@mozia/js@0.3.0` reaching npm.
 - **Compilation is not execution.** Metro bundling and Hermes compilation have been
   exercised; **behaviour on a physical device has not been verified**. Treat device
   support as untested.
 - **Realtime needs a broadcaster.** Without one, `realtime/subscribe` answers
   `503 REALTIME_UNAVAILABLE` and `useLiveQueryState` surfaces that through `error`.
-- The package ships `src` only — your bundler compiles it.
+- The package is not installable — see below.
+
+## Packaging status
+
+Release blockers, not usage problems. They do not affect the code above.
+
+| | |
+|---|---|
+| npm | `@mozia/react-native` never published |
+| Dependency | requires `@mozia/js@>=0.3.0`; npm latest is `0.2.0`, so **JS must ship first** |
+| Contents | ships `src` only — your bundler compiles it |
 
 ## Full API
 

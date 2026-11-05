@@ -12,6 +12,16 @@ npx create-next-app@latest my-app --ts --app
 cd my-app
 npm install @mozia/js
 ```
+::: warning The published package is older than this guide
+`npm install @mozia/js` **works**, and installs the current npm latest, **0.2.0**.
+The examples on this page were written against and tested with **0.3.0**, which is
+**not published yet** — they were run from a locally packed build of the source.
+
+So installing today does not reproduce what is tested here. Treat every
+`npm install @mozia/js` command on this page as **pending revalidation** once 0.3.0 is
+published. [SDK status](../sdks/) lists what 0.2.0 does and does not include.
+:::
+
 
 ## Server Component
 
@@ -99,6 +109,34 @@ Route (app)
 
 Loading `/notes` renders all three notes. Verified in headless Chromium: **0 console
 errors**, and **zero occurrences of the key** in the delivered HTML.
+
+## Which access do you actually want?
+
+The example above is the **administrative** one. It is not the default you should reach
+for, and the difference matters:
+
+| | Administrative | End-user |
+| --- | --- | --- |
+| Key | `master_key` | public `javascript_key` |
+| Identity | none — it is not acting as anybody | an app-user session |
+| Sees | **every record in the app**, bypassing the record ACL | only what that user's ACL grants |
+| Belongs in | a Server Component, a route handler, a cron job | a Client Component, or a Server Component acting for a signed-in user |
+| Use it for | an internal admin view, an export, a migration | anything a visitor sees |
+
+**Prefer the end-user path.** Sign the user in and pass their session, exactly as on the
+[React](./react) page — a public key plus `withSession(...)`. That way the backend
+enforces who may read what, instead of your page deciding.
+
+Reach for the master key only when the page genuinely must see records regardless of
+owner, and keep it on the server.
+
+::: danger A master key in client code is a full compromise
+It bypasses the record ACL and carries write access to every record in the app. Anything
+prefixed `NEXT_PUBLIC_` is inlined into the browser bundle — never give a secret key that
+prefix, never pass one as a prop, and never return one from a Server Component. In the
+build verified here the key is read from `process.env` at request time and appears in no
+build output and no delivered HTML.
+:::
 
 ## Client Components
 

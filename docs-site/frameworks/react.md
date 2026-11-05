@@ -12,6 +12,16 @@ npm create vite@latest my-app -- --template react-ts
 cd my-app
 npm install @mozia/js
 ```
+::: warning The published package is older than this guide
+`npm install @mozia/js` **works**, and installs the current npm latest, **0.2.0**.
+The examples on this page were written against and tested with **0.3.0**, which is
+**not published yet** — they were run from a locally packed build of the source.
+
+So installing today does not reproduce what is tested here. Treat every
+`npm install @mozia/js` command on this page as **pending revalidation** once 0.3.0 is
+published. [SDK status](../sdks/) lists what 0.2.0 does and does not include.
+:::
+
 
 ## One client for the app
 

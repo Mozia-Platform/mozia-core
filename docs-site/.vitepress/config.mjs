@@ -21,6 +21,12 @@ export default defineConfig({
     ['meta', { name: 'theme-color', content: '#2d6cdf' }],
     ['meta', { name: 'viewport', content: 'width=device-width, initial-scale=1' }],
 
+    // The dashboard's own mark, resized from public/icon.png in this repository.
+    // `base` is prepended by hand: these are raw strings, not asset references, so
+    // VitePress does not rewrite them for a project-path build.
+    ['link', { rel: 'icon', type: 'image/png', href: `${base}mozia-mark.png` }],
+    ['link', { rel: 'apple-touch-icon', href: `${base}mozia-mark-180.png` }],
+
     // Social preview. No image is referenced: shipping a branded asset is a design
     // decision for the owner, and a <meta> pointing at a file that does not exist is
     // worse than none at all.
@@ -44,6 +50,7 @@ export default defineConfig({
     search: { provider: 'local' },
 
     siteTitle: 'Mozia',
+    logo: { src: '/mozia-mark.png', alt: '' },
 
     nav: [
       { text: 'Get Started', link: '/guide/quick-start' },

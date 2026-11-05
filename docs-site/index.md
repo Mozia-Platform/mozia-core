@@ -5,7 +5,10 @@ titleTemplate: false
 hero:
   name: Mozia
   text: Your Backend. Your Database. Your Hosting.
-  tagline: Build freely. Deploy on your terms. An open-source, self-hosted Backend-as-a-Service — you own the backend, the database and the infrastructure it runs on.
+  tagline: Build freely. Deploy on your terms. An open-source Backend-as-a-Service you run yourself.
+  image:
+    src: /mozia-mark.png
+    alt: ''
   actions:
     - theme: brand
       text: Get Started
@@ -13,73 +16,102 @@ hero:
     - theme: alt
       text: Explore Documentation
       link: /guide/concepts
-    - theme: alt
-      text: API reference
-      link: /api/
-features:
-  - title: Your backend
-    details: Apps, collections, typed records, app users, API keys and file storage, behind a REST API you run. No proprietary hosted service is required, and none is assumed.
-    link: /guide/concepts
-  - title: Your database
-    details: Mozia connects to a PostgreSQL 16 instance you control. Your data stays in your database, reachable with the tools you already use.
-    link: /guide/compatibility
-  - title: Your hosting
-    details: Docker, a server, or your own infrastructure. The image is built from source and the application has no external dependency beyond its database.
-    link: /guide/deployment
-  - title: Typed, predictable queries
-    details: Field types are enforced where it counts — a boolean never matches the string that spells it, and a stored JSON null stays distinguishable from a missing field.
-    link: /guide/data
-  - title: Closed by default
-    details: A new collection grants nothing. App users and public keys are permitted separately, and neither is granted until you say so.
-    link: /guide/concepts#acl-and-roles
-  - title: Honest about its limits
-    details: What is verified, what is not, and which database engine is actually certified — written on the page rather than implied.
-    link: /guide/compatibility
 ---
 
-## Build freely. Deploy on your terms.
+<div class="mz-lede">
 
-Mozia is an open-source, self-hosted **Backend-as-a-Service**. You create an **app**,
-define **collections** with typed fields, and read and write **records** over a REST API.
-Your application's end users are **app users**, authenticated separately from the people
-who administer the platform.
+Apps, collections, typed records, app users, API keys and file storage — behind a REST
+API on infrastructure you control. No hosted service is required, and none is assumed.
 
-The point is control. The backend is yours to run, the database is yours to connect, and
-the hosting is yours to choose.
+[Quick Start](/guide/quick-start) · [API reference](/api/) · [SDK status](/sdks/)
 
-## Start here
+</div>
 
-- **[Get Started](/guide/quick-start)** — from a clean machine to your first authenticated
-  API request, in copy-paste steps.
-- **[Explore Documentation](/guide/concepts)** — apps, collections, records, app users,
-  permissions and keys.
-- **[API reference](/api/)** — the endpoints that actually exist, taken from the
-  application's own route table.
+## See it
 
-## Use it from your stack
+The dashboard that ships with Core: apps, collections, records and keys, with the record
+ACL shown on every row.
 
-One Notes collection, the same four fields, read and written from each of these:
+![The Mozia dashboard showing a notes collection with three records, their fields, and a Restricted ACL badge on each row](/images/records-table.png)
 
-| Web | Native |
-|---|---|
-| [JavaScript / Node](/frameworks/javascript) | [React Native](/sdks/react-native) |
-| [React](/frameworks/react) | [Flutter](/sdks/flutter) |
-| [Next.js](/frameworks/nextjs) | [iOS / Swift](/sdks/ios) |
-| [Vue](/frameworks/vue) | [Android / Kotlin](/sdks/android) |
-| [REST](/api/) · [CLI](/sdks/cli) | |
+## Build with your stack
 
-The four web versions were installed, built and run against a live server — see
-[what was verified](/frameworks/). The native snippets come from each SDK's public
-API but could not be executed, because none of those packages is installable yet.
+<div class="mz-stack">
 
-## Scope of this documentation
+| Stack | Guide | Verification |
+| --- | --- | --- |
+| **JavaScript / Node** | [Guide](/frameworks/javascript) | <span class="mz-ok">Executed</span> against a live server |
+| **React** | [Guide](/frameworks/react) | <span class="mz-ok">Executed</span> — rendered in a browser |
+| **Next.js** | [Guide](/frameworks/nextjs) | <span class="mz-ok">Executed</span> — server-rendered |
+| **Vue** | [Guide](/frameworks/vue) | <span class="mz-ok">Executed</span> — rendered in a browser |
+| **React Native** | [Guide](/sdks/react-native) | <span class="mz-warn">Compiles</span> · <span class="mz-no">not published</span> |
+| **Flutter** | [Guide](/sdks/flutter) | <span class="mz-warn">Analyses</span> · <span class="mz-no">not published</span> |
+| **Swift / iOS** | [Guide](/sdks/ios) | <span class="mz-warn">Compiles</span> · <span class="mz-no">no release tag</span> |
+| **Kotlin / Android** | [Guide](/sdks/android) | <span class="mz-warn">Compiles</span> · <span class="mz-no">not published</span> |
+| **REST** | [Reference](/api/) | <span class="mz-ok">Executed</span> — any HTTP client |
+
+</div>
+
+**Executed** means the page's own example was run against a running Mozia Core.
+**Compiles** means it was type-checked or built against the real SDK but could not be
+executed, because that package is not installable from a registry yet. Full detail on
+[SDK status](/sdks/).
+
+## How it works
+
+<div class="mz-steps">
+
+1. **Create an app.** It owns your collections, app users, keys and files.
+2. **Define a collection.** Name the fields and their types; validation runs on write.
+3. **Connect your client.** A public key identifies the app; an app-user session
+   authorises reads and writes.
+4. **Send a request.** REST, or one of the SDKs.
+
+</div>
+
+### One request, one response
+
+Signed in as an app user, asking for the open notes, highest priority first:
+
+```bash
+curl -s -G https://your-mozia-server.example/api/apps/1/collections/1/records \
+  --data-urlencode 'where={"done":false}' --data-urlencode 'order=-priority' \
+  -H "X-Mozia-App-Key: mz_js_<public key>" \
+  -H "X-Mozia-Session-Token: mz_session_<session>" \
+  -H 'Accept: application/json'
+```
+
+```json
+{
+  "success": true,
+  "data": [
+    { "id": 3, "data": { "title": "Ship v1", "done": false, "priority": 3 },
+      "acl": { "read": { "app_users": [1] }, "write": { "app_users": [1] } },
+      "is_owner": true, "created_by": 1 }
+  ],
+  "meta": { "limit": 20, "skip": 0, "total": 2 }
+}
+```
+
+Shortened to one record for length; keys redacted. The shape is verbatim from a live
+server.
+
+## Documentation
+
+- **[Quick Start](/guide/quick-start)** — a clean machine to your first authenticated request
+- **[Core concepts](/guide/concepts)** — apps, collections, records, app users, keys
+- **[Example: a Notes app](/guide/example-app)** — one model, four front ends
+- **[Data](/guide/data)** — filtering, JSON queries, pagination
+- **[API reference](/api/)** — the endpoints that exist, from the route table
+- **[Troubleshooting](/guide/troubleshooting)** — when the list comes back empty
+
+::: warning Current status
+Mozia has not had a public release. The REST API is usable today with any HTTP client.
+Most SDKs are not installable yet, and `@mozia/js` publishes at **0.2.0** while these
+guides document and test **0.3.0** — see [SDK status](/sdks/) before you install.
+:::
+
+## Scope
 
 Everything here describes **self-hosted Mozia Core**. Hosted and commercial functionality
 is a separate, private product and is not documented here.
-
-::: warning Current status
-Mozia has not had a public release. Most SDKs are not installable yet, and two are
-published only at **older versions** than the source documented here — see
-[SDK status](/sdks/) for exactly what is available. The REST API is usable today with any
-HTTP client.
-:::
