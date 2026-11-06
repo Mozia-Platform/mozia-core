@@ -18,26 +18,30 @@ export default defineConfig({
   ignoreDeadLinks: false,
 
   head: [
-    ['meta', { name: 'theme-color', content: '#2d6cdf' }],
+    ['meta', { name: 'theme-color', content: '#0157FB' }],
     ['meta', { name: 'viewport', content: 'width=device-width, initial-scale=1' }],
 
-    // The dashboard's own mark, resized from public/icon.png in this repository.
-    // `base` is prepended by hand: these are raw strings, not asset references, so
-    // VitePress does not rewrite them for a project-path build.
-    ['link', { rel: 'icon', type: 'image/png', href: `${base}mozia-mark.png` }],
-    ['link', { rel: 'apple-touch-icon', href: `${base}mozia-mark-180.png` }],
+    // The approved brand assets, from the owner's Design folder. `base` is prepended
+    // by hand: these are raw strings, not asset references, so VitePress does not
+    // rewrite them for a project-path build.
+    ['link', { rel: 'icon', type: 'image/svg+xml', href: `${base}brand/mozia-icon.svg` }],
+    ['link', { rel: 'icon', type: 'image/x-icon', href: `${base}favicon.ico` }],
+    ['link', { rel: 'apple-touch-icon', href: `${base}apple-touch-icon.png` }],
 
-    // Social preview. No image is referenced: shipping a branded asset is a design
-    // decision for the owner, and a <meta> pointing at a file that does not exist is
-    // worse than none at all.
+    // Social preview: the approved wordmark on its own light surface, with the
+    // official tagline. Built from Design/LogoWithTextTransparent.png unmodified.
     ['meta', { property: 'og:type', content: 'website' }],
+    ['meta', { property: 'og:image', content: `${base}brand/mozia-social.png` }],
+    ['meta', { property: 'og:image:width', content: '1200' }],
+    ['meta', { property: 'og:image:height', content: '630' }],
+    ['meta', { name: 'twitter:image', content: `${base}brand/mozia-social.png` }],
     ['meta', { property: 'og:site_name', content: 'Mozia' }],
     ['meta', { property: 'og:title', content: 'Mozia — Your Backend. Your Database. Your Hosting.' }],
     ['meta', {
       property: 'og:description',
       content: 'Build freely. Deploy on your terms. An open-source, self-hosted Backend-as-a-Service: apps, collections, typed records, auth and file storage on infrastructure you control.',
     }],
-    ['meta', { name: 'twitter:card', content: 'summary' }],
+    ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
     ['meta', { name: 'twitter:title', content: 'Mozia — Your Backend. Your Database. Your Hosting.' }],
     ['meta', {
       name: 'twitter:description',
@@ -50,7 +54,7 @@ export default defineConfig({
     search: { provider: 'local' },
 
     siteTitle: 'Mozia',
-    logo: { src: '/mozia-mark.png', alt: '' },
+    logo: { src: '/brand/mozia-icon.svg', alt: '' },
 
     nav: [
       { text: 'Get Started', link: '/guide/quick-start' },

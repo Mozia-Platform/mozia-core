@@ -1,8 +1,9 @@
 <p align="center">
-  <img src="public/icon.png" alt="Mozia" width="96" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs-site/public/brand/mozia-wordmark-panel.png">
+    <img src="docs-site/public/brand/mozia-wordmark.png" alt="Mozia" width="360">
+  </picture>
 </p>
-
-<h1 align="center">Mozia</h1>
 
 <p align="center">
   <strong>Your Backend. Your Database. Your Hosting.</strong>
