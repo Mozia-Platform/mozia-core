@@ -7,7 +7,7 @@ hero:
   text: Your Backend. Your Database. Your Hosting.
   tagline: Build freely. Deploy on your terms. An open-source Backend-as-a-Service you run yourself.
   image:
-    src: /brand/mozia-icon.svg
+    src: /brand/mozia-icon-bg.png
     alt: ''
   actions:
     - theme: brand

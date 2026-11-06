@@ -191,13 +191,32 @@
    rounded at 24px without softening the mark itself. The radius is on the
    image, not on a wrapper, so nothing is added around the artwork.
 
-   The hero keeps a gentler radius: it is the transparent variant, whose
-   own silhouette is already rounded. */
+   The hero shows the same tile. Its radius is a percentage rather than a
+   pixel value so it stays proportional as the image resizes across
+   breakpoints -- 22% of 200px on desktop and of 76px on a phone, without a
+   rule for each. */
 .VPNavBarTitle .VPImage {
   border-radius: 6px;
 }
 .VPHero .VPImage {
-  border-radius: 12px;
+  border-radius: 22%;
+}
+
+/* The stock hero draws its image at 320px. That suits a transparent
+   illustration; a solid navy tile at the same size reads as a block and
+   crowds a 56px headline. 200px keeps it a mark rather than a slab, and
+   the image box shrinks with it so no empty space is left behind. */
+@media (min-width: 640px) {
+  .VPHome .VPHero .image-container {
+    width: 200px;
+    height: 200px;
+  }
+  .VPHome .VPHero .image-src {
+    width: 200px;
+    height: 200px;
+    max-width: 200px;
+    max-height: 200px;
+  }
 }
 
 @media (max-width: 639px) {
