@@ -54,7 +54,12 @@ export default defineConfig({
     search: { provider: 'local' },
 
     siteTitle: 'Mozia',
-    logo: { src: '/brand/mozia-icon.svg', alt: '' },
+    // The navigation mark is the approved background variant, not the
+    // transparent one: at 24px the transparent icon's off-white half
+    // disappears into a light navigation bar and the mark reads as half a
+    // shape. The hero keeps the transparent vector, where at 320px that
+    // half is clearly visible.
+    logo: { src: '/brand/mozia-icon-bg.png', alt: '' },
 
     nav: [
       { text: 'Get Started', link: '/guide/quick-start' },

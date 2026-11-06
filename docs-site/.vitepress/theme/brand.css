@@ -184,13 +184,21 @@
 /* ------------------------------------------------------------------
    Mobile
    ------------------------------------------------------------------ */
-/* The mark is a square PNG. Round it the way the dashboard does, so the
-   documentation and the product show the same logo treatment. */
-.VPHero .VPImage,
+/* The navigation mark is a solid navy tile, so its outer corners are
+   rounded rather than left square. VitePress renders it as
+   `img.VPImage.logo` at a 24px height, and 6px is 25% of that -- the top
+   of the 20-25% the brand guidance asks for, and enough to read as
+   rounded at 24px without softening the mark itself. The radius is on the
+   image, not on a wrapper, so nothing is added around the artwork.
+
+   The hero keeps a gentler radius: it is the transparent variant, whose
+   own silhouette is already rounded. */
 .VPNavBarTitle .VPImage {
+  border-radius: 6px;
+}
+.VPHero .VPImage {
   border-radius: 12px;
 }
-.VPNavBarTitle .VPImage { border-radius: 6px; }
 
 @media (max-width: 639px) {
   /* The stock hero reserves a fixed 320px box for the mark, so a 76px logo
