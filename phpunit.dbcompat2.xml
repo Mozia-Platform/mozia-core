@@ -47,6 +47,7 @@
             <file>tests/Feature/QuerySecurityParityTest.php</file>
             <file>tests/Feature/StringRangeTest.php</file>
             <file>tests/Feature/RecordAclQuerySecurityTest.php</file>
+            <file>tests/Feature/RecordAuthorizationRevocationTest.php</file>
         </testsuite>
     </testsuites>
     <php>

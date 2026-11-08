@@ -136,16 +136,19 @@ class RecordService
         // is then defence in depth and should drop nothing. If it does, the query and the
         // model disagree: the row is still withheld, the cursors are withheld too because
         // either may name that row, and the disagreement is logged by count, never content.
+        //
+        // REL-04: the total is withheld as well. "The query's count minus what this page
+        // dropped" still counts every refused row outside the window, so it can report
+        // more records than the caller may read. No total is the only answer that is
+        // never wrong; the response simply omits meta.total.
         if (! empty($original['acl_scoped'])) {
             $dropped = $original['items']->count() - $filtered->count();
-
-            if (array_key_exists('total', $original) && $original['total'] !== null) {
-                $out['total'] = max(0, $original['total'] - $dropped);
-            }
 
             if ($dropped > 0) {
                 Log::error('REL-03: record ACL query scope admitted rows the model ACL refused.', ['dropped' => $dropped]);
                 $original['next_cursor'] = $original['prev_cursor'] = null;
+            } elseif (array_key_exists('total', $original) && $original['total'] !== null) {
+                $out['total'] = $original['total'];
             }
         } elseif (array_key_exists('total', $original) && $original['total'] !== null) {
             $out['total'] = $filtered->count();
