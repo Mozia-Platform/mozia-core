@@ -7,6 +7,9 @@ use Illuminate\Validation\ValidationException;
 
 class RecordQueryParser
 {
+    /** Table columns, under every name a query may use for them. None of them is text. */
+    public const NON_TEXT_COLUMNS = ['id', 'created_at', 'updated_at', 'createdAt', 'updatedAt'];
+
     protected const MAX_LIMIT = 1000;
 
     protected const MAX_DEPTH = 5;
@@ -94,7 +97,11 @@ class RecordQueryParser
         $cursor = $request->query('cursor');
         $cursorDirection = $request->query('cursorDirection', $request->query('cursor_direction', 'after'));
         if (! in_array($cursorDirection, ['after', 'before'], true)) {
-            $cursorDirection = 'after';
+            // REL-04C: an unknown direction used to become `after` silently, so a client
+            // asking for the previous page received the next one.
+            throw ValidationException::withMessages([
+                'cursorDirection' => ['cursorDirection must be "after" or "before".'],
+            ]);
         }
 
         $includeTotal = filter_var(
@@ -275,9 +282,18 @@ class RecordQueryParser
             Operators::Exists => ! is_bool($value) ? throw ValidationException::withMessages([
                 'where' => ["\$exists for {$field} requires a boolean value."],
             ]) : null,
-            Operators::Regex => ! is_string($value) || @preg_match("/{$value}/", '') === false ? throw ValidationException::withMessages([
-                'where' => ["Invalid regex pattern for {$field}."],
-            ]) : null,
+            Operators::Regex => match (true) {
+                // C7.2: a regex on a non-text column is refused here, before it reaches an
+                // engine. On PostgreSQL `id REGEXP ?` is a syntax error (42601) and the
+                // request answered 500; the MySQL family accepted it.
+                in_array($field, self::NON_TEXT_COLUMNS, true) => throw ValidationException::withMessages([
+                    'where' => ["\$regex is not supported on {$field}. It applies to record data fields only."],
+                ]),
+                ! is_string($value) || @preg_match("/{$value}/", '') === false => throw ValidationException::withMessages([
+                    'where' => ["Invalid regex pattern for {$field}."],
+                ]),
+                default => null,
+            },
             default => null,
         };
     }

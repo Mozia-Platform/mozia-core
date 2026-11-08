@@ -4,12 +4,18 @@ namespace App\Support\Query;
 
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Validation\ValidationException;
 use Modules\Collections\app\Models\Collection;
 use Modules\Records\app\Models\Record;
 
 class RecordQueryBuilder
 {
     protected const ALLOWED_TABLE_COLUMNS = ['id', 'created_at', 'updated_at'];
+
+    /** REL-04C: the two answers to a cursor that cannot be used, under `errors.cursor`. */
+    public const CURSOR_INVALID = 'The cursor is not a valid cursor token.';
+
+    public const CURSOR_MISMATCH = 'The cursor does not match the order of this query.';
 
     /**
      * Build a query from a QueryDTO without executing. Used for EXPLAIN / DevTools.
@@ -36,6 +42,10 @@ class RecordQueryBuilder
      */
     public function execute(Collection $collection, QueryDTO $query, ?RecordReadScope $scope = null): array
     {
+        // REL-04C: the cursor is read before anything runs, so an unusable one is refused
+        // with a 422 rather than costing a count -- or quietly answering page one.
+        $decoded = $this->decodeCursor($query->cursor, $this->primaryOrderField($query->orders));
+
         $builder = Record::query()->where('collection_id', $collection->id);
 
         $this->applyConditions($builder, $query->conditions);
@@ -46,7 +56,7 @@ class RecordQueryBuilder
         $total = $query->includeTotal ? $builder->count() : null;
 
         if ($query->usesKeyset()) {
-            return [...$this->executeCursorQuery($builder, $query, $total, $collection), ...$scoped];
+            return [...$this->executeCursorQuery($builder, $query, $total, $collection, $decoded), ...$scoped];
         }
 
         $this->applyOrdering($builder, $query->orders, $collection);
@@ -69,12 +79,12 @@ class RecordQueryBuilder
      * nearest limit+1 rows are taken, and the page is put back in display order. The extra
      * row says whether anything lies further back, so prev_cursor is null at the start.
      *
+     * @param  array{id: int, field: string, value: mixed}|null  $decoded  from decodeCursor()
      * @return array{items: \Illuminate\Database\Eloquent\Collection, total: int|null, next_cursor: string|null, prev_cursor: string|null}
      */
-    protected function executeCursorQuery(Builder $builder, QueryDTO $query, ?int $total, Collection $collection): array
+    protected function executeCursorQuery(Builder $builder, QueryDTO $query, ?int $total, Collection $collection, ?array $decoded): array
     {
         $primaryOrderField = $this->primaryOrderField($query->orders);
-        $decoded = $this->decodeCursor($query->cursor, $primaryOrderField);
         $orderDirection = $this->primaryOrderDirection($query->orders);
 
         // Without a usable cursor this is a first page, whichever direction was asked for.
@@ -152,7 +162,26 @@ class RecordQueryBuilder
     }
 
     /**
+     * The position a cursor names, or null when there is no cursor.
+     *
+     * A token is client input. REL-04C: one that cannot name a position in THIS query is
+     * refused with a 422 -- CURSOR_INVALID when it is not a token this API issues,
+     * CURSOR_MISMATCH when it is one but for another order. It used to be ignored, so the
+     * request answered page one and a client that changed `order` mid-walk looped there
+     * without an error; the shapes that reached a cast or a binding answered 500.
+     *
+     * Accepted, as issued: {id, field, value} with `value` null or a scalar (a timestamp
+     * as a parseable string, an id as an integer), and the legacy {id, created_at} on the
+     * default order. A numeric-string id is accepted as the integer it names.
+     *
+     * Not detectable without a different token: a changed sort DIRECTION on the same
+     * field, a changed `where`, or a token from another collection. The token carries none
+     * of those, so it is applied as the position it names -- which only ever bounds a
+     * result the caller is authorized to read.
+     *
      * @return array{id: int, field: string, value: mixed}|null
+     *
+     * @throws ValidationException
      */
     protected function decodeCursor(?string $cursor, string $primaryField): ?array
     {
@@ -161,22 +190,10 @@ class RecordQueryBuilder
         }
 
         $json = base64_decode($cursor, true);
-        if ($json === false) {
-            return null;
-        }
+        $data = $json === false ? null : json_decode($json, true);
 
-        $data = json_decode($json, true);
-        if (! is_array($data) || ! isset($data['id']) || ! is_scalar($data['id'])) {
-            return null;
-        }
-
-        // A token is client input. One that cannot name a position is ignored, as an
-        // undecodable one always was, rather than reaching a cast or a binding as an array
-        // or an unparseable time and answering 500.
-        foreach (['value', 'created_at'] as $key) {
-            if (array_key_exists($key, $data) && ! is_scalar($data[$key]) && $data[$key] !== null) {
-                return null;
-            }
+        if (! is_array($data) || ! self::isCursorId($data['id'] ?? null)) {
+            throw self::cursorError(self::CURSOR_INVALID);
         }
 
         // array_key_exists, not isset: a null sort value is a legitimate cursor position
@@ -184,34 +201,60 @@ class RecordQueryBuilder
         // so the token was silently discarded, no keyset constraint was applied, and the
         // next page restarted from the first record -- a walk that never terminated
         // rather than one that stopped early.
-        if (array_key_exists('field', $data) && array_key_exists('value', $data)) {
-            if ($this->normalizeOrderField((string) $data['field']) !== $primaryField) {
-                return null;
+        if (array_key_exists('field', $data)) {
+            if (! is_string($data['field']) || ! array_key_exists('value', $data)) {
+                throw self::cursorError(self::CURSOR_INVALID);
             }
 
-            $value = $this->normalizeCursorValue($primaryField, $data['value']);
-
-            return $value === false ? null : [
-                'id' => (int) $data['id'],
-                'field' => $primaryField,
-                // The raw value, exactly as the record held it. Each sort key derives
-                // its own view of it through sortKeyValue(), so normalising here would
-                // throw away what the text key needs on an undeclared field.
-                'value' => $value,
-            ];
+            $field = $this->normalizeOrderField($data['field']);
+            $raw = $data['value'];
+        } elseif (array_key_exists('created_at', $data)) {
+            $field = 'created_at';
+            $raw = $data['created_at'];
+        } else {
+            throw self::cursorError(self::CURSOR_INVALID);
         }
 
-        if ($primaryField === 'created_at' && isset($data['created_at'])) {
-            $value = $this->normalizeCursorValue('created_at', $data['created_at']);
-
-            return $value === false ? null : [
-                'id' => (int) $data['id'],
-                'field' => 'created_at',
-                'value' => $value,
-            ];
+        if ($field !== $primaryField) {
+            throw self::cursorError(self::CURSOR_MISMATCH);
         }
 
-        return null;
+        if ($raw !== null && ! is_scalar($raw)) {
+            throw self::cursorError(self::CURSOR_INVALID);
+        }
+
+        if ($field === 'id' && ! self::isCursorId($raw)) {
+            throw self::cursorError(self::CURSOR_INVALID);
+        }
+
+        if (in_array($field, ['created_at', 'updated_at'], true) && ! is_string($raw)) {
+            throw self::cursorError(self::CURSOR_INVALID);
+        }
+
+        $value = $this->normalizeCursorValue($field, $field === 'id' ? (int) $raw : $raw);
+
+        if ($value === false) {
+            throw self::cursorError(self::CURSOR_INVALID);
+        }
+
+        return [
+            'id' => (int) $data['id'],
+            'field' => $field,
+            // The raw value, exactly as the record held it. Each sort key derives its own
+            // view of it through sortKeyValue(), so normalising here would throw away what
+            // the text key needs on an undeclared field.
+            'value' => $value,
+        ];
+    }
+
+    protected static function isCursorId(mixed $id): bool
+    {
+        return is_int($id) || (is_string($id) && $id !== '' && ctype_digit($id));
+    }
+
+    protected static function cursorError(string $message): ValidationException
+    {
+        return ValidationException::withMessages(['cursor' => [$message]]);
     }
 
     protected function encodeCursor(Record $record, string $primaryField): string
@@ -307,7 +350,11 @@ class RecordQueryBuilder
             Operators::In => $builder->whereIn($column, (array) $value),
             Operators::Nin => $builder->whereNotIn($column, (array) $value),
             Operators::Exists => $value ? $builder->whereNotNull($column) : $builder->whereNull($column),
-            Operators::Regex => $builder->where($column, 'REGEXP', $value),
+            // C7.2: RecordQueryParser refuses this; a caller that builds a QueryDTO itself
+            // gets the same refusal instead of `REGEXP` reaching PostgreSQL as a 42601.
+            Operators::Regex => throw ValidationException::withMessages([
+                'where' => ["\$regex is not supported on {$column}. It applies to record data fields only."],
+            ]),
         };
     }
 
@@ -1011,7 +1058,7 @@ class RecordQueryBuilder
 
     /**
      * The cursor's value as the comparator needs it, or false when a timestamp cannot be
-     * read -- the token is then ignored rather than answered with a 500.
+     * read -- decodeCursor() then refuses the token rather than answering 500.
      */
     protected function normalizeCursorValue(string $field, mixed $value): mixed
     {

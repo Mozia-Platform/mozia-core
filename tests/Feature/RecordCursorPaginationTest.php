@@ -353,10 +353,9 @@ it('treats a cursor from another application as a position only', function (): v
         ->and(array_diff($ids, $authorized))->toBe([]);
 })->group('pagination', 'security');
 
-it('survives malformed and mismatched cursors without an error or a foreign row', function (): void {
+it('refuses malformed and mismatched cursors with a 422 and no rows', function (): void {
     $f = rcp();
-    [$headers, $readable] = rcpPrincipals($f)['app user ann'];
-    $authorized = collect($f['records'])->filter($readable)->pluck('id')->all();
+    [$headers] = rcpPrincipals($f)['app user ann'];
     $token = fn (array $payload) => base64_encode(json_encode($payload));
 
     $cases = [
@@ -374,9 +373,14 @@ it('survives malformed and mismatched cursors without an error or a foreign row'
 
     foreach ($cases as $label => [$order, $cursor]) {
         $query = ($order === '' ? '' : "{$order}&").'limit=50&cursor='.urlencode($cursor);
-        $body = rcpGet($this, $headers, $f['app'], $f['collection'], $query);
+        // REL-04C: refused, not ignored -- no 500, no page one, and no rows at all.
+        $this->flushHeaders();
+        $response = $this->withHeaders($headers)
+            ->getJson("/api/apps/{$f['app']->id}/collections/{$f['collection']->id}/records?{$query}");
 
-        expect(array_diff(collect($body['data'])->pluck('id')->all(), $authorized))->toBe([], $label);
+        expect($response->status())->toBe(422, $label)
+            ->and($response->json('code'))->toBe('VALIDATION_ERROR', $label)
+            ->and($response->json())->not->toHaveKey('data');
     }
 })->group('pagination', 'security');
 

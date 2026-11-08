@@ -126,6 +126,25 @@ first on DESC — matching PostgreSQL's default only because a choice is require
 **C4.3 MUST** — the filter expression and the ORDER BY expression are the same expression.
 **C4.4 MUST** — a complete cursor walk returns every matching record exactly once.
 **C4.5 MUST** — ordering is total: a tie-break on `id` is always appended.
+*(Implemented in REL-04, including the default order: `created_at DESC, id DESC`.)*
+
+**C4.6 IMPLEMENTED (REL-04/REL-04C)** — cursor tokens.
+- A first page (no `skip`, at most one order field) carries `meta.next_cursor` (null on the
+  last page) and `meta.prev_cursor: null`. A page reached by `skip` carries neither.
+- `cursorDirection=before` returns the page immediately before the cursor, in display
+  order; `prev_cursor` is null when nothing lies further back. Any other direction value is
+  422 under `errors.cursorDirection`; an empty value means the default, `after`.
+- The token is `base64(json{id, field, value})`, or the legacy `{id, created_at}` on the
+  default order. It is opaque to clients and unchanged by REL-04C.
+- A token this API did not issue is **422**, `code: VALIDATION_ERROR`,
+  `errors.cursor: ["The cursor is not a valid cursor token."]`. A token for a different
+  order field is 422 with `["The cursor does not match the order of this query."]`. Neither
+  is ever answered with page one or a 500.
+- **Not detected** (the token does not carry it): a changed sort direction on the same
+  field, a changed `where`, a token from another collection or application. Such a token
+  is applied as the position it names, and only bounds rows the caller may read.
+- A walk ordered by a field that holds objects or arrays stops at the first such value
+  with the 422 above; ordering by a structured field is not supported for cursors.
 
 *Evidence.* Uncast ordering is lexicographic on **all four** engines — `10` before `9`.
 NULL position diverges: PostgreSQL `[5,1,2,3,4]` (nulls last), the MySQL family
@@ -185,12 +204,14 @@ Both resolved correctly where tested.
 **C7.1 MUST** — `$regex` has one documented dialect across all engines, or is restricted
 to the subset all three implement identically.
 **C7.2 MUST** — `$regex` against a non-text column is rejected by validation, not passed
-to the engine.
+to the engine. *(Implemented in REL-04C: `$regex` on `id`, `created_at`/`createdAt` or
+`updated_at`/`updatedAt` is 422 under `errors.where`, anywhere in the query, `$or`/`$and`
+included. Record data fields are unchanged.)*
 
 *Evidence.* Three incompatible dialects. `\bJohn\b` matched on the MySQL family and
 returned nothing on PostgreSQL. `REGEXP` against the `id` column raised `42601` on
-PostgreSQL and worked on the MySQL family — **this is the live production bug** in
-`RecordQueryBuilder::applyTableColumnCondition()`, which emits `REGEXP` unconditionally.
+PostgreSQL and worked on the MySQL family — the production bug in
+`RecordQueryBuilder::applyTableColumnCondition()`, fixed by C7.2 above.
 
 **OPEN 7.a** — restrict `$regex` to a portable subset, normalise per dialect, or drop it.
 Also unaddressed: ReDoS exposure, which differs by engine (MariaDB PCRE, MySQL ICU,

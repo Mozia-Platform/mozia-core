@@ -267,14 +267,19 @@ it('excludes unauthorized records from meta.total on an unfiltered listing', fun
 
     // Six records exist, five are readable. DATA-01 names meta.total an inference channel,
     // so a total of 6 would disclose the existence of a record the caller cannot read.
-    //
-    // Asserted WITHOUT a limit on purpose. meta.total currently reports the size of the
-    // returned page rather than the number of matches -- with `?limit=2` it reports 2 of
-    // five readable records -- so under a limit this invariant cannot be observed at all.
-    // That under-reports, which leaks nothing, but it does mean C8 and this test only have
-    // force on an unlimited listing. Recorded in the DB-COMPAT-SECURITY-01 report.
     expect($body['meta']['total'] ?? null)->toBe(5)
         ->and(collect($body['data'] ?? [])->pluck('data.n')->all())->not->toContain(99);
+
+    // meta.total is the number of matching records the caller may read (C8.1), whatever
+    // the page size. Until REL-03 it reported the size of the returned page, so this could
+    // only be observed without a limit; the record ACL is now applied before the count,
+    // so it holds on every page of a limited listing too.
+    foreach ([0, 2, 4] as $skip) {
+        $page = $this->withHeaders($headers)->getJson(qspUrl($app, $collection)."?limit=2&skip={$skip}")->assertOk()->json();
+
+        expect($page['meta']['total'] ?? null)->toBe(5, "skip {$skip}")
+            ->and(collect($page['data'] ?? [])->pluck('data.n')->all())->not->toContain(99);
+    }
 })->group('security');
 
 /*

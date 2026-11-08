@@ -157,6 +157,14 @@ class FieldVisibility
                 if ($field === $hiddenField || str_starts_with($field, $hiddenField.'.')) {
                     return $hiddenField;
                 }
+
+                // REL-04C: and a parent contains it. Ordering or filtering by `profile`
+                // while `profile.ssn` is hidden compares the whole object, ssn included,
+                // and the cursor carried that object verbatim. The caller's own term is
+                // named, not the hidden path beneath it.
+                if (str_starts_with($hiddenField, $field.'.')) {
+                    return $field;
+                }
             }
         }
 

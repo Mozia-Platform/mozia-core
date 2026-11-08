@@ -49,6 +49,7 @@
             <file>tests/Feature/RecordAclQuerySecurityTest.php</file>
             <file>tests/Feature/RecordAuthorizationRevocationTest.php</file>
             <file>tests/Feature/RecordCursorPaginationTest.php</file>
+            <file>tests/Feature/QueryContractHardeningTest.php</file>
         </testsuite>
     </testsuites>
     <php>
