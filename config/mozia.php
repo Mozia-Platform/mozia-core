@@ -87,6 +87,26 @@ return [
 
     'hosted' => (bool) env('MOZIA_HOSTED', false),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Dashboard registration (REL-05)
+    |--------------------------------------------------------------------------
+    |
+    | Public sign-up for DASHBOARD accounts -- the people who operate this server and
+    | create apps on it. Off unless a deployment turns it on: with it open, anyone who
+    | can reach /register gets an account and the right to create apps here. The first
+    | administrator is created with `php artisan mozia:bootstrap-admin`, and further
+    | dashboard users by an administrator or with registration deliberately enabled.
+    |
+    | This has nothing to do with APP users (the end users of an app built on Mozia),
+    | whose sign-up is governed per app by its keys and collection permissions.
+    |
+    */
+    'registration' => [
+        'enabled' => (bool) env('MOZIA_REGISTRATION_ENABLED', false),
+        'per_minute' => (int) env('MOZIA_REGISTRATION_PER_MINUTE', 5),
+    ],
+
     'rate_limit' => [
         'sdk_requests_per_minute' => (int) env('MOZIA_RATE_LIMIT_SDK_REQUESTS', 120),
         'key_prefix' => 'mozia:rate',

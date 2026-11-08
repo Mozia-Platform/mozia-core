@@ -21,11 +21,14 @@ class User extends Authenticatable
      *
      * @var list<string>
      */
+    /**
+     * `is_super_admin` is deliberately absent (REL-05): it is set only by
+     * mozia:bootstrap-admin and mozia:make-super-admin, never from a request payload.
+     */
     protected $fillable = [
         'name',
         'email',
         'password',
-        'is_super_admin',
     ];
 
     /**

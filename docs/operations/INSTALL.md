@@ -1,0 +1,120 @@
+# Fresh installation contract (Core 1.0)
+
+The minimum supported way to bring up a new Mozia Core server, and the security defaults it
+starts with. [GETTING_STARTED.md](../GETTING_STARTED.md) walks the same path with Docker,
+end to end, including a first app, key and client.
+
+**Supported:** PostgreSQL 16, on a server or container you control. MySQL, MariaDB, SQLite
+and shared hosting are **not** certified for production.
+
+## 1. Requirements
+
+| | |
+|---|---|
+| PHP | 8.2 or newer (`composer.json`: `^8.2`; the image ships 8.3) |
+| PHP extensions | `pdo_pgsql`, `pgsql`, `mbstring`, `zip`, `intl`, `bcmath`, `pcntl`, `opcache`; `redis` when Redis is the cache or queue |
+| Database | PostgreSQL 16 |
+| Build tools | Composer 2; Node.js and npm to build the Dashboard assets (`npm ci && npm run build`) |
+| Object storage | S3-compatible, for files (see GETTING_STARTED §3 and §7) |
+
+The Docker image (`Dockerfile`) installs all of the above and is the reference build.
+
+## 2. Configure
+
+1. Start from `.env.example`. Set `APP_ENV=production`, `APP_DEBUG=false` and `APP_URL`.
+2. Generate **one** `APP_KEY` (`php artisan key:generate --show`) and keep it with your
+   backups: encrypted columns and sessions cannot be read with another key.
+3. Database: `DB_CONNECTION=pgsql` and the `DB_*` settings.
+4. Security switches, all safe by default:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `MOZIA_REGISTRATION_ENABLED` | `false` | Public sign-up for **Dashboard** accounts at `/register`. Off: the form and the endpoint answer 404. |
+| `MOZIA_REGISTRATION_PER_MINUTE` | `5` | Registration attempts per IP per minute, when enabled. |
+| `MOZIA_CORS_ALLOWED_ORIGINS` | `*` | Browser origins that may read app-API responses, comma-separated. Credentials are never allowed cross-origin. |
+| `SESSION_SECURE_COOKIE` | unset | Set `true` behind HTTPS. |
+
+## 3. Install
+
+```bash
+composer install --no-dev --optimize-autoloader
+npm ci && npm run build
+php artisan migrate --force
+```
+
+Do **not** run `php artisan db:seed` expecting accounts: outside `local` and `testing` the
+seeder creates nothing (it prints why). There is no default login.
+
+## 4. Create the first administrator
+
+```bash
+php artisan mozia:bootstrap-admin --name="Your Name" --email=you@your-domain.com
+```
+
+It prompts for the password twice without echoing it. For automation, pipe it in instead of
+passing it as an argument, so it never reaches shell history or the process list:
+
+```bash
+printf '%s\n' "$ADMIN_PASSWORD" | php artisan mozia:bootstrap-admin \
+  --name="Your Name" --email=you@your-domain.com --password-stdin
+```
+
+What it guarantees:
+
+- It runs **once**. When any platform administrator exists the installation is initialized,
+  and the command refuses without changing anything.
+- It only **creates** an account. An email that already has a Dashboard account is refused;
+  nothing is promoted.
+- Concurrent runs are serialized by a database lock; exactly one succeeds, the others say a
+  bootstrap is running. The account is written in one transaction, so an interrupted run
+  leaves nothing behind.
+- The password must be at least 12 characters (production adds the app's full password
+  policy). Sample addresses (`example.com`, `.test`, `.localhost`, …) are refused outside
+  `local` and `testing`.
+- The account is a **platform administrator** (`is_super_admin`): it can see every app.
+  That flag cannot be set from any HTTP request.
+
+## 5. Serve
+
+- Web server document root: `public/` (the image's nginx serves `/var/www/html/public`).
+- `storage/` and `bootstrap/cache/` must be writable by the PHP user.
+- Queue workers are required: `php artisan queue:work --queue=default` and, for realtime,
+  `php artisan queue:work --queue=realtime` (the image runs both under supervisord).
+- The image also runs `php artisan schedule:run` every minute. Core 1.0 defines no scheduled
+  tasks yet; keep the scheduler running so future ones take effect.
+
+## 6. Sign in and check
+
+1. Sign in at `APP_URL/login` with the administrator, then create your first app in the
+   Dashboard.
+2. `php artisan mozia:deployment-check` reports which capabilities this deployment can
+   actually serve and fails if a claimed one cannot.
+3. Confirm the safe defaults: `GET /register` answers **404**, and an API response to a
+   foreign `Origin` carries no `Access-Control-Allow-Credentials` header.
+
+## Adding more Dashboard users
+
+Dashboard users are the people who operate this server. **App users** (the end users of an
+app built on Mozia) are separate: they sign up through each app's API under that app's own
+rules, and nothing here changes them.
+
+- **New Dashboard accounts:** enable registration for as long as you need it
+  (`MOZIA_REGISTRATION_ENABLED=true`), let the people sign up, then turn it off again.
+  Registration never grants administrator. A registered account sees only the apps it
+  owns or belongs to.
+- **More platform administrators:** `php artisan mozia:make-super-admin` (shell access
+  required). It can promote an existing account (`email`), create one (`--create`), or
+  `--revoke`.
+- **Adding an existing account to an app:** Core 1.0 has **no** Dashboard screen, API
+  endpoint or command for this yet (the `members.manage` permission exists, but nothing
+  exposes it). Until one does, an app is used by its owner and by platform administrators.
+
+## Upgrading an existing installation
+
+Logins keep working. Two defaults change:
+
+- Public Dashboard registration is **off** after the upgrade. Set
+  `MOZIA_REGISTRATION_ENABLED=true` to keep it.
+- `mozia:bootstrap-admin` refuses on an installation that already has a platform
+  administrator. On one that does not, an operator with shell access can run it once, or use
+  `mozia:make-super-admin` to promote an existing account deliberately.

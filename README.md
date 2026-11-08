@@ -70,7 +70,13 @@ npm install && npm run build
 ./vendor/bin/sail artisan queue:work
 ```
 
-Open **http://localhost**, then register at `/register` to create the first account.
+Create the first account from the shell, then sign in at **http://localhost/login**:
+
+```bash
+./vendor/bin/sail artisan mozia:bootstrap-admin --name="Your Name" --email=you@your-domain.dev
+```
+
+Public registration is off by default; see [docs/operations/INSTALL.md](docs/operations/INSTALL.md).
 
 ### The CLI
 

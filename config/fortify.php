@@ -144,7 +144,9 @@ return [
     */
 
     'features' => [
-        Features::registration(),
+        // Registration is not listed here on purpose (REL-05). Fortify would register its
+        // routes unconditionally; routes/web.php registers them instead, behind
+        // `mozia.registration.enabled`, which is off by default.
         Features::resetPasswords(),
         Features::emailVerification(),
         Features::twoFactorAuthentication([
