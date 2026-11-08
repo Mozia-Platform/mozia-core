@@ -25,13 +25,16 @@ class QueryCache
      * @param  callable(): array{items: \Illuminate\Database\Eloquent\Collection, total: int}  $callback
      * @return array{items: \Illuminate\Database\Eloquent\Collection, total: int}
      */
-    public function remember(Collection $collection, QueryDTO $query, callable $callback): array
+    public function remember(Collection $collection, QueryDTO $query, callable $callback, ?RecordReadScope $scope = null): array
     {
-        if (! $this->isTaggable()) {
+        // REL-03: a scoped result depends on record ACLs and role memberships, and not every
+        // write to those fires the events that flush this cache, so a cached answer could
+        // outlive a revoked grant. Only a scope that reads every record is cached.
+        if (! $this->isTaggable() || ($scope !== null && ! $scope->isCacheable())) {
             return $callback();
         }
 
-        $key = $this->cacheKey($collection, $query);
+        $key = $this->cacheKey($collection, $query, $scope);
         $tags = $this->tags($collection);
 
         return Cache::tags($tags)->remember($key, self::TTL_SECONDS, $callback);
@@ -68,9 +71,10 @@ class QueryCache
         }
     }
 
-    protected function cacheKey(Collection $collection, QueryDTO $query): string
+    protected function cacheKey(Collection $collection, QueryDTO $query, ?RecordReadScope $scope = null): string
     {
         $hash = md5(serialize([
+            $scope?->fingerprint() ?? 'unscoped',
             $query->conditions,
             $query->orders,
             $query->limit,

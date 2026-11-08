@@ -5,6 +5,7 @@ namespace Modules\Records\app\Http\Controllers;
 use App\Http\Traits\ApiResponse;
 use App\Support\PrincipalDTO;
 use App\Support\Query\RecordQueryParser;
+use App\Support\Query\RecordReadScope;
 use App\Support\Security\FieldVisibility;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
@@ -153,11 +154,17 @@ class RecordController extends Controller
         // would skew totals and still signal which records matched.
         $this->rejectHiddenFieldQuery($request, $app, $collection, $queryDTO);
 
-        $result = $this->recordService->query($collection, $queryDTO);
-
         $principal = $request->attributes->get('principal') instanceof PrincipalDTO
             ? $request->attributes->get('principal')
             : null;
+
+        // REL-03: the record ACL goes into the query, before the count, the window and the
+        // cursor. filterByAcl stays as defence in depth over rows already authorized.
+        $result = $this->recordService->query(
+            $collection,
+            $queryDTO,
+            RecordReadScope::resolve($request->user(), $app, $principal),
+        );
         $result = $this->recordService->filterByAcl($result, $request->user(), $app, $principal);
         $includes = $this->parseIncludes($request);
         $result['items'] = $this->recordService->attachIncludedRelations(

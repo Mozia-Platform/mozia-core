@@ -46,6 +46,7 @@
             <file>tests/Feature/NullMembershipTest.php</file>
             <file>tests/Feature/QuerySecurityParityTest.php</file>
             <file>tests/Feature/StringRangeTest.php</file>
+            <file>tests/Feature/RecordAclQuerySecurityTest.php</file>
         </testsuite>
     </testsuites>
     <php>

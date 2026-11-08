@@ -27,18 +27,26 @@ class RecordQueryBuilder
      * Build and execute a query from a QueryDTO, returning paginated results.
      * Supports both offset and cursor-based pagination.
      *
-     * @return array{items: \Illuminate\Database\Eloquent\Collection, total: int|null, next_cursor?: string|null, prev_cursor?: string|null}
+     * REL-03: with a read scope the record ACL is part of the WHERE clause, so the count,
+     * the offset window and the rows a cursor is built from are all authorized rows, and
+     * the result says so with `acl_scoped`. Without one the result is the raw match set,
+     * for callers that apply no ACL.
+     *
+     * @return array{items: \Illuminate\Database\Eloquent\Collection, total: int|null, next_cursor?: string|null, prev_cursor?: string|null, acl_scoped?: bool}
      */
-    public function execute(Collection $collection, QueryDTO $query): array
+    public function execute(Collection $collection, QueryDTO $query, ?RecordReadScope $scope = null): array
     {
         $builder = Record::query()->where('collection_id', $collection->id);
 
         $this->applyConditions($builder, $query->conditions);
 
+        $scope?->apply($builder);
+        $scoped = $scope !== null ? ['acl_scoped' => true] : [];
+
         $total = $query->includeTotal ? $builder->count() : null;
 
         if ($query->usesCursor()) {
-            return $this->executeCursorQuery($builder, $query, $total ?? 0, $collection);
+            return [...$this->executeCursorQuery($builder, $query, $total ?? 0, $collection), ...$scoped];
         }
 
         $this->applyOrdering($builder, $query->orders, $collection);
@@ -48,7 +56,7 @@ class RecordQueryBuilder
             ->take($query->limit)
             ->get();
 
-        return ['items' => $items, 'total' => $total];
+        return ['items' => $items, 'total' => $total, ...$scoped];
     }
 
     /**
