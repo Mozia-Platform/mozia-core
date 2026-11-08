@@ -291,14 +291,15 @@ class RecordQueryBuilder
             : $this->jsonExtract($field);
         $nullCheck = $this->jsonNullCheck($field);
         $missingCheck = $this->jsonKeyMissingCheck($field);
+        $rangeExpr = $this->rangeExpression($field, $extract, $value, $useNumeric);
 
         match ($operator) {
             Operators::Eq => $this->applyEqCondition($builder, $field, $value),
             Operators::Ne => $this->applyNotEqualCondition($builder, $field, $value, $nullCheck),
-            Operators::Gt => $builder->whereRaw("{$extract} > ?", [$value]),
-            Operators::Gte => $builder->whereRaw("{$extract} >= ?", [$value]),
-            Operators::Lt => $builder->whereRaw("{$extract} < ?", [$value]),
-            Operators::Lte => $builder->whereRaw("{$extract} <= ?", [$value]),
+            Operators::Gt => $builder->whereRaw("{$rangeExpr} > ?", [$value]),
+            Operators::Gte => $builder->whereRaw("{$rangeExpr} >= ?", [$value]),
+            Operators::Lt => $builder->whereRaw("{$rangeExpr} < ?", [$value]),
+            Operators::Lte => $builder->whereRaw("{$rangeExpr} <= ?", [$value]),
             Operators::In => $this->applyInCondition($builder, $field, (array) $value),
             Operators::Nin => $this->applyNotInCondition($builder, $field, (array) $value, $nullCheck),
             Operators::Exists => $value
@@ -306,6 +307,39 @@ class RecordQueryBuilder
                 : $builder->whereRaw($missingCheck),
             Operators::Regex => $this->applyRegexCondition($builder, $extract, $value),
         };
+    }
+
+    /**
+     * FIX-QUERY-STRING-RANGE-01: a string range operand compares stored STRINGS only.
+     *
+     * The range operators read the raw text extraction, so a STRING operand was compared
+     * against the rendered text of whatever was stored -- including arrays and objects.
+     * Issue #22 item D1, measured on PostgreSQL 16:
+     *
+     *   {"v": {"$lt": "9"}}  ->  arr, obj, num10, str10
+     *
+     * `arr` is [1,2] and `obj` is {"a":1}. There is no reading of any contract under which
+     * an array is less than the string "9"; their JSON rendering was simply being compared
+     * lexically. A numeric operand was already guarded by FIX-NUMERIC-01a's expression; a
+     * string operand had no guard at all.
+     *
+     * The guard is jsonStringExpression(), the same discrimination $eq has used since
+     * FIX-QUERY-OPERATORS-01, so there is no second mechanism to keep in step.
+     *
+     * Lexical ordering between strings is deliberately UNCHANGED. "10" < "9" still holds,
+     * because these are strings and that is what comparing strings means. Whether that is
+     * the ordering Mozia wants is issue #22 item D2 -- a contract decision, separate from
+     * this correction, and not answered here. Nothing becomes a numeric range.
+     *
+     * $regex keeps using $extract and is untouched; its own type eligibility is item C.
+     */
+    protected function rangeExpression(string $field, string $extract, mixed $value, bool $useNumeric): string
+    {
+        if ($useNumeric) {
+            return $extract;
+        }
+
+        return is_string($value) ? $this->jsonStringExpression($field) : $extract;
     }
 
     /**

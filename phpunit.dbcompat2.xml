@@ -44,6 +44,8 @@
             <file>tests/Feature/TypedOperatorsTest.php</file>
             <file>tests/Feature/JsonNullSemanticsTest.php</file>
             <file>tests/Feature/NullMembershipTest.php</file>
+            <file>tests/Feature/QuerySecurityParityTest.php</file>
+            <file>tests/Feature/StringRangeTest.php</file>
         </testsuite>
     </testsuites>
     <php>
