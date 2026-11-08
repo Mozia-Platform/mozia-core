@@ -48,6 +48,7 @@
             <file>tests/Feature/StringRangeTest.php</file>
             <file>tests/Feature/RecordAclQuerySecurityTest.php</file>
             <file>tests/Feature/RecordAuthorizationRevocationTest.php</file>
+            <file>tests/Feature/RecordCursorPaginationTest.php</file>
         </testsuite>
     </testsuites>
     <php>

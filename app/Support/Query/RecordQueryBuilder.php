@@ -45,8 +45,8 @@ class RecordQueryBuilder
 
         $total = $query->includeTotal ? $builder->count() : null;
 
-        if ($query->usesCursor()) {
-            return [...$this->executeCursorQuery($builder, $query, $total ?? 0, $collection), ...$scoped];
+        if ($query->usesKeyset()) {
+            return [...$this->executeCursorQuery($builder, $query, $total, $collection), ...$scoped];
         }
 
         $this->applyOrdering($builder, $query->orders, $collection);
@@ -60,32 +60,40 @@ class RecordQueryBuilder
     }
 
     /**
-     * Execute a cursor-based paginated query.
+     * Execute a cursor-based paginated query: a page after a cursor, the page before one,
+     * or -- with no cursor -- the first page.
      *
-     * @return array{items: \Illuminate\Database\Eloquent\Collection, total: int, next_cursor: string|null, prev_cursor: string|null}
+     * REL-04: a `before` page is read nearest-first. It used to keep the forward ORDER BY
+     * and take the first rows that sort before the cursor, which are the first rows of the
+     * whole result: "the page before page 3" was page 1. Now the ORDER BY is reversed, the
+     * nearest limit+1 rows are taken, and the page is put back in display order. The extra
+     * row says whether anything lies further back, so prev_cursor is null at the start.
+     *
+     * @return array{items: \Illuminate\Database\Eloquent\Collection, total: int|null, next_cursor: string|null, prev_cursor: string|null}
      */
-    protected function executeCursorQuery(Builder $builder, QueryDTO $query, int $total, Collection $collection): array
+    protected function executeCursorQuery(Builder $builder, QueryDTO $query, ?int $total, Collection $collection): array
     {
         $primaryOrderField = $this->primaryOrderField($query->orders);
         $decoded = $this->decodeCursor($query->cursor, $primaryOrderField);
         $orderDirection = $this->primaryOrderDirection($query->orders);
 
-        if ($decoded) {
-            $direction = $query->cursorDirection;
+        // Without a usable cursor this is a first page, whichever direction was asked for.
+        $forward = ! $decoded || $query->cursorDirection === 'after';
 
-            $operator = ($direction === 'after')
+        if ($decoded) {
+            $operator = $forward
                 ? ($orderDirection === 'desc' ? '<' : '>')
                 : ($orderDirection === 'desc' ? '>' : '<');
 
             $this->applyCursorConstraint(
                 $builder, $primaryOrderField, $decoded['value'], $decoded['id'], $operator,
-                $collection, $direction === 'after',
+                $collection, $forward,
             );
         }
 
         // applyOrdering appends the id tiebreaker itself, so the ORDER BY here is
-        // identical to the unpaginated one by construction.
-        $this->applyOrdering($builder, $query->orders, $collection);
+        // identical to the unpaginated one by construction -- or its exact reverse.
+        $this->applyOrdering($builder, $query->orders, $collection, reverse: ! $forward);
 
         $items = $builder->take($query->limit + 1)->get();
 
@@ -94,11 +102,20 @@ class RecordQueryBuilder
             $items = $items->slice(0, $query->limit)->values();
         }
 
-        $nextCursor = $hasMore && $items->isNotEmpty()
+        if (! $forward) {
+            $items = $items->reverse()->values();
+        }
+
+        // Forward, more rows ahead is what $hasMore measured and a cursor means something
+        // lies behind. Backward it is the other way round: the cursor's own row lies ahead.
+        $moreAhead = $forward ? $hasMore : true;
+        $moreBehind = $forward ? (bool) $decoded : $hasMore;
+
+        $nextCursor = $moreAhead && $items->isNotEmpty()
             ? $this->encodeCursor($items->last(), $primaryOrderField)
             : null;
 
-        $prevCursor = $decoded && $items->isNotEmpty()
+        $prevCursor = $moreBehind && $items->isNotEmpty()
             ? $this->encodeCursor($items->first(), $primaryOrderField)
             : null;
 
@@ -149,8 +166,17 @@ class RecordQueryBuilder
         }
 
         $data = json_decode($json, true);
-        if (! is_array($data) || ! isset($data['id'])) {
+        if (! is_array($data) || ! isset($data['id']) || ! is_scalar($data['id'])) {
             return null;
+        }
+
+        // A token is client input. One that cannot name a position is ignored, as an
+        // undecodable one always was, rather than reaching a cast or a binding as an array
+        // or an unparseable time and answering 500.
+        foreach (['value', 'created_at'] as $key) {
+            if (array_key_exists($key, $data) && ! is_scalar($data[$key]) && $data[$key] !== null) {
+                return null;
+            }
         }
 
         // array_key_exists, not isset: a null sort value is a legitimate cursor position
@@ -163,21 +189,25 @@ class RecordQueryBuilder
                 return null;
             }
 
-            return [
+            $value = $this->normalizeCursorValue($primaryField, $data['value']);
+
+            return $value === false ? null : [
                 'id' => (int) $data['id'],
                 'field' => $primaryField,
                 // The raw value, exactly as the record held it. Each sort key derives
                 // its own view of it through sortKeyValue(), so normalising here would
                 // throw away what the text key needs on an undeclared field.
-                'value' => $this->normalizeCursorValue($primaryField, $data['value']),
+                'value' => $value,
             ];
         }
 
         if ($primaryField === 'created_at' && isset($data['created_at'])) {
-            return [
+            $value = $this->normalizeCursorValue('created_at', $data['created_at']);
+
+            return $value === false ? null : [
                 'id' => (int) $data['id'],
                 'field' => 'created_at',
-                'value' => $this->normalizeCursorValue('created_at', $data['created_at']),
+                'value' => $value,
             ];
         }
 
@@ -702,17 +732,19 @@ class RecordQueryBuilder
 
     /**
      * @param  array<int, array{field: string, direction: 'asc'|'desc'}>  $orders
+     * @param  bool  $reverse  the exact reverse of the order, for reading a page backwards
      */
-    protected function applyOrdering(Builder $builder, array $orders, Collection $collection): void
+    protected function applyOrdering(Builder $builder, array $orders, Collection $collection, bool $reverse = false): void
     {
+        $flip = fn (string $direction): string => $reverse ? ($direction === 'asc' ? 'desc' : 'asc') : $direction;
+
         if (empty($orders)) {
-            // Left exactly as it was, deliberately. Adding an id tiebreaker here flips
-            // the order of records sharing a created_at second, which four existing
-            // filtering tests depend on, and the default listing is not what this change
-            // is about. The non-cursor default page and a cursor page therefore still
-            // disagree about created_at ties -- a pre-existing gap, reported rather than
-            // quietly changed here.
-            $builder->latest();
+            // REL-04 (#13): newest first, then the id. created_at has one-second
+            // precision, so records written in the same second used to come back in
+            // whatever order the engine chose, while the cursor comparator assumed
+            // (created_at, id) -- a default walk could skip or repeat them. The id now
+            // breaks the tie the same way here and in the comparator.
+            $builder->orderBy('created_at', $flip('desc'))->orderBy('id', $flip('desc'));
 
             return;
         }
@@ -721,7 +753,7 @@ class RecordQueryBuilder
 
         foreach ($orders as $order) {
             $field = $this->normalizeOrderField($order['field']);
-            $direction = $order['direction'];
+            $direction = $flip($order['direction']);
 
             if (in_array($field, self::ALLOWED_TABLE_COLUMNS, true)) {
                 $builder->orderBy($field, $direction);
@@ -739,8 +771,11 @@ class RecordQueryBuilder
             // form: false sorts before true everywhere, so present values come first
             // whichever way the real sort key runs, which is what pins the missing group
             // behind the data instead of flipping with it.
+            //
+            // Reversed, the missing group comes first instead: a backwards read starts
+            // from the end of the order, and the end of the order is that group.
             foreach ($this->sortKeys($field, $collection) as $key) {
-                $builder->orderByRaw("({$key['expr']} IS NULL) ASC");
+                $builder->orderByRaw("({$key['expr']} IS NULL) ".($reverse ? 'DESC' : 'ASC'));
                 $builder->orderByRaw("{$key['expr']} {$direction}");
             }
         }
@@ -755,7 +790,7 @@ class RecordQueryBuilder
         // walk that reported no error. Ties need a total order on every path, or the
         // comparator has nothing stable to compare against.
         if (! $sortsOnId) {
-            $builder->orderBy('id', $this->primaryOrderDirection($orders));
+            $builder->orderBy('id', $flip($this->primaryOrderDirection($orders)));
         }
     }
 
@@ -974,12 +1009,21 @@ class RecordQueryBuilder
         };
     }
 
+    /**
+     * The cursor's value as the comparator needs it, or false when a timestamp cannot be
+     * read -- the token is then ignored rather than answered with a 500.
+     */
     protected function normalizeCursorValue(string $field, mixed $value): mixed
     {
-        return match ($field) {
-            'created_at', 'updated_at' => Carbon::parse((string) $value)->format('Y-m-d H:i:s'),
-            default => $value,
-        };
+        if (! in_array($field, ['created_at', 'updated_at'], true)) {
+            return $value;
+        }
+
+        try {
+            return Carbon::parse((string) $value)->format('Y-m-d H:i:s');
+        } catch (\Carbon\Exceptions\InvalidFormatException) {
+            return false;
+        }
     }
 
     protected function cursorValueFromRecord(Record $record, string $primaryField): mixed

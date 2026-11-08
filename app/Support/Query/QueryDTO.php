@@ -88,4 +88,17 @@ class QueryDTO
     {
         return $this->cursor !== null;
     }
+
+    /**
+     * Whether this query is answered by keyset pagination, and so carries next_cursor and
+     * prev_cursor: any cursor request, and also the first page of anything a cursor can
+     * continue -- no skip, and at most one order field (RecordQueryParser refuses a
+     * cursor on more). REL-04 (#14): without the second half a client had no way to start
+     * a cursor walk except by forging a token. The rows of that first page are the rows
+     * the offset path would return; only the metadata is added.
+     */
+    public function usesKeyset(): bool
+    {
+        return $this->usesCursor() || ($this->skip === 0 && count($this->orders) <= 1);
+    }
 }

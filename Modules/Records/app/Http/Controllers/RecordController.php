@@ -177,7 +177,7 @@ class RecordController extends Controller
         );
 
         $cursorMeta = [];
-        if ($queryDTO->usesCursor()) {
+        if ($queryDTO->usesKeyset()) {
             $cursorMeta = [
                 'next_cursor' => $result['next_cursor'] ?? null,
                 'prev_cursor' => $result['prev_cursor'] ?? null,
