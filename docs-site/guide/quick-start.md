@@ -231,7 +231,7 @@ curl -fsS -H "X-Mozia-App-Key: ${CLIENT_KEY}" -H "X-Mozia-Session-Token: ${SESSI
   -H 'Accept: application/json' -X POST "${API}/files" -F "file=@/tmp/mozia-example.bin"
 ```
 
-The supported limit is **50 MB per file**. An unauthenticated request for a file answers
+The supported limit is **50 MiB per file**. An unauthenticated request for a file answers
 `401`. See [Files](/guide/files).
 
 ## 12. Check the deployment

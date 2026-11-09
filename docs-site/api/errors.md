@@ -22,8 +22,8 @@ These are the codes the application emits.
 | `401` | `UNAUTHENTICATED` | Missing or invalid key, or an expired session |
 | `403` | `FORBIDDEN` | Authenticated, but not permitted |
 | `404` | `NOT_FOUND` | Missing — **or** no grant; see below |
-| `413` | `PAYLOAD_TOO_LARGE` | Request body over 64 MB (the supported file limit is 50 MB) |
-| `422` | `VALIDATION_ERROR` | Field missing or malformed; also invalid cursors, `$regex` limits, and a file over 50 MB |
+| `413` | `PAYLOAD_TOO_LARGE` | Request body over 64 MiB (the supported file limit is 50 MiB) |
+| `422` | `VALIDATION_ERROR` | Field missing or malformed; also invalid cursors, `$regex` limits, and a file over 50 MiB |
 | `429` | `RATE_LIMIT` | Too many requests |
 | `429` | `QUOTA_EXCEEDED` | A quota ceiling was hit (hosted deployments only) |
 | `501` | `PUSH_UNAVAILABLE` | Push is not available in Core 1.0; nothing was queued |

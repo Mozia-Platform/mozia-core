@@ -12,7 +12,7 @@ the API and still be excluded here; this page, not the route table, is the contr
 | Collection grants, record ACLs, field-level hiding | Closed by default; [ACL](/guide/concepts#acl-and-roles) |
 | Queries: filters, typed equality, null semantics, ordering, offset and cursor pagination | [Data](/guide/data) |
 | `$regex` on record data | Bounded: 256 characters, no backreferences, 2 s per query ([limits](/guide/data#regular-expressions)) |
-| File upload, download, delete | 50 MB per file; local disk or S3-compatible storage ([Files](/guide/files)) |
+| File upload, download, delete | 50 MiB per file; local disk or S3-compatible storage ([Files](/guide/files)) |
 | Typed app keys | Public keys read only; secret keys server-side ([Keys](/api/keys)) |
 | Dashboard with a CLI-created first administrator | Registration off by default |
 | Backup and restore of the database and local files | [Backup and restore](/guide/backup-restore) |

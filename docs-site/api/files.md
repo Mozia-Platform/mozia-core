@@ -20,9 +20,9 @@ secret key with file access (`rest_api_key`, `master_key`, `file_key`) uploads w
 
 | File size | Response |
 | --- | --- |
-| up to **50 MB** | `201` |
-| over 50 MB, request body up to 64 MB | `422 VALIDATION_ERROR` — "The file must not exceed 50MB." |
-| request body over 64 MB | `413 PAYLOAD_TOO_LARGE` (JSON) |
+| up to **50 MiB** (52,428,800 bytes) | `201` |
+| over 50 MiB, request body up to 64 MiB | `422 VALIDATION_ERROR` — "The file must not exceed 50MB." |
+| request body over 64 MiB | `413 PAYLOAD_TOO_LARGE` (JSON) |
 
 ## Download
 
@@ -35,5 +35,5 @@ curl -s http://127.0.0.1:8080/api/apps/1/files/1 \
 Downloads are authenticated. An unauthenticated request is refused rather than served,
 and storage paths are not exposed — a URL alone does not grant access.
 
-Behind your own web server or proxy, the body limit must be at least 64 MB or uploads
+Behind your own web server or proxy, the body limit must be at least 64 MiB or uploads
 fail before they reach Mozia; see [Files](/guide/files#size-limit).

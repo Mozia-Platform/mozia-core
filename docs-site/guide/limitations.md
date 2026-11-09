@@ -26,7 +26,7 @@ are listed under [Supported features](/guide/features#excluded-from-core-1-0).
 
 ## Files
 
-- **50 MB per file.** No file-type allowlist: any content type is stored as uploaded.
+- **50 MiB per file.** No file-type allowlist: any content type is stored as uploaded.
 - Files on S3-compatible storage are not included in `mozia:backup`; back them up with
   your storage provider.
 

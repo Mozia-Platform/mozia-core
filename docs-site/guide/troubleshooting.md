@@ -86,15 +86,15 @@ Read the `errors` object — it names the field. Some that catch people out:
   `order`. Start again from the first page.
 - `errors.where` on a `$regex`: over 256 characters, a backreference, a pattern PostgreSQL
   rejects, or a query that hit the 2-second limit. See [Data](/guide/data#regular-expressions).
-- `errors.file`: the file is over 50 MB.
+- `errors.file`: the file is over 50 MiB.
 - `public_key_permissions` with anything but `read`: public keys cannot be granted write
   access.
 
 ## `413 PAYLOAD_TOO_LARGE`, or an HTML `413` page
 
 The request body is over the limit of some layer. A JSON `413` comes from Mozia (body over
-64 MB). An HTML page from nginx or a proxy means that layer's own limit is lower — nginx
-defaults to 1 MiB. Raise it to 64 MB; see [Files](/guide/files#size-limit).
+64 MiB). An HTML page from nginx or a proxy means that layer's own limit is lower — nginx
+defaults to 1 MiB. Raise it to 64 MiB; see [Files](/guide/files#size-limit).
 
 ## A collection's fields are not validated
 
