@@ -27,6 +27,13 @@ use Modules\Records\app\Models\Record;
 
 test('RealtimeEventBroadcaster dispatches BroadcastRealtimeEventJob', function () {
     Queue::fake();
+    // REL-06: the job is only queued where a transport can deliver it (the test env
+    // defaults to the `null` broadcaster); without one nothing is queued, see
+    // UnsupportedFeatureSafetyTest.
+    config()->set('broadcasting.default', 'reverb');
+    config()->set('broadcasting.connections.reverb.key', 'test-key');
+    config()->set('broadcasting.connections.reverb.secret', 'test-secret');
+    config()->set('broadcasting.connections.reverb.app_id', 'test-app-id');
 
     $user = \App\Models\User::factory()->create();
     $app = App::factory()->create(['owner_id' => $user->id]);

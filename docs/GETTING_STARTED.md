@@ -3,8 +3,10 @@
 A first run of the open-source Core, from a clean machine to a working Dashboard, an app,
 a collection, records, an app user and a JavaScript client.
 
-Everything below is executed verbatim by the `DOCS-DX-01 acceptance` CI job against a
-fresh PostgreSQL 16. If an instruction here stops working, that job fails.
+Everything below is meant to run verbatim against a fresh PostgreSQL 16. **No CI job runs
+this guide yet.** An earlier version of this page named a `DOCS-DX-01 acceptance` job, but
+no such workflow exists in this repository. If an instruction here stops working, please
+report it.
 
 Core runs **without** the private `mozia-cloud` package. Nothing in this guide installs
 it, and the resulting deployment has no billing or quota enforcement.

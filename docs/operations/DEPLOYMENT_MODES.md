@@ -14,6 +14,12 @@ Run it after deploying. It reports the state of the database, cache, queue, obje
 storage and realtime, and **exits non-zero when a capability the deployment claims
 cannot be served**. It prints no credentials and is safe in CI output.
 
+Since REL-06 it also checks the deployment's safety settings and the features Core 1.0
+does not serve. Every row carries a `severity` (`critical`, `warning`, `info`), and only
+`critical` fails the command. The full list is in
+[FEATURE_AVAILABILITY.md](FEATURE_AVAILABILITY.md). The table
+below shows the original capability rows.
+
 ```
 +------------+-------------+--------------------------------------------------------------+
 | Capability | State       | Detail                                                       |

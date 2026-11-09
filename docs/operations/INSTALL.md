@@ -88,7 +88,12 @@ What it guarantees:
 1. Sign in at `APP_URL/login` with the administrator, then create your first app in the
    Dashboard.
 2. `php artisan mozia:deployment-check` reports which capabilities this deployment can
-   actually serve and fails if a claimed one cannot.
+   actually serve and whether it is configured safely, with a severity for each finding.
+   It exits non-zero on a **critical** one: `APP_DEBUG=true` or sample accounts in
+   production, a missing `APP_KEY`, unwritable directories, PostgreSQL older than 16, or a
+   claimed feature it cannot serve. Push, Cloud Code, payments and billing are not part of
+   Core 1.0 and never fail it on their own; see
+   [FEATURE_AVAILABILITY.md](FEATURE_AVAILABILITY.md).
 3. Confirm the safe defaults: `GET /register` answers **404**, and an API response to a
    foreign `Origin` carries no `Access-Control-Allow-Credentials` header.
 

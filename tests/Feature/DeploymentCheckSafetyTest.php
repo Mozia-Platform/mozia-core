@@ -1,0 +1,244 @@
+<?php
+
+use App\Console\Commands\DeploymentCheckCommand;
+use App\Models\CloudHook;
+use App\Models\User;
+use Illuminate\Support\Facades\Artisan;
+use Modules\Apps\app\Models\App;
+use Modules\Collections\app\Models\Collection;
+
+/**
+ * REL-06: `mozia:deployment-check` judges whether a deployment is configured safely, not only
+ * which capabilities it can serve. Every check carries a severity; only a critical one makes
+ * the command exit non-zero, and no check prints a secret.
+ */
+
+/**
+ * Run the check with --json and return [exit code, checks keyed by capability, raw output].
+ * Under Artisan::call stderr shares the buffer, so the JSON document is cut off at its end.
+ *
+ * @return array{0: int, 1: array<string, array{capability: string, state: string, severity: string, detail: string}>, 2: string}
+ */
+function dcsRun(): array
+{
+    $code = Artisan::call('mozia:deployment-check', ['--json' => true]);
+    $raw = Artisan::output();
+    $json = substr($raw, 0, strpos($raw, "\n]") + 2);
+    $checks = json_decode($json, true);
+
+    expect($checks)->toBeArray('deployment-check produced no JSON: '.$raw);
+
+    return [$code, array_column($checks, null, 'capability'), $raw];
+}
+
+/** A production-shaped configuration with nothing wrong in it. */
+function dcsHealthyProduction(): void
+{
+    app()->detectEnvironment(fn (): string => 'production');
+    config([
+        'app.debug' => false,
+        'mozia.registration.enabled' => false,
+        'mozia.devtools.enabled' => false,
+        'mozia.payments.enabled' => false,
+        'billing.enabled' => false,
+    ]);
+}
+
+test('a healthy production configuration passes with no critical finding', function (): void {
+    dcsHealthyProduction();
+
+    [$code, $checks] = dcsRun();
+
+    expect($code)->toBe(0)
+        ->and(collect($checks)->where('severity', 'critical')->keys()->all())->toBe([])
+        ->and($checks['environment']['state'])->toBe('OK')
+        ->and($checks['debug']['state'])->toBe('OK')
+        ->and($checks['app_key']['state'])->toBe('OK')
+        ->and($checks['writable_paths']['state'])->toBe('OK')
+        ->and($checks['registration']['state'])->toBe('OK')
+        ->and($checks['sample_accounts']['state'])->toBe('OK')
+        ->and($checks['push']['state'])->toBe('DISABLED')
+        ->and($checks['cloud_code']['state'])->toBe('DISABLED')
+        ->and($checks['payments']['state'])->toBe('DISABLED')
+        ->and($checks['billing']['state'])->toBe('DISABLED')
+        ->and($checks['devtools']['state'])->toBe('DISABLED');
+});
+
+test('every check has a severity, and the excluded features do not fail a minimal deployment', function (): void {
+    dcsHealthyProduction();
+
+    [, $checks] = dcsRun();
+
+    foreach ($checks as $check) {
+        expect($check)->toHaveKeys(['capability', 'state', 'severity', 'detail'])
+            ->and($check['severity'])->toBeIn(['critical', 'warning', 'info']);
+    }
+
+    foreach (['push', 'cloud_code', 'payments', 'billing', 'devtools', 'realtime'] as $optional) {
+        expect($checks[$optional]['severity'])->not->toBe('critical', "{$optional} failed a minimal deployment");
+    }
+});
+
+test('APP_DEBUG=true in production is a critical failure', function (): void {
+    dcsHealthyProduction();
+    config(['app.debug' => true]);
+
+    [$code, $checks] = dcsRun();
+
+    expect($code)->toBe(1)
+        ->and($checks['debug']['state'])->toBe('FAIL')
+        ->and($checks['debug']['severity'])->toBe('critical');
+});
+
+test('APP_DEBUG=true outside production is only a warning', function (): void {
+    config(['app.debug' => true]);
+
+    [, $checks] = dcsRun();
+
+    expect($checks['debug']['state'])->toBe('WARN')
+        ->and($checks['environment']['state'])->toBe('WARN');
+});
+
+test('a missing or malformed APP_KEY is a critical failure that never prints the key', function (): void {
+    dcsHealthyProduction();
+
+    config(['app.key' => '']);
+    [$code, $checks] = dcsRun();
+    expect($code)->toBe(1)->and($checks['app_key']['state'])->toBe('FAIL');
+
+    $tooShort = 'base64:'.base64_encode('sixteen-byte-key');
+    config(['app.key' => $tooShort]);
+    [$code, $checks, $raw] = dcsRun();
+    expect($code)->toBe(1)
+        ->and($checks['app_key']['state'])->toBe('FAIL')
+        ->and(str_contains($raw, $tooShort))->toBeFalse('APP_KEY printed')
+        ->and(str_contains($raw, base64_encode('sixteen-byte-key')))->toBeFalse('APP_KEY printed');
+});
+
+test('open Dashboard registration in production is reported', function (): void {
+    dcsHealthyProduction();
+    config(['mozia.registration.enabled' => true]);
+
+    [$code, $checks] = dcsRun();
+
+    expect($checks['registration']['state'])->toBe('WARN')
+        ->and($checks['registration']['detail'])->toContain('OPEN')
+        ->and($code)->toBe(0);
+});
+
+test('a sample account is a critical failure in production and expected in development', function (): void {
+    User::factory()->create(['email' => 'test@example.com']);
+
+    [, $checks] = dcsRun();
+    expect($checks['sample_accounts']['state'])->toBe('INFO');
+
+    dcsHealthyProduction();
+    [$code, $checks, $raw] = dcsRun();
+    expect($code)->toBe(1)
+        ->and($checks['sample_accounts']['state'])->toBe('FAIL')
+        ->and(str_contains($raw, 'test@example.com'))->toBeFalse('account address printed');
+});
+
+test('a real account on a real domain is not mistaken for a sample', function (): void {
+    dcsHealthyProduction();
+    User::factory()->create(['email' => 'ops@examples.org']);
+    User::factory()->create(['email' => 'owner@contest.io']);
+
+    [, $checks] = dcsRun();
+
+    expect($checks['sample_accounts']['state'])->toBe('OK');
+});
+
+test('unwritable runtime directories are a critical failure', function (): void {
+    dcsHealthyProduction();
+    $empty = sys_get_temp_dir().'/dcs-storage-'.bin2hex(random_bytes(4));
+    mkdir($empty);
+    app()->useStoragePath($empty);
+
+    try {
+        [$code, $checks] = dcsRun();
+    } finally {
+        rmdir($empty);
+    }
+
+    expect($code)->toBe(1)
+        ->and($checks['writable_paths']['state'])->toBe('FAIL')
+        ->and($checks['writable_paths']['detail'])->toContain('framework/sessions');
+});
+
+test('the PostgreSQL major is judged against the release contract', function (): void {
+    $command = new class extends DeploymentCheckCommand
+    {
+        public function judge(int $versionNum): array
+        {
+            return $this->postgresVersionCheck($versionNum);
+        }
+    };
+
+    expect($command->judge(150008)['state'])->toBe('FAIL')
+        ->and($command->judge(160004)['state'])->toBe('OK')
+        ->and($command->judge(180003)['state'])->toBe('WARN')
+        ->and(DeploymentCheckCommand::SUPPORTED_POSTGRES_MAJOR)->toBe(16);
+});
+
+test('payments claimed without the Stripe SDK is a critical failure', function (): void {
+    expect(class_exists(\Stripe\Stripe::class))->toBeFalse('this test assumes stripe/stripe-php is absent');
+    dcsHealthyProduction();
+    config(['mozia.payments.enabled' => true]);
+
+    [$code, $checks] = dcsRun();
+
+    expect($code)->toBe(1)->and($checks['payments']['state'])->toBe('FAIL');
+});
+
+test('billing claimed without a billing provider is a critical failure', function (): void {
+    dcsHealthyProduction();
+    config(['billing.enabled' => true]);
+
+    [$code, $checks] = dcsRun();
+
+    expect($code)->toBe(1)->and($checks['billing']['state'])->toBe('FAIL');
+});
+
+test('push credentials are reported as unused without being printed', function (): void {
+    dcsHealthyProduction();
+    config(['mozia.push.fcm.server_key' => 'dcs-fcm-server-key-value']);
+
+    [$code, $checks, $raw] = dcsRun();
+
+    expect($checks['push']['state'])->toBe('WARN')
+        ->and($code)->toBe(0)
+        ->and(str_contains($raw, 'dcs-fcm-server-key-value'))->toBeFalse('credential printed');
+});
+
+test('active hooks that block writes are reported with the command that reviews them', function (): void {
+    dcsHealthyProduction();
+    // The factory's faker address is a sample one, which would fail this check on its own.
+    $owner = User::factory()->create(['email' => 'owner@mozia-ops.io']);
+    $app = App::factory()->create(['owner_id' => $owner->id]);
+    $collection = Collection::factory()->create(['app_id' => $app->id, 'schema' => null]);
+    CloudHook::query()->create([
+        'app_id' => $app->id,
+        'collection_id' => $collection->id,
+        'event_type' => 'beforeSave',
+        'function_name' => 'fn',
+        'active' => true,
+    ]);
+
+    [$code, $checks] = dcsRun();
+
+    expect($checks['cloud_code']['state'])->toBe('WARN')
+        ->and($checks['cloud_code']['detail'])->toContain('mozia:cloud-code-hooks')
+        ->and($code)->toBe(0);
+});
+
+test('DevTools enabled in production are a warning, and fine in development', function (): void {
+    config(['mozia.devtools.enabled' => true]);
+    [, $checks] = dcsRun();
+    expect($checks['devtools']['state'])->toBe('INFO');
+
+    dcsHealthyProduction();
+    config(['mozia.devtools.enabled' => true]);
+    [, $checks] = dcsRun();
+    expect($checks['devtools']['state'])->toBe('WARN');
+});

@@ -1,5 +1,7 @@
 import { Head } from '@inertiajs/react';
 import { Bell } from 'lucide-react';
+import FeatureUnavailable from '@/components/feature-unavailable';
+import { usePlatformFeatures } from '@/hooks/use-platform-features';
 import AppLayout from '@/layouts/app-layout';
 import { InstallationTable } from '@/push/InstallationTable';
 import { PushForm } from '@/push/PushForm';
@@ -14,6 +16,7 @@ type Props = {
 
 export default function PushPage({ app, installations }: Props) {
     const appData = app.data;
+    const features = usePlatformFeatures();
 
     const breadcrumbs: BreadcrumbItem[] = [
         { title: 'Apps', href: '/apps' },
@@ -27,7 +30,7 @@ export default function PushPage({ app, installations }: Props) {
             <div className="flex h-full flex-1 flex-col gap-6 p-6">
                 <SectionHeader
                     title="Push Notifications"
-                    description={`Send push notifications to ${installations.length} registered devices`}
+                    description={`${installations.length} registered devices`}
                     actions={
                         <div className="flex items-center gap-2">
                             <Bell className="size-4 text-muted-foreground" />
@@ -38,17 +41,25 @@ export default function PushPage({ app, installations }: Props) {
                     }
                 />
 
-                {/* Send Push Form */}
-                <Card>
-                    <CardHeader>
-                        <CardTitle className="text-base">
-                            Send Push Notification
-                        </CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                        <PushForm appId={appData.id} />
-                    </CardContent>
-                </Card>
+                {/* Send Push Form -- REL-06: only where the server can deliver */}
+                {features.push ? (
+                    <Card>
+                        <CardHeader>
+                            <CardTitle className="text-base">
+                                Send Push Notification
+                            </CardTitle>
+                        </CardHeader>
+                        <CardContent>
+                            <PushForm appId={appData.id} />
+                        </CardContent>
+                    </Card>
+                ) : (
+                    <FeatureUnavailable title="Push delivery is not available">
+                        Mozia Core 1.0 does not deliver push notifications, and
+                        the send API answers 501 PUSH_UNAVAILABLE. Devices
+                        still register their installations, listed below.
+                    </FeatureUnavailable>
+                )}
 
                 {/* Installations */}
                 <div>

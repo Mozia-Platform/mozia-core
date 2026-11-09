@@ -6,6 +6,9 @@ use App\Events\RecordCreated;
 use App\Events\RecordDeleted;
 use App\Events\RecordUpdated;
 use App\Jobs\BroadcastRealtimeEventJob;
+use App\Support\Realtime\RealtimeAvailability;
+use Illuminate\Support\Facades\Log;
+use Throwable;
 
 /**
  * Listens for record events and dispatches queued broadcast job.
@@ -15,8 +18,23 @@ use App\Jobs\BroadcastRealtimeEventJob;
  */
 class RealtimeEventBroadcaster
 {
+    public function __construct(
+        protected RealtimeAvailability $availability,
+    ) {}
+
+    /**
+     * REL-06: realtime is optional, the write is not. The event is raised after the record
+     * has committed, so a throw here turned a saved record into a 500 -- and a client
+     * retrying it into a duplicate. With no transport there is nobody to deliver to, so
+     * nothing is queued; when the realtime queue refuses the job, the event is dropped and
+     * logged (realtime never promised delivery) and the write still succeeds.
+     */
     public function handle(RecordCreated|RecordUpdated|RecordDeleted $event): void
     {
+        if (! $this->availability->isAvailable()) {
+            return;
+        }
+
         $record = $event->record;
         $app = $event->app;
 
@@ -39,12 +57,21 @@ class RealtimeEventBroadcaster
             ? $event->previousRecordSnapshot
             : null;
 
-        BroadcastRealtimeEventJob::dispatch(
-            $app->id,
-            $record->collection_id,
-            $eventType,
-            $snapshot,
-            $previousRecordSnapshot,
-        );
+        try {
+            BroadcastRealtimeEventJob::dispatch(
+                $app->id,
+                $record->collection_id,
+                $eventType,
+                $snapshot,
+                $previousRecordSnapshot,
+            );
+        } catch (Throwable $exception) {
+            Log::warning('Realtime event not queued; the record write is unaffected.', [
+                'app_id' => $app->id,
+                'collection_id' => $record->collection_id,
+                'event' => $eventType,
+                'exception' => $exception::class,
+            ]);
+        }
     }
 }

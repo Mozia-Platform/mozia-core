@@ -5,14 +5,28 @@ return [
     'plugins' => [
         'path' => base_path('plugins'),
 
-        'enabled' => [
+        /*
+         * Payments (Stripe) is not part of Core 1.0: it needs stripe/stripe-php, which
+         * Core does not ship, and it is loaded only when a deployment opts in (REL-06).
+         * Without it, its routes do not exist and the Dashboard does not list it.
+         */
+        'enabled' => array_values(array_filter([
             \Plugins\Search\SearchPlugin::class,
             \Plugins\RateLimit\RateLimitPlugin::class,
             \Plugins\Analytics\AnalyticsPlugin::class,
-            \Plugins\Payments\PaymentsPlugin::class,
-        ],
+            filter_var(env('MOZIA_PAYMENTS_ENABLED', false), FILTER_VALIDATE_BOOL) ? \Plugins\Payments\PaymentsPlugin::class : null,
+        ])),
     ],
 
+    'payments' => [
+        'enabled' => filter_var(env('MOZIA_PAYMENTS_ENABLED', false), FILTER_VALIDATE_BOOL),
+    ],
+
+    /*
+     * Push delivery is not available in Core 1.0 (REL-06): sending answers 501
+     * PUSH_UNAVAILABLE and queues nothing. These credentials are read by no working
+     * provider; `mozia:deployment-check` says so when they are set.
+     */
     'push' => [
         'fcm' => [
             'server_key' => env('MOZIA_FCM_SERVER_KEY'),

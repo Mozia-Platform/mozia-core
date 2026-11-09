@@ -1,6 +1,7 @@
 <?php
 
 use App\Exceptions\CloudCode\CloudCodeDisabledException;
+use App\Exceptions\Push\PushUnavailableException;
 use App\Http\Middleware\AddRequestId;
 use App\Http\Middleware\AuthenticateWithMoziaKey;
 use App\Http\Middleware\EnforceQuota;
@@ -86,13 +87,26 @@ return Application::configure(basePath: dirname(__DIR__))
             }
         });
 
+        // REL-06: an unavailable feature answers with its documented code on every API
+        // request, not only on one that sent `Accept: application/json` -- otherwise a plain
+        // curl got the framework's 500 for the same refusal.
         $exceptions->render(function (CloudCodeDisabledException $e, Request $request) {
-            if ($request->expectsJson()) {
+            if ($request->expectsJson() || $request->is('api/*')) {
                 return response()->json([
                     'success' => false,
                     'message' => CloudCodeDisabledException::MESSAGE,
                     'code' => CloudCodeDisabledException::ERROR_CODE,
                 ], 503);
+            }
+        });
+
+        $exceptions->render(function (PushUnavailableException $e, Request $request) {
+            if ($request->expectsJson() || $request->is('api/*')) {
+                return response()->json([
+                    'success' => false,
+                    'message' => PushUnavailableException::MESSAGE,
+                    'code' => PushUnavailableException::ERROR_CODE,
+                ], 501);
             }
         });
 

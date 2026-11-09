@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  Databases · Authentication · Realtime APIs · Cloud Functions · Push Notifications · DevTools
+  Databases · Authentication · Realtime APIs · Files · DevTools
 </p>
 
 <p align="center">
@@ -108,16 +108,19 @@ php artisan queue:work
 
 ## Features
 
+What Core 1.0 serves, conditionally serves, and refuses is in
+[docs/operations/FEATURE_AVAILABILITY.md](docs/operations/FEATURE_AVAILABILITY.md).
+
 | Area | Capabilities |
 |------|--------------|
 | **Data** | Collections, JSON documents, schema validation, indexing, cursor pagination, version history |
 | **Queries** | Parse-style: `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$regex`, `$exists`, `$or`, `$and`, nested fields |
 | **Auth** | App-scoped users, sessions, RBAC, record ACL, field permissions, API keys |
-| **Realtime** | Subscription registry, query matching, and broadcast hooks; websocket delivery requires a compatible broadcaster |
-| **Cloud Code** | Hooks: beforeSave, afterSave, beforeDelete, afterDelete + custom functions |
+| **Realtime** | *Conditional.* Subscription registry, query matching, and broadcast hooks; websocket delivery requires a compatible broadcaster |
+| **Cloud Code** | *Disabled in Core 1.0* (503 `CLOUD_CODE_DISABLED`): no isolated runtime yet. Existing hooks fail their collection's writes closed |
 | **Storage** | File uploads, metadata, S3 / local |
-| **Push** | FCM, APNS — users, channels, installations |
-| **DevTools** | Query Playground · Query Analyzer · Realtime Tester · Event Inspector · API Debugger · Time Travel · Subscription Visualizer · Event Logs |
+| **Push** | *Disabled in Core 1.0* (501 `PUSH_UNAVAILABLE`). Device installations are stored |
+| **DevTools** | *Opt-in* (`MOZIA_DEVTOOLS_ENABLED`). Query Playground · Query Analyzer · Realtime Tester · Event Inspector · API Debugger · Time Travel · Subscription Visualizer · Event Logs |
 
 ---
 

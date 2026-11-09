@@ -29,6 +29,10 @@ import AppLogo from '@/components/app-logo';
 import { NavMain } from '@/components/nav-main';
 import { NavUser } from '@/components/nav-user';
 import { useAppearance } from '@/hooks/use-appearance';
+import {
+    type PlatformFeatures,
+    usePlatformFeatures,
+} from '@/hooks/use-platform-features';
 import { dashboard } from '@/routes';
 import type { NavItem } from '@/types';
 import {
@@ -74,8 +78,11 @@ type NavGroup = {
     items: NavItem[];
 };
 
-function getAppNavGroups(appId: number): NavGroup[] {
-    return [
+function getAppNavGroups(
+    appId: number,
+    features: PlatformFeatures,
+): NavGroup[] {
+    const groups: NavGroup[] = [
         {
             label: 'General',
             items: [
@@ -207,6 +214,30 @@ function getAppNavGroups(appId: number): NavGroup[] {
             ],
         },
     ];
+
+    // REL-06: features this server does not serve are not offered. Their pages still
+    // answer (and say why), so existing data stays reachable by URL.
+    const unavailable = new Set<string>([
+        ...(features.push ? [] : [`/apps/${appId}/push`]),
+        ...(features.cloudCode
+            ? []
+            : [
+                  `/apps/${appId}/cloud-code/functions`,
+                  `/apps/${appId}/cloud-code/hooks`,
+              ]),
+    ]);
+
+    return groups
+        .filter(
+            (group) =>
+                features.devtools || group.label !== 'Developer Tools',
+        )
+        .map((group) => ({
+            ...group,
+            items: group.items.filter(
+                (item) => !unavailable.has(String(item.href)),
+            ),
+        }));
 }
 
 export function AppSidebar() {
@@ -214,6 +245,8 @@ export function AppSidebar() {
         userApps: SidebarApp[];
         currentAppId: number | null;
     }>().props;
+
+    const features = usePlatformFeatures();
 
     const currentApp = currentAppId
         ? (userApps ?? []).find((a) => a.id === currentAppId)
@@ -331,13 +364,15 @@ export function AppSidebar() {
                             </SidebarMenu>
                         </SidebarGroup>
 
-                        {getAppNavGroups(currentApp.id).map((group) => (
-                            <NavMain
-                                key={group.label}
-                                items={group.items}
-                                label={group.label}
-                            />
-                        ))}
+                        {getAppNavGroups(currentApp.id, features).map(
+                            (group) => (
+                                <NavMain
+                                    key={group.label}
+                                    items={group.items}
+                                    label={group.label}
+                                />
+                            ),
+                        )}
                     </>
                 )}
             </SidebarContent>
