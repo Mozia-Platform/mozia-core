@@ -6,6 +6,8 @@
 /public/storage
 /storage/*.key
 /storage/pail
+# Written by `mozia:restore` on the installation it restored into.
+/storage/mozia-restore.json
 # QA-01 run artifacts: process logs and pid files from scripts/integration.sh.
 /storage/integration
 /resources/js/actions

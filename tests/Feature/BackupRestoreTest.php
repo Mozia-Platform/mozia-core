@@ -53,6 +53,9 @@ afterEach(function (): void {
     foreach (File::glob(sys_get_temp_dir().'/mozia-br-*') as $dir) {
         File::deleteDirectory($dir);
     }
+
+    // A successful restore records itself in storage/; do not leave the test's record behind.
+    File::delete(storage_path('mozia-restore.json'));
 });
 
 // --- the APP_KEY fingerprint ------------------------------------------------------------
