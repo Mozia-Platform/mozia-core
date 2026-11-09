@@ -116,6 +116,30 @@ rules, and nothing here changes them.
 
 ## Upgrading an existing installation
 
+### Records foreign keys (REL-07A)
+
+On PostgreSQL the records table lost its foreign keys when it was partitioned
+(`2026_02_14_000007`). Migration `2026_11_09_000001` restores them. A record's app must
+exist, its collection must exist **and belong to the same app**, and its `created_by` app
+user must exist or be null. Deleting a collection deletes its records (`ON DELETE CASCADE`,
+as originally declared), in one transaction with its field indexes. Record version history
+is kept.
+
+An installation that deleted collections before this release may still hold their records.
+The migration then **refuses** and names the counts; it never deletes or rewrites a row.
+
+1. Back up the database.
+2. `php artisan mozia:records-orphans` lists the offending record ids (read-only).
+3. Decide, per group, whether those records are deleted or moved to an existing collection
+   of the same app, and apply that yourself.
+4. Run `php artisan migrate` again.
+
+Adding the keys scans `records` under a lock that blocks writes, so on a large table run
+it in a maintenance window. MySQL and MariaDB never lost the original keys and are not
+changed.
+
+### Defaults
+
 Logins keep working. Two defaults change:
 
 - Public Dashboard registration is **off** after the upgrade. Set

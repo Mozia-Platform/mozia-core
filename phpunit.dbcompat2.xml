@@ -50,6 +50,7 @@
             <file>tests/Feature/RecordAuthorizationRevocationTest.php</file>
             <file>tests/Feature/RecordCursorPaginationTest.php</file>
             <file>tests/Feature/QueryContractHardeningTest.php</file>
+            <file>tests/Feature/RecordsReferentialIntegrityTest.php</file>
         </testsuite>
     </testsuites>
     <php>
