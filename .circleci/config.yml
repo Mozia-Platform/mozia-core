@@ -1,0 +1,463 @@
+# Mozia Core 1.0 release qualification on CircleCI (REL-12).
+#
+# A temporary companion to .github/workflows while GitHub Actions is unavailable. It runs
+# the same commands those workflows run and changes nothing about how Mozia is built or
+# released. The gates are the ones in REL-08B (release-readiness PG16 qualification plan).
+#
+# Cost controls, because this runs on the CircleCI Free plan:
+# - `qualify` runs only on release-candidate branches (rc/core-*). A push to any other
+#   branch -- the stacked review branches included -- creates no job.
+# - The backend suite runs once per PHP version. Frontend assets are built once and shared.
+# - `extended` never runs on a push: it needs run_extended=true on a manually triggered
+#   pipeline AND a manual approval. Nothing here deploys anything.
+# - No orbs, no scheduled pipelines, no Docker layer caching, no parallelism.
+#
+# Nothing secret lives here. The database and object-store credentials are throwaway
+# values for service containers that exist only for the length of one job.
+
+version: 2.1
+
+parameters:
+  run_extended:
+    type: boolean
+    default: false
+    description: Run the extended REL-08B gates (requires a manually triggered pipeline and an approval).
+
+# Pinned exactly. Verified on Docker Hub (active, amd64) on 2026-11-09.
+executors:
+  php82-pg16:
+    docker:
+      - image: cimg/php:8.2.35
+      - image: cimg/postgres:16.15
+        environment:
+          POSTGRES_USER: mozia_ci
+          POSTGRES_PASSWORD: ci-disposable
+          POSTGRES_DB: testing
+    resource_class: medium
+    environment: &backend-env
+      APP_ENV: testing
+      DB_CONNECTION: pgsql
+      DB_HOST: 127.0.0.1
+      DB_PORT: '5432'
+      DB_DATABASE: testing
+      DB_USERNAME: mozia_ci
+      DB_PASSWORD: ci-disposable
+  php84-pg16:
+    docker:
+      - image: cimg/php:8.4.27
+      - image: cimg/postgres:16.15
+        environment:
+          POSTGRES_USER: mozia_ci
+          POSTGRES_PASSWORD: ci-disposable
+          POSTGRES_DB: testing
+    resource_class: medium
+    environment: *backend-env
+  php84:
+    docker:
+      - image: cimg/php:8.4.27
+    resource_class: medium
+
+commands:
+  install-node:
+    description: Node 22 (the version every .github workflow uses), pinned and checksum-verified.
+    steps:
+      - run:
+          name: Install Node.js 22.23.4
+          command: |
+            set -euo pipefail
+            NODE=node-v22.23.4-linux-x64
+            curl -fsSLo /tmp/node.tar.xz "https://nodejs.org/dist/v22.23.4/${NODE}.tar.xz"
+            echo "1805bcd35e6815559bd2eb97db438d3fdb0eb3a5e6a977b7c1badca76337e9ce  /tmp/node.tar.xz" | sha256sum -c -
+            sudo tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1
+            node --version && npm --version
+
+  composer-install:
+    parameters:
+      php:
+        type: string
+      flags:
+        type: string
+        default: --no-interaction --prefer-dist --no-progress
+    steps:
+      - restore_cache:
+          keys:
+            - composer-v1-php<< parameters.php >>-{{ checksum "composer.lock" }}
+      - run:
+          name: composer install
+          command: composer install << parameters.flags >>
+      - save_cache:
+          key: composer-v1-php<< parameters.php >>-{{ checksum "composer.lock" }}
+          paths:
+            - ~/.cache/composer
+
+  no-private-dependency:
+    steps:
+      - run:
+          name: Assert public core declares no private dependency
+          command: |
+            set -euo pipefail
+            if grep -q 'mozia-platform/mozia-cloud' composer.json composer.lock; then
+              echo "Public core must not require the private mozia-cloud package."; exit 1
+            fi
+
+  record-environment:
+    description: Write what this job ran on to test-results/environment.txt.
+    steps:
+      - run:
+          name: Record the environment
+          command: |
+            set -euo pipefail
+            mkdir -p test-results
+            {
+              echo "repository: ${CIRCLE_PROJECT_USERNAME}/${CIRCLE_PROJECT_REPONAME}"
+              echo "commit:     ${CIRCLE_SHA1}"
+              echo "branch:     ${CIRCLE_BRANCH:-}"
+              echo "pipeline:   << pipeline.id >> (number << pipeline.number >>)"
+              echo "workflow:   ${CIRCLE_WORKFLOW_ID}"
+              echo "job:        ${CIRCLE_JOB} #${CIRCLE_BUILD_NUM}"
+              echo "executor:   docker, $(uname -srm)"
+              echo "php:        $(php -r 'echo PHP_VERSION;')"
+              echo "composer:   $(composer --version 2>/dev/null | head -1)"
+              if [ -n "${DB_HOST:-}" ]; then
+                echo "postgres:   $(php -r '$p=new PDO("pgsql:host=".getenv("DB_HOST").";port=".getenv("DB_PORT").";dbname=".getenv("DB_DATABASE"),getenv("DB_USERNAME"),getenv("DB_PASSWORD")); echo $p->query("show server_version")->fetchColumn();')"
+              fi
+              if command -v node >/dev/null; then echo "node:       $(node --version)"; fi
+            } | tee test-results/environment.txt
+
+  wait-for-postgres:
+    steps:
+      - run:
+          name: Wait for PostgreSQL 16
+          command: |
+            for i in $(seq 1 60); do
+              php -r 'new PDO("pgsql:host=".getenv("DB_HOST").";port=".getenv("DB_PORT").";dbname=".getenv("DB_DATABASE"),getenv("DB_USERNAME"),getenv("DB_PASSWORD"));' 2>/dev/null && { echo "PostgreSQL is accepting connections"; exit 0; }
+              sleep 1
+            done
+            echo "PostgreSQL did not accept connections within 60s"; exit 1
+
+jobs:
+  # G1 (Node half and audits), G2, G3. Builds the Dashboard once for both backend jobs.
+  quality-and-frontend:
+    executor: php84
+    environment:
+      # Wayfinder runs artisan; nothing here needs a database (as in lint.yml).
+      DB_CONNECTION: sqlite
+      DB_DATABASE: ':memory:'
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+    steps:
+      - checkout
+      - no-private-dependency
+      - install-node
+      - composer-install:
+          php: '8.4'
+      - restore_cache:
+          keys:
+            - npm-v1-{{ checksum "package-lock.json" }}
+      - run:
+          name: npm ci
+          command: npm ci --no-audit --no-fund
+      - save_cache:
+          key: npm-v1-{{ checksum "package-lock.json" }}
+          paths:
+            - ~/.npm
+      - record-environment
+      - run:
+          name: Dependency audits (composer audit, npm audit --audit-level=high)
+          command: |
+            set -uo pipefail
+            mkdir -p test-results
+            composer audit --locked --abandoned=ignore 2>&1 | tee test-results/composer-audit.txt; c=${PIPESTATUS[0]}
+            npm audit --audit-level=high 2>&1 | tee test-results/npm-audit.txt; n=${PIPESTATUS[0]}
+            echo "composer audit exit ${c}; npm audit exit ${n}" | tee test-results/audit-summary.txt
+            exit $(( c || n ))
+      - run:
+          name: Generate Wayfinder routes and actions
+          command: |
+            cp .env.example .env
+            php artisan key:generate --no-interaction
+            php artisan wayfinder:generate --with-form
+      - run:
+          name: Pint (composer test:lint)
+          command: composer test:lint
+      - run:
+          name: Prettier (npm run format:check)
+          command: npm run format:check
+      - run:
+          name: ESLint
+          command: npx eslint .
+      - run:
+          name: TypeScript (npm run types)
+          command: npm run types
+      - run:
+          name: Vite production build (npm run build)
+          command: |
+            npm run build 2>&1 | tee test-results/vite-build.txt
+            test -f public/build/manifest.json
+      - persist_to_workspace:
+          root: .
+          paths:
+            - public/build
+      - store_artifacts:
+          path: test-results
+          destination: quality
+
+  # G1 (PHP half), G4, G5, G9: install, migrate and run the whole backend suite once.
+  backend:
+    parameters:
+      php:
+        type: enum
+        enum: ['8.2', '8.4']
+      runtime:
+        type: executor
+    executor: << parameters.runtime >>
+    steps:
+      - checkout
+      - no-private-dependency
+      - attach_workspace:
+          at: .
+      - composer-install:
+          php: << parameters.php >>
+      - run:
+          name: PHP << parameters.php >> syntax check
+          command: |
+            set -euo pipefail
+            find app Modules plugins config database routes bootstrap tests -name '*.php' -print0 \
+              | xargs -0 -n 200 -P 2 php -l > /tmp/php-lint.txt
+            echo "$(grep -c 'No syntax errors' /tmp/php-lint.txt) files: no syntax errors"
+      - run:
+          name: Prepare the application
+          command: |
+            set -euo pipefail
+            test -f public/build/manifest.json
+            cp .env.example .env
+            php artisan key:generate --no-interaction
+            php artisan config:clear
+      - wait-for-postgres
+      - record-environment
+      - run:
+          name: Migrations on an empty PostgreSQL 16 database
+          command: |
+            set -euo pipefail
+            php artisan migrate --force --no-interaction
+            php artisan migrate:status --no-ansi | tee test-results/migrate-status.txt
+      - run:
+          name: Backend suite (Pest), PHP << parameters.php >> + PostgreSQL 16
+          no_output_timeout: 20m
+          command: |
+            set -uo pipefail
+            mkdir -p test-results/pest
+            php -d memory_limit=-1 vendor/bin/pest --colors=never --log-junit test-results/pest/junit.xml 2>&1 | tee test-results/pest-output.txt
+            status=${PIPESTATUS[0]}
+            php -r '
+              $x = simplexml_load_file("test-results/pest/junit.xml");
+              $t = $x->testsuite;
+              printf("tests=%d failures=%d errors=%d skipped=%d time=%.1fs\n",
+                $t["tests"], $t["failures"], $t["errors"], $t["skipped"], (float) $t["time"]);
+            ' | tee test-results/summary.txt
+            exit $status
+      - run:
+          name: Keep the end of the application log (on failure)
+          when: on_fail
+          command: |
+            mkdir -p test-results
+            tail -n 300 storage/logs/laravel.log 2>/dev/null \
+              | sed -E 's/(APP_KEY|DB_PASSWORD|_SECRET|_TOKEN|PASSWORD)([=:"'"'"' ]+)[^[:space:]"'"'"',}]+/\1\2***/g; s/(mz_[a-z]+_)[A-Za-z0-9]{6,}/\1***/g' \
+              > test-results/laravel-log-tail.txt || true
+      - store_test_results:
+          path: test-results/pest
+      - store_artifacts:
+          path: test-results
+          destination: backend-php<< parameters.php >>
+
+  # ---- extended gates (manual only) ---------------------------------------------------
+
+  # G6: a production-shaped install, as .github/workflows/production.yml does it.
+  extended-production-install:
+    docker:
+      - image: cimg/php:8.4.27
+      - image: cimg/postgres:16.15
+        environment:
+          POSTGRES_USER: mozia_ci
+          POSTGRES_PASSWORD: ci-disposable
+          POSTGRES_DB: mozia_prod_check
+      - image: cimg/redis:7.4.12
+    resource_class: medium
+    environment:
+      APP_ENV: production
+      APP_DEBUG: 'false'
+      DB_CONNECTION: pgsql
+      DB_HOST: 127.0.0.1
+      DB_PORT: '5432'
+      DB_DATABASE: mozia_prod_check
+      DB_USERNAME: mozia_ci
+      DB_PASSWORD: ci-disposable
+      CACHE_STORE: redis
+      REDIS_HOST: 127.0.0.1
+      REDIS_PORT: '6379'
+      QUEUE_CONNECTION: redis
+      SESSION_DRIVER: redis
+    steps:
+      - checkout
+      - run:
+          name: phpredis
+          command: sudo install-php-extensions redis && php -m | grep -qx redis
+      - run:
+          name: Install production dependencies only
+          command: composer install --no-dev --no-interaction --optimize-autoloader --no-progress
+      - run:
+          name: Assert the development toolchain is absent and Reverb is present
+          command: |
+            set -euo pipefail
+            for pkg in pestphp/pest mockery/mockery fakerphp/faker laravel/pint laravel/sail laravel/boost; do
+              test ! -d "vendor/${pkg}" || { echo "${pkg} is present in a --no-dev install"; exit 1; }
+            done
+            test -d vendor/laravel/reverb && php artisan list | grep -q 'reverb:start'
+      - wait-for-postgres
+      - record-environment
+      - run:
+          name: Prepare, deployment-check, HTTP smoke
+          command: |
+            set -euo pipefail
+            cp .env.example .env
+            php artisan key:generate --no-interaction --force
+            php artisan config:clear
+            php artisan migrate --force --no-interaction
+            php artisan mozia:deployment-check | tee test-results/deployment-check.txt
+            ./scripts/production-smoke.sh 2>&1 | tee test-results/production-smoke.txt
+      - store_artifacts:
+          path: test-results
+          destination: extended-production-install
+
+  # G10 and the HTTP/WebSocket integration suite: scripts/integration.sh run, as
+  # .github/workflows/integration.yml does it (PostgreSQL 16, Redis, S3 CloudServer, Reverb).
+  extended-integration:
+    parameters:
+      command:
+        type: string
+        default: run
+      playwright:
+        type: boolean
+        default: false
+    docker:
+      - image: cimg/php:8.4.27
+      - image: cimg/postgres:16.15
+        environment:
+          POSTGRES_USER: mozia
+          POSTGRES_PASSWORD: ci-disposable
+          POSTGRES_DB: mozia_integration
+      - image: cimg/redis:7.4.12
+      - image: zenko/cloudserver:latest-7.70.10
+        environment:
+          S3BACKEND: mem
+          REMOTE_MANAGEMENT_DISABLE: '1'
+          SCALITY_ACCESS_KEY_ID: integration
+          SCALITY_SECRET_ACCESS_KEY: integration
+    resource_class: medium
+    environment:
+      DB_HOST: 127.0.0.1
+      DB_PORT: '5432'
+      DB_DATABASE: mozia_integration
+      DB_USERNAME: mozia
+      DB_PASSWORD: ci-disposable
+    steps:
+      - checkout
+      - no-private-dependency
+      - run:
+          name: phpredis
+          command: sudo install-php-extensions redis && php -m | grep -qx redis
+      - install-node
+      - composer-install:
+          php: '8.4'
+      - run:
+          name: npm ci
+          command: npm ci --no-audit --no-fund
+      - run:
+          name: Integration environment file (service containers on their native ports)
+          command: |
+            set -euo pipefail
+            cp .env.integration.example .env.integration
+            php -r '
+              $f = ".env.integration"; $e = file_get_contents($f);
+              foreach (["DB_PORT" => "5432", "DB_USERNAME" => "mozia", "DB_PASSWORD" => "ci-disposable",
+                        "REDIS_PORT" => "6379", "AWS_ENDPOINT" => "http://127.0.0.1:8000"] as $k => $v) {
+                  $e = preg_replace("/^{$k}=.*$/m", "{$k}={$v}", $e);
+              }
+              file_put_contents($f, $e);
+            '
+      - wait-for-postgres
+      - record-environment
+      - run:
+          name: Wait for object storage
+          command: |
+            for i in $(seq 1 60); do curl -s -o /dev/null -m 3 http://127.0.0.1:8000/ && exit 0; sleep 2; done
+            echo "Object storage did not answer within 120s"; exit 1
+      - when:
+          condition: << parameters.playwright >>
+          steps:
+            - run:
+                name: Pinned Playwright and its Chromium (as .github/actions/e2e-setup)
+                command: |
+                  set -euo pipefail
+                  npm install --no-save --no-audit --no-fund "@playwright/test@${PLAYWRIGHT_VERSION:-1.49.1}"
+                  npx playwright install --with-deps chromium
+      - run:
+          name: scripts/integration.sh << parameters.command >>
+          no_output_timeout: 20m
+          command: ./scripts/integration.sh << parameters.command >>
+      - run:
+          name: Diagnostics (on failure, redacted by the script)
+          when: on_fail
+          command: ./scripts/integration.sh diagnose || true
+      - store_artifacts:
+          path: storage/integration/logs
+          destination: extended-integration-logs
+      - store_artifacts:
+          path: test-results
+          destination: extended-integration
+
+workflows:
+  # Automatic, on release-candidate branches only: G1-G5 and G9 on both PHP versions.
+  qualify:
+    when:
+      not: << pipeline.parameters.run_extended >>
+    jobs:
+      - quality-and-frontend:
+          filters: &rc-only
+            branches:
+              only: /^rc\/core-.*/
+      - backend:
+          name: backend-php8.2-pg16
+          php: '8.2'
+          runtime: php82-pg16
+          requires:
+            - quality-and-frontend
+          filters: *rc-only
+      - backend:
+          name: backend-php8.4-pg16
+          php: '8.4'
+          runtime: php84-pg16
+          requires:
+            - quality-and-frontend
+          filters: *rc-only
+
+  # Manual only: trigger a pipeline with run_extended=true, then approve the hold.
+  extended:
+    when: << pipeline.parameters.run_extended >>
+    jobs:
+      - approve-extended-gates:
+          type: approval
+      - extended-production-install:
+          requires:
+            - approve-extended-gates
+      - extended-integration:
+          name: extended-integration-run
+          requires:
+            - approve-extended-gates
+      - extended-integration:
+          name: extended-e2e-smoke
+          command: e2e smoke
+          playwright: true
+          requires:
+            - approve-extended-gates
