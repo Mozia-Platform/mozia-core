@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\CloudHook;
 use App\Models\User;
 use App\Support\Realtime\RealtimeAvailability;
+use App\Support\Retention\RetentionPruner;
 use Illuminate\Console\Command;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Encryption\Encrypter;
@@ -60,6 +61,7 @@ class DeploymentCheckCommand extends Command
             $this->checkCache(),
             $this->checkQueue(),
             $this->checkScheduler(),
+            $this->checkRetention(),
             $this->checkStorage(),
             $this->checkRegistration(),
             $this->checkSampleAccounts($databaseUp),
@@ -238,6 +240,34 @@ class DeploymentCheckCommand extends Command
         return $count === 0
             ? $this->check('scheduler', 'INFO', 'No scheduled tasks are defined. Keep `php artisan schedule:run` in cron every minute so future ones run.')
             : $this->check('scheduler', 'INFO', "{$count} scheduled task(s). `php artisan schedule:run` must run every minute from cron.");
+    }
+
+    /**
+     * REL-07B: say whether anything is pruned, rather than let a command's existence imply it.
+     */
+    protected function checkRetention(): array
+    {
+        $pruner = app(RetentionPruner::class);
+        $configured = [];
+
+        foreach (array_keys(RetentionPruner::CATEGORIES) as $category) {
+            try {
+                if (($period = $pruner->period($category)) !== null) {
+                    $configured[] = "{$category} ({$period} d)";
+                }
+            } catch (\InvalidArgumentException $e) {
+                return $this->check('retention', 'FAIL', $e->getMessage().' mozia:prune refuses to run with it.');
+            }
+        }
+
+        $scheduled = (bool) config('mozia.retention.schedule');
+
+        return match (true) {
+            $scheduled && $configured !== [] => $this->check('retention', 'OK', 'Scheduled daily: '.implode(', ', $configured).'. Requires `schedule:run` in cron.'),
+            $scheduled => $this->check('retention', 'WARN', 'MOZIA_RETENTION_SCHEDULE is true but no retention period is set, so mozia:prune deletes nothing.'),
+            $configured !== [] => $this->check('retention', 'INFO', 'Periods set ('.implode(', ', $configured).') but not scheduled: nothing is pruned unless `mozia:prune` is run.'),
+            default => $this->check('retention', 'INFO', 'No retention policy: request logs and expired sessions and tokens are kept indefinitely. See docs/operations/RETENTION.md.'),
+        };
     }
 
     protected function checkRegistration(): array

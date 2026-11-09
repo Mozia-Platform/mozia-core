@@ -121,6 +121,38 @@ return [
         'per_minute' => (int) env('MOZIA_REGISTRATION_PER_MINUTE', 5),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Retention (REL-07B)
+    |--------------------------------------------------------------------------
+    |
+    | How long disposable rows are kept before `php artisan mozia:prune` may delete them.
+    | Every period is UNSET by default: an unset category is never pruned. Nothing runs on
+    | its own either -- `schedule` must be turned on, and then routes/console.php schedules
+    | mozia:prune and Laravel's own pruning daily, without overlap. Record data, record
+    | version history and analytics are not prunable here at all.
+    |
+    | See docs/operations/RETENTION.md for what each category holds and the recommended
+    | periods awaiting owner approval.
+    |
+    */
+    'retention' => [
+        'schedule' => filter_var(env('MOZIA_RETENTION_SCHEDULE', false), FILTER_VALIDATE_BOOL),
+        'batch_size' => (int) env('MOZIA_RETENTION_BATCH_SIZE', 1000),
+        'max_batches' => (int) env('MOZIA_RETENTION_MAX_BATCHES', 100),
+
+        // Operational request logs (method, path, status, timing, redacted bodies), by age.
+        'api_request_logs_days' => env('MOZIA_RETENTION_API_REQUEST_LOGS_DAYS'),
+        // App sessions, this long after they expired.
+        'expired_app_sessions_grace_days' => env('MOZIA_RETENTION_EXPIRED_APP_SESSIONS_GRACE_DAYS'),
+        // App email-verification and password-reset tokens, this long after they expired.
+        'expired_app_tokens_grace_days' => env('MOZIA_RETENTION_EXPIRED_APP_TOKENS_GRACE_DAYS'),
+        // Laravel's failed_jobs (queue:prune-failed) and expired Sanctum tokens
+        // (sanctum:prune-expired), in hours. Only used by the schedule.
+        'failed_jobs_hours' => env('MOZIA_RETENTION_FAILED_JOBS_HOURS'),
+        'expired_sanctum_tokens_hours' => env('MOZIA_RETENTION_EXPIRED_SANCTUM_TOKENS_HOURS'),
+    ],
+
     'rate_limit' => [
         'sdk_requests_per_minute' => (int) env('MOZIA_RATE_LIMIT_SDK_REQUESTS', 120),
         'key_prefix' => 'mozia:rate',
