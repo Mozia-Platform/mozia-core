@@ -1,4 +1,10 @@
-# Backup Restore Rehearsal
+# Backup Restore Rehearsal (Docker staging only)
+
+> **Not the Core 1.0 backup procedure.** This script targets the Docker staging stack, and
+> its restore is **destructive**: it drops the schema and wipes storage in place. It has
+> no checksums and no key check. Production installations use `mozia:backup`,
+> `mozia:backup-verify` and `mozia:restore`, documented in
+> [BACKUP_RESTORE.md](BACKUP_RESTORE.md).
 
 ## Scope
 This runbook validates:

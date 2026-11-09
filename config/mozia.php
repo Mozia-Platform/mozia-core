@@ -153,6 +153,14 @@ return [
         'expired_sanctum_tokens_hours' => env('MOZIA_RETENTION_EXPIRED_SANCTUM_TOKENS_HOURS'),
     ],
 
+    /*
+     * REL-08: backup and restore. The PostgreSQL client tools must match or be newer than
+     * the server's major version; point this at their directory when they are not on PATH.
+     */
+    'backup' => [
+        'pg_bin_dir' => env('MOZIA_PG_BIN_DIR', ''),
+    ],
+
     'rate_limit' => [
         'sdk_requests_per_minute' => (int) env('MOZIA_RATE_LIMIT_SDK_REQUESTS', 120),
         'key_prefix' => 'mozia:rate',

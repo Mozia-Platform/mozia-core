@@ -21,10 +21,9 @@ The Docker image (`Dockerfile`) installs all of the above and is the reference b
 
 ## 2. Configure
 
-1. Start from `.env.example`. Set `APP_ENV=production`, `APP_DEBUG=false` and `APP_URL`.
-2. Generate **one** `APP_KEY` (`php artisan key:generate --show`) and keep it with your
-   backups: encrypted columns and sessions cannot be read with another key.
-3. Database: `DB_CONNECTION=pgsql` and the `DB_*` settings.
+1. `cp .env.example .env`. Set `APP_ENV=production`, `APP_DEBUG=false` and `APP_URL`.
+2. Database: `DB_CONNECTION=pgsql` and the `DB_*` settings.
+3. `APP_KEY` is generated in §3, once the dependencies are installed (`artisan` needs them).
 4. Security switches, all safe by default:
 
 | Variable | Default | Meaning |
@@ -38,9 +37,16 @@ The Docker image (`Dockerfile`) installs all of the above and is the reference b
 
 ```bash
 composer install --no-dev --optimize-autoloader
+php artisan key:generate          # writes a new APP_KEY into .env -- run it ONCE, ever
 npm ci && npm run build
 php artisan migrate --force
 ```
+
+Copy the `APP_KEY` value from `.env` into your **secrets backup** now, separately from the
+database backups. It encrypts plugin secrets, two-factor secrets and sessions. A restore
+needs the original key, and nothing recovers that data without it
+([BACKUP_RESTORE.md](BACKUP_RESTORE.md#the-app_key-and-its-fingerprint)). Never run
+`key:generate` again on an installation that has data.
 
 Do **not** run `php artisan db:seed` expecting accounts: outside `local` and `testing` the
 seeder creates nothing (it prints why). There is no default login.
@@ -80,8 +86,13 @@ What it guarantees:
 - `storage/` and `bootstrap/cache/` must be writable by the PHP user.
 - Queue workers are required: `php artisan queue:work --queue=default` and, for realtime,
   `php artisan queue:work --queue=realtime` (the image runs both under supervisord).
-- The image also runs `php artisan schedule:run` every minute. Core 1.0 defines no scheduled
-  tasks yet; keep the scheduler running so future ones take effect.
+  Record version history is written by a queued job, so it stays empty without a worker.
+- The image also runs `php artisan schedule:run` every minute. Core 1.0 schedules nothing by
+  default (retention is opt-in, see [RETENTION.md](RETENTION.md)); keep the scheduler running
+  so it takes effect when enabled.
+- Day-to-day operation (workers, scheduler, failed jobs, health):
+  [OPERATIONS.md](OPERATIONS.md). Backups: [BACKUP_RESTORE.md](BACKUP_RESTORE.md). Upgrades:
+  [UPGRADES.md](UPGRADES.md).
 
 ## 6. Sign in and check
 

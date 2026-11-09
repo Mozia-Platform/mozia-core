@@ -6,6 +6,7 @@ use App\Models\CloudHook;
 use App\Models\User;
 use App\Support\Realtime\RealtimeAvailability;
 use App\Support\Retention\RetentionPruner;
+use App\Support\Security\EncryptedDataProbe;
 use Illuminate\Console\Command;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Encryption\Encrypter;
@@ -57,6 +58,7 @@ class DeploymentCheckCommand extends Command
             $this->checkDebug(),
             $this->checkAppKey(),
             $database,
+            $this->checkEncryptedData($databaseUp),
             $this->checkWritablePaths(),
             $this->checkCache(),
             $this->checkQueue(),
@@ -208,6 +210,30 @@ class DeploymentCheckCommand extends Command
         }
 
         return $this->check('app_key', 'OK', "APP_KEY is set and valid for '{$cipher}'.");
+    }
+
+    /**
+     * REL-08: a database restored under another APP_KEY passes every other check and fails
+     * only when someone opens a plugin's settings or signs in with two-factor. Decrypt a
+     * sample now. Counts only, never a value.
+     */
+    protected function checkEncryptedData(bool $databaseUp): array
+    {
+        if (! $databaseUp || (string) config('app.key') === '') {
+            return $this->check('encryption', 'INFO', 'Not checked: needs the database and an APP_KEY.');
+        }
+
+        try {
+            ['checked' => $checked, 'failed' => $failed] = app(EncryptedDataProbe::class)->probe();
+        } catch (Throwable $e) {
+            return $this->check('encryption', 'WARN', 'Could not be checked. '.$this->cause($e));
+        }
+
+        return match (true) {
+            $failed > 0 => $this->check('encryption', 'FAIL', "{$failed} of {$checked} sampled encrypted value(s) cannot be decrypted with this APP_KEY: the data was encrypted with another key (a restore under the wrong key?). Restore the original key from your secrets backup."),
+            $checked === 0 => $this->check('encryption', 'OK', 'No encrypted data stored yet.'),
+            default => $this->check('encryption', 'OK', "{$checked} sampled encrypted value(s) decrypt with this APP_KEY."),
+        };
     }
 
     protected function checkWritablePaths(): array
