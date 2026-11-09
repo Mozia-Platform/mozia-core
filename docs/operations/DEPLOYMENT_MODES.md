@@ -24,7 +24,7 @@ below shows the original capability rows.
 +------------+-------------+--------------------------------------------------------------+
 | Capability | State       | Detail                                                       |
 +------------+-------------+--------------------------------------------------------------+
-| database   | OK          | Connected (pgsql, the verified engine).                      |
+| database   | OK          | Connected (PostgreSQL 16.x), the Core 1.0 target major. …    |
 | cache      | OK          | Store 'redis' reads back what it writes.                     |
 | queue      | DEGRADED    | Connection 'sync': jobs run inline, in the request.          |
 | storage    | OK          | Disk 's3' accepted a write and returned it.                  |

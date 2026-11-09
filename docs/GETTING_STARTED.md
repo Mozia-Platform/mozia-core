@@ -278,7 +278,7 @@ echo "Generated one server key and one public client key. Store both securely."
 export COLLECTION_ID=$(curl -fsS -H "X-Mozia-App-Key: ${REST_KEY}" \
   -H 'Accept: application/json' -H 'Content-Type: application/json' \
   -X POST "${API}/collections" \
-  -d '{"name":"posts","schema":{"title":{"type":"string"},"views":{"type":"number"},"published":{"type":"boolean"}}}' \
+  -d '{"name":"posts","schema":{"fields":[{"name":"title","type":"string"},{"name":"views","type":"number"},{"name":"published","type":"boolean"}]}}' \
   | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("data",{}).get("id") or d.get("id"))')
 echo "Collection id: ${COLLECTION_ID}"
 
@@ -288,6 +288,12 @@ curl -fsS -H "X-Mozia-App-Key: ${REST_KEY}" \
   -d '{"data":{"title":"Hello Mozia","views":1,"published":true}}' -o /dev/null
 echo "Record created."
 ```
+
+Fields are declared as a list under `schema.fields`, each with a `name` and a `type`
+(`string`, `text`, `number`, `integer`, `boolean`, `array`, `object`, `date` or
+`relation`; add `"required": true` to make one mandatory). Records are validated against
+them: `{"views":"many"}` is refused with 422. A `schema` without `fields` is accepted but
+validates nothing.
 
 ## 13. Create an end user
 

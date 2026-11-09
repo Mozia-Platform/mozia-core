@@ -435,17 +435,22 @@ class DeploymentCheckCommand extends Command
 
     /**
      * REL-06: the release contract names one PostgreSQL major. Older is refused; newer is
-     * very likely fine but is not what the release was certified on, and says so.
+     * very likely fine but is not the release target, and says so.
+     *
+     * REL-11B: this is a runtime compatibility check. Whether a release has been qualified
+     * on a version is decided by its release process, not by comparing version numbers, so
+     * the message never claims certification. It names the server's exact version.
      */
     protected function postgresVersionCheck(int $versionNum): array
     {
         $major = intdiv($versionNum, 10000);
-        $supported = self::SUPPORTED_POSTGRES_MAJOR;
+        $version = "PostgreSQL {$major}.".($versionNum % 10000);
+        $target = self::SUPPORTED_POSTGRES_MAJOR;
 
         return match (true) {
-            $major < $supported => $this->check('database', 'FAIL', "Connected (pgsql {$major}). PostgreSQL {$major} is older than the supported PostgreSQL {$supported}."),
-            $major > $supported => $this->check('database', 'WARN', "Connected (pgsql {$major}). Core 1.0 is certified on PostgreSQL {$supported}; {$major} is not yet certified."),
-            default => $this->check('database', 'OK', "Connected (pgsql {$major}, the supported version)."),
+            $major < $target => $this->check('database', 'FAIL', "Connected ({$version}). Core 1.0 requires PostgreSQL {$target} or newer."),
+            $major > $target => $this->check('database', 'WARN', "Connected ({$version}). Newer than the Core 1.0 target, PostgreSQL {$target}; this release has not been qualified on {$major}."),
+            default => $this->check('database', 'OK', "Connected ({$version}), the Core 1.0 target major. This is a runtime compatibility check, not release certification."),
         };
     }
 

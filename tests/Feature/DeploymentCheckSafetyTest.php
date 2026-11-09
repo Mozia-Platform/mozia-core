@@ -4,6 +4,7 @@ use App\Console\Commands\DeploymentCheckCommand;
 use App\Models\CloudHook;
 use App\Models\User;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 use Modules\Apps\app\Models\App;
 use Modules\Collections\app\Models\Collection;
 
@@ -180,6 +181,43 @@ test('the PostgreSQL major is judged against the release contract', function ():
         ->and($command->judge(180003)['state'])->toBe('WARN')
         ->and(DeploymentCheckCommand::SUPPORTED_POSTGRES_MAJOR)->toBe(16);
 });
+
+// REL-11B: the check is a runtime compatibility check. It used to print "Core 1.0 is
+// certified on PostgreSQL 16" -- a release claim no version comparison can make, printed
+// before any PostgreSQL 16 qualification had run -- and reported only the major.
+test('the PostgreSQL check reports the exact version and never claims certification', function (): void {
+    $command = new class extends DeploymentCheckCommand
+    {
+        public function judge(int $versionNum): array
+        {
+            return $this->postgresVersionCheck($versionNum);
+        }
+    };
+
+    $older = $command->judge(150008);
+    $target = $command->judge(160004);
+    $newer = $command->judge(180003);
+
+    expect($older['detail'])->toContain('PostgreSQL 15.8')->toContain('16')
+        ->and($target['detail'])->toContain('PostgreSQL 16.4')->toContain('not release certification')
+        ->and($newer['detail'])->toContain('PostgreSQL 18.3')->toContain('not been qualified');
+
+    foreach ([$older, $target, $newer] as $row) {
+        expect(stripos($row['detail'], 'certified'))->toBeFalse($row['detail']);
+    }
+});
+
+test('the deployment check names the connected server version', function (): void {
+    $num = (int) DB::selectOne('SHOW server_version_num')->server_version_num;
+    $expected = 'PostgreSQL '.intdiv($num, 10000).'.'.($num % 10000);
+
+    Artisan::call('mozia:deployment-check', ['--json' => true]);
+    $raw = Artisan::output();
+    $checks = array_column(json_decode(substr($raw, 0, strpos($raw, "\n]") + 2), true), null, 'capability');
+
+    expect($checks['database']['detail'])->toContain($expected)
+        ->and(stripos($checks['database']['detail'], 'certified'))->toBeFalse();
+})->skip(fn (): bool => DB::connection()->getDriverName() !== 'pgsql', 'PostgreSQL only');
 
 test('payments claimed without the Stripe SDK is a critical failure', function (): void {
     expect(class_exists(\Stripe\Stripe::class))->toBeFalse('this test assumes stripe/stripe-php is absent');

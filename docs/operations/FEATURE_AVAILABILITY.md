@@ -137,7 +137,7 @@ secret, an account address or a raw driver message (`-v` adds driver messages).
 | Severity | States | Examples |
 |---|---|---|
 | critical | `FAIL` | `APP_DEBUG=true` in production; `APP_KEY` missing or invalid; sample accounts (`example.com`, `.test`, …) in production; storage or `bootstrap/cache` not writable; PostgreSQL older than 16; database unreachable; payments enabled without the SDK; billing claimed without a provider; realtime claimed but undeliverable |
-| warning | `WARN`, `DEGRADED`, `UNAVAILABLE` | not `production`; PostgreSQL newer than the certified 16; registration open in production; push credentials set but unused; active hooks blocking writes; DevTools on in production; `sync` queue; realtime unavailable |
+| warning | `WARN`, `DEGRADED`, `UNAVAILABLE` | not `production`; PostgreSQL newer than the target, 16; registration open in production; push credentials set but unused; active hooks blocking writes; DevTools on in production; `sync` queue; realtime unavailable |
 | info | `OK`, `INFO`, `DISABLED` | a check passed; scheduler status; a feature Core 1.0 does not include |
 
 The excluded features never fail a minimal Core deployment on their own.
