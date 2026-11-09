@@ -56,8 +56,8 @@ export default function PushPage({ app, installations }: Props) {
                 ) : (
                     <FeatureUnavailable title="Push delivery is not available">
                         Mozia Core 1.0 does not deliver push notifications, and
-                        the send API answers 501 PUSH_UNAVAILABLE. Devices
-                        still register their installations, listed below.
+                        the send API answers 501 PUSH_UNAVAILABLE. Devices still
+                        register their installations, listed below.
                     </FeatureUnavailable>
                 )}
 

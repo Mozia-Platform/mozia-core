@@ -10,7 +10,11 @@ export type PlatformFeatures = {
     devtools: boolean;
 };
 
-const NONE: PlatformFeatures = { push: false, cloudCode: false, devtools: false };
+const NONE: PlatformFeatures = {
+    push: false,
+    cloudCode: false,
+    devtools: false,
+};
 
 export function usePlatformFeatures(): PlatformFeatures {
     const { features } = usePage<{ features?: PlatformFeatures }>().props;

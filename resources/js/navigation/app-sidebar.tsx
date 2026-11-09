@@ -229,8 +229,7 @@ function getAppNavGroups(
 
     return groups
         .filter(
-            (group) =>
-                features.devtools || group.label !== 'Developer Tools',
+            (group) => features.devtools || group.label !== 'Developer Tools',
         )
         .map((group) => ({
             ...group,

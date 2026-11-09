@@ -87,12 +87,15 @@ export default function CloudHooksPage({
 
                 {!features.cloudCode && (
                     <FeatureUnavailable title="Cloud Code is not available">
-                        Mozia Core 1.0 cannot run hooks, so new hooks cannot be
-                        added or activated. An active hook makes its collection
-                        refuse writes (503 CLOUD_CODE_DISABLED) rather than skip
-                        its logic. Once that logic is no longer needed, an
-                        operator can review and deactivate such hooks with{' '}
-                        <code>php artisan mozia:cloud-code-hooks</code>.
+                        <p>
+                            Mozia Core 1.0 cannot run hooks, so new hooks cannot
+                            be added or activated. An active hook makes its
+                            collection refuse writes (503 CLOUD_CODE_DISABLED)
+                            rather than skip its logic. Once that logic is no
+                            longer needed, an operator can review and deactivate
+                            such hooks with{' '}
+                            <code>php artisan mozia:cloud-code-hooks</code>.
+                        </p>
                     </FeatureUnavailable>
                 )}
 
