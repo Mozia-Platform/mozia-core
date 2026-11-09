@@ -213,9 +213,29 @@ returned nothing on PostgreSQL. `REGEXP` against the `id` column raised `42601` 
 PostgreSQL and worked on the MySQL family — the production bug in
 `RecordQueryBuilder::applyTableColumnCondition()`, fixed by C7.2 above.
 
+**C7.3 MUST** — `$regex` cannot hold a database backend. *(Implemented in REL-09B.)*
+- A pattern longer than `MOZIA_QUERY_REGEX_MAX_LENGTH` (default 256 characters) is 422.
+- A pattern with a backreference is 422: `\1`–`\9`, `\k<…>`, `\g{…}` or `(?P=…)`.
+  An escaped backslash followed by a digit (`\\1`) is a literal and is allowed.
+- On PostgreSQL, a read that carries `$regex` runs under `statement_timeout =
+  MOZIA_QUERY_REGEX_TIMEOUT_MS` (default 2000 ms), scoped to that read's transaction.
+  Reaching it is 422 under `errors.where`; the setting never applies to another statement.
+- A pattern PHP's PCRE accepts but PostgreSQL rejects is 422 ("Invalid regex pattern"), not
+  500. Examples: a named group, a possessive quantifier, a repetition count over 255.
+- No response carries SQL.
+
+*Evidence (REL-09, PostgreSQL 18).* `^(.*)(.*)(.*)\3\2\1$` took 9.8 s against one
+401-character value, and passed a 20 s timeout at 1,601 characters. Without
+backreferences PostgreSQL's engine is automaton-based and these timings did not occur, but
+the length of stored values is not bounded. The time limit, not the pattern checks, is what
+bounds the work; the pattern length cap alone is **not** ReDoS protection.
+
+*Compatibility.* Backreferences and patterns over the limit used to be accepted, and were
+never documented. Realtime subscription filters use the same validation; the PHP matcher
+behind them is bounded by PCRE's backtrack limit and treats an exhausted match as no match.
+
 **OPEN 7.a** — restrict `$regex` to a portable subset, normalise per dialect, or drop it.
-Also unaddressed: ReDoS exposure, which differs by engine (MariaDB PCRE, MySQL ICU,
-PostgreSQL POSIX ARE).
+The MySQL family (not supported in 1.0) has no statement time limit for `$regex`.
 
 ---
 

@@ -4,6 +4,7 @@ namespace App\Support\Query;
 
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\QueryException;
 use Illuminate\Validation\ValidationException;
 use Modules\Collections\app\Models\Collection;
 use Modules\Records\app\Models\Record;
@@ -46,6 +47,101 @@ class RecordQueryBuilder
         // with a 422 rather than costing a count -- or quietly answering page one.
         $decoded = $this->decodeCursor($query->cursor, $this->primaryOrderField($query->orders));
 
+        if (! self::usesRegex($query->conditions)) {
+            return $this->run($collection, $query, $scope, $decoded);
+        }
+
+        return $this->boundedRegexRead($query->conditions, fn (): array => $this->run($collection, $query, $scope, $decoded));
+    }
+
+    /**
+     * REL-09B: a read carrying `$regex` runs under statement_timeout, scoped to its own
+     * transaction (a savepoint when one is already open), so the limit covers the count and
+     * the page and cannot reach any later statement on the connection. Stored values are
+     * not bounded in size, so this -- not the pattern checks in RecordQueryParser -- is what
+     * bounds the work. PostgreSQL only: Core 1.0 supports no other engine.
+     *
+     * A timeout (57014) and a pattern PostgreSQL rejects (2201B) answer 422 under `where`;
+     * neither carries the SQL.
+     *
+     * @param  array<int, mixed>  $conditions
+     * @param  callable(): array<string, mixed>  $read
+     * @return array<string, mixed>
+     */
+    protected function boundedRegexRead(array $conditions, callable $read): array
+    {
+        $connection = Record::query()->getConnection();
+
+        if ($connection->getDriverName() !== 'pgsql') {
+            return $read();
+        }
+
+        $timeout = max(1, (int) config('mozia.query.regex.timeout_ms', 2000)).'ms';
+
+        try {
+            return $connection->transaction(function () use ($connection, $read, $timeout): array {
+                $previous = $connection->selectOne("select current_setting('statement_timeout') as v")->v;
+                $connection->select("select set_config('statement_timeout', ?, true)", [$timeout]);
+                $result = $read();
+                // Inside an outer transaction RELEASE SAVEPOINT would keep the local setting
+                // until that transaction ends; put it back first.
+                $connection->select("select set_config('statement_timeout', ?, true)", [$previous]);
+
+                return $result;
+            });
+        } catch (QueryException $e) {
+            $message = match ($e->getCode()) {
+                '57014' => 'The $regex query exceeded its time limit. Use a simpler pattern or narrow the filter.',
+                '2201B' => 'Invalid regex pattern for '.(self::regexFieldIn($conditions) ?? 'this field').'.',
+                default => null,
+            };
+
+            if ($message === null) {
+                throw $e;
+            }
+
+            throw ValidationException::withMessages(['where' => [$message]]);
+        }
+    }
+
+    /**
+     * The first data field a `$regex` applies to, anywhere in the conditions.
+     *
+     * @param  array<int, mixed>  $conditions
+     */
+    protected static function regexFieldIn(array $conditions): ?string
+    {
+        foreach ($conditions as $condition) {
+            if (! is_array($condition)) {
+                continue;
+            }
+
+            if (isset($condition['logic'])) {
+                $field = self::regexFieldIn($condition['conditions'] ?? []);
+            } else {
+                $field = ($condition['operator'] ?? null) === Operators::Regex ? (string) $condition['field'] : null;
+            }
+
+            if ($field !== null) {
+                return $field;
+            }
+        }
+
+        return null;
+    }
+
+    /** @param  array<int, mixed>  $conditions */
+    protected static function usesRegex(array $conditions): bool
+    {
+        return self::regexFieldIn($conditions) !== null;
+    }
+
+    /**
+     * @param  array{id: int, field: string, value: mixed}|null  $decoded  from decodeCursor()
+     * @return array<string, mixed>
+     */
+    protected function run(Collection $collection, QueryDTO $query, ?RecordReadScope $scope, ?array $decoded): array
+    {
         $builder = Record::query()->where('collection_id', $collection->id);
 
         $this->applyConditions($builder, $query->conditions);
