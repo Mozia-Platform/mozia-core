@@ -84,6 +84,21 @@ What it guarantees:
 
 - Web server document root: `public/` (the image's nginx serves `/var/www/html/public`).
 - `storage/` and `bootstrap/cache/` must be writable by the PHP user.
+- **Uploads: the supported limit is 50 MB per file.** Every layer must admit a 50 MB file
+  plus multipart framing, and bound the body above it:
+
+  | Layer | Setting | Value |
+  |---|---|---|
+  | Application | `UploadFileRequest` | 50 MB per file (larger: 422 `VALIDATION_ERROR`) |
+  | PHP | `upload_max_filesize`, `post_max_size` | `64M` each (the image: `docker/php.ini`). PHP's own defaults (2M/8M) refuse most uploads. |
+  | nginx | `client_max_body_size` | `64m` (the image: `docker/nginx.conf`). nginx's default, 1 MiB, refuses most uploads. |
+
+  - A body over 64 MB is a JSON 413 `PAYLOAD_TOO_LARGE`. The image's nginx answers it; elsewhere,
+    Laravel's post-size check does.
+  - REL-09B tested the image's `docker/nginx.conf` and `docker/php.ini` through a real nginx 1.31
+    and php-fpm 8.4 (2–50 MB → 201; 51–60 MB → 422; 70 MB → 413). The Docker image itself was not
+    run, and other web servers (Apache `LimitRequestBody`, proxies or load balancers in front)
+    are untested: set the same 64 MB bound there.
 - Queue workers are required: `php artisan queue:work --queue=default` and, for realtime,
   `php artisan queue:work --queue=realtime` (the image runs both under supervisord).
   Record version history is written by a queued job, so it stays empty without a worker.

@@ -100,6 +100,20 @@ return Application::configure(basePath: dirname(__DIR__))
             }
         });
 
+        // REL-09B: a body over PHP's post_max_size. The supported upload is 50 MB
+        // (UploadFileRequest); post_max_size sits above it to leave room for multipart
+        // framing, so this only answers bodies no supported request sends. Same JSON shape
+        // and code as the image's nginx answers above client_max_body_size.
+        $exceptions->render(function (\Illuminate\Http\Exceptions\PostTooLargeException $e, Request $request) {
+            if ($request->expectsJson() || $request->is('api/*')) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Request body too large. Maximum upload: 50 MB.',
+                    'code' => 'PAYLOAD_TOO_LARGE',
+                ], 413);
+            }
+        });
+
         $exceptions->render(function (PushUnavailableException $e, Request $request) {
             if ($request->expectsJson() || $request->is('api/*')) {
                 return response()->json([
