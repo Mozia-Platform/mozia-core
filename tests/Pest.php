@@ -59,10 +59,10 @@ function enableRealtimeTransport(): void
     config()->set('broadcasting.connections.reverb.secret', 'testing-secret');
     config()->set('broadcasting.connections.reverb.app_id', 'testing-app-id');
 
-    // QUEUE_CONNECTION is `sync` in phpunit.xml and RealtimeRecordEvent is a
-    // ShouldBroadcast, so with a real connection named here any test that triggers the
-    // broadcast pipeline without faking would make an outbound HTTP request from the
-    // suite. Every test that does so today fakes already; this stops the next one that
+    // RealtimeRecordEvent is a ShouldBroadcastNow sent from the realtime job, and
+    // QUEUE_CONNECTION is `sync` in phpunit.xml, so with a real connection named here any
+    // test that triggers the broadcast pipeline without faking would make an outbound HTTP
+    // request from the suite. Every test that does so today fakes already; this stops the next one that
     // forgets from reaching the network.
     Illuminate\Support\Facades\Http::preventStrayRequests();
 }

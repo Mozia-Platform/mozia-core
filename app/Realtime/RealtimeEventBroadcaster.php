@@ -7,6 +7,7 @@ use App\Events\RecordDeleted;
 use App\Events\RecordUpdated;
 use App\Jobs\BroadcastRealtimeEventJob;
 use App\Support\Realtime\RealtimeAvailability;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -57,21 +58,27 @@ class RealtimeEventBroadcaster
             ? $event->previousRecordSnapshot
             : null;
 
-        try {
-            BroadcastRealtimeEventJob::dispatch(
-                $app->id,
-                $record->collection_id,
-                $eventType,
-                $snapshot,
-                $previousRecordSnapshot,
-            );
-        } catch (Throwable $exception) {
-            Log::warning('Realtime event not queued; the record write is unaffected.', [
-                'app_id' => $app->id,
-                'collection_id' => $record->collection_id,
-                'event' => $eventType,
-                'exception' => $exception::class,
-            ]);
-        }
+        // REL-09B: queued once the surrounding transaction commits -- immediately when there
+        // is none, never when it rolls back -- so a write that did not happen is never
+        // announced. The try sits inside the callback: a queue that refuses the job at
+        // commit time must not turn a committed write into an error either.
+        DB::afterCommit(function () use ($app, $record, $eventType, $snapshot, $previousRecordSnapshot): void {
+            try {
+                BroadcastRealtimeEventJob::dispatch(
+                    $app->id,
+                    $record->collection_id,
+                    $eventType,
+                    $snapshot,
+                    $previousRecordSnapshot,
+                );
+            } catch (Throwable $exception) {
+                Log::warning('Realtime event not queued; the record write is unaffected.', [
+                    'app_id' => $app->id,
+                    'collection_id' => $record->collection_id,
+                    'event' => $eventType,
+                    'exception' => $exception::class,
+                ]);
+            }
+        });
     }
 }

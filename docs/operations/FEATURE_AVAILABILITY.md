@@ -36,8 +36,22 @@ the event is dropped and logged; **the record write still succeeds** (realtime d
 promise delivery). Authentication runs before the refusal, and channel authorization is
 unchanged. See [DEPLOYMENT_MODES.md](DEPLOYMENT_MODES.md).
 
-Realtime is **not** GA-certified: a two-client runtime acceptance test against a running
-WebSocket server is still required.
+Delivery (REL-09B):
+- **One queue hop.** A write queues one job per event on the `realtime` queue, after the
+  write's transaction commits. A write that rolls back queues nothing. That job checks
+  each subscriber's access and field visibility at run time, then sends to the transport
+  directly. Nothing goes through the `default` queue.
+- **Best effort, at most once.** If the transport cannot be reached (connection refused,
+  DNS, timeout, TLS), the job logs `Realtime transport unreachable; event dropped.` once.
+  It skips that event's remaining subscribers and ends normally. Nothing is retried and
+  nothing lands in `failed_jobs`, so an outage costs at most one HTTP timeout per event.
+- **Per-payload errors don't stop others.** A server error about one payload is logged,
+  and the other subscribers are still sent to.
+- **No buffering.** Events written during an outage are not delivered later.
+
+Realtime is **Beta**. A two-client run against a local Reverb passed (REL-09, REL-09B; PHP
+8.4, PostgreSQL 18). It has not yet been run on PostgreSQL 16 or the release-candidate
+build.
 
 ### DevTools (conditional)
 
