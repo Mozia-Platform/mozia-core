@@ -22,13 +22,28 @@ These are the codes the application emits.
 | `401` | `UNAUTHENTICATED` | Missing or invalid key, or an expired session |
 | `403` | `FORBIDDEN` | Authenticated, but not permitted |
 | `404` | `NOT_FOUND` | Missing — **or** no grant; see below |
-| `413` | `PAYLOAD_TOO_LARGE` | Upload exceeds the limit |
-| `422` | `VALIDATION_ERROR` | Field missing or malformed |
+| `413` | `PAYLOAD_TOO_LARGE` | Request body over 64 MB (the supported file limit is 50 MB) |
+| `422` | `VALIDATION_ERROR` | Field missing or malformed; also invalid cursors, `$regex` limits, and a file over 50 MB |
 | `429` | `RATE_LIMIT` | Too many requests |
-| `429` | `QUOTA_EXCEEDED` | A quota ceiling was hit (hosted deployments) |
+| `429` | `QUOTA_EXCEEDED` | A quota ceiling was hit (hosted deployments only) |
+| `501` | `PUSH_UNAVAILABLE` | Push is not available in Core 1.0; nothing was queued |
+| `503` | `CLOUD_CODE_DISABLED` | Cloud Code is not available in Core 1.0 |
 | `503` | `REALTIME_UNAVAILABLE` | No realtime transport configured |
 | `503` | `SERVICE_UNAVAILABLE` | A dependency is unavailable |
 | `403` | `DEVTOOLS_DISABLED` | Developer tooling is off in this environment |
+
+### Query errors (`422`, under `errors`)
+
+| Key | Message | Cause |
+| --- | --- | --- |
+| `cursor` | The cursor is not a valid cursor token. | A token this API did not issue |
+| `cursor` | The cursor does not match the order of this query. | A token from a different `order` field |
+| `cursorDirection` | cursorDirection must be "after" or "before". | Any other value |
+| `where` | $regex for *field* is limited to 256 characters. | Pattern too long |
+| `where` | $regex for *field* cannot use a backreference. | `\1`, `\k<…>`, … |
+| `where` | The $regex query exceeded its time limit. … | The query ran past the time limit |
+| `where` | Invalid regex pattern for *field*. | Syntax the engine does not accept |
+| `where` | $regex is not supported on *column*. … | `$regex` on `id`, `created_at`, `updated_at` |
 
 ## Why `404` and not `403`
 

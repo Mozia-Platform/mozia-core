@@ -4,11 +4,21 @@ Three headers, two kinds of identity.
 
 ## Headers
 
-| Header | Carries | Required |
+The two key headers are **not interchangeable**. Which one a route reads depends on the
+route group:
+
+| Routes | Credential | Notes |
 | --- | --- | --- |
-| `X-Mozia-App-Key` | Your app key | On every app-scoped request |
-| `X-Mozia-Session-Token` | An app user's session | For anything acting as that user |
-| `X-Mozia-Api-Key` | A platform API key | Platform-level endpoints |
+| `auth/*`, `collections` and `…/records`, `files`, `realtime/*`, `broadcasting/auth`, `search`, `analytics` | **`X-Mozia-App-Key`**, plus `X-Mozia-Session-Token` when acting as an app user | The canonical client header. These routes also accept the same key value under `X-Mozia-Api-Key`. |
+| App management — `apps`, `keys`, `roles`, `sessions`, `installations`, `plugins` — and the excluded `push`, `functions`, `hooks`, `devtools` | **`X-Mozia-Api-Key`** with a secret key whose type allows the route (for example `master_key` for `keys`), **or** a signed-in dashboard session | `X-Mozia-App-Key` is **not** read here: a request carrying only it answers `401 UNAUTHENTICATED`. |
+
+| Header | Carries |
+| --- | --- |
+| `X-Mozia-App-Key` | An app key — public (`client_key`, `javascript_key`, `dotnet_key`) in clients, secret on servers |
+| `X-Mozia-Session-Token` | An app user's session, from `auth/login` or `auth/signup` |
+| `X-Mozia-Api-Key` | A secret app key on management routes |
+
+What each key **type** may do is fixed per type; see [Keys](/api/keys#types).
 
 ## Signing a user up
 
@@ -55,7 +65,7 @@ X-Mozia-Session-Token: SESSION_TOKEN
 
 | Status | `code` | Usually means |
 | --- | --- | --- |
-| `401` | `UNAUTHENTICATED` | Missing or invalid app key, or an expired session token |
+| `401` | `UNAUTHENTICATED` | Missing or invalid key, an expired session token, or `X-Mozia-App-Key` sent to a management route that reads `X-Mozia-Api-Key` |
 | `422` | `VALIDATION_ERROR` | A field is missing or malformed — check `errors` for which |
 | `404` | `NOT_FOUND` | Often **not** a missing row: the principal has no grant. See [ACL](/guide/concepts#acl-and-roles) |
 | `429` | `RATE_LIMIT` | Too many requests |

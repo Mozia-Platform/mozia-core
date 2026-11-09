@@ -14,15 +14,22 @@
 
 ```bash
 curl -s -X POST http://127.0.0.1:8080/api/apps/1/collections \
-  -H "X-Mozia-App-Key: KEY" \
+  -H "X-Mozia-App-Key: REST_OR_MASTER_KEY" \
   -H 'Content-Type: application/json' -H 'Accept: application/json' \
-  -d '{"name":"notes","fields":[
-        {"name":"title","type":"string"},
+  -d '{"name":"notes","schema":{"fields":[
+        {"name":"title","type":"string","required":true},
         {"name":"count","type":"number"},
-        {"name":"flag","type":"boolean"}]}'
+        {"name":"flag","type":"boolean"}]}}'
 ```
 
-Field types are enforced by queries — see [typed equality](/guide/data#typed-equality).
+Fields go **inside `schema.fields`**. A top-level `fields` key, or a bare map under
+`schema`, is not validated. Types: `string`, `text`, `number`, `integer`, `boolean`,
+`array`, `object`, `date`, `relation`. Creating and changing collections needs a secret
+key (`rest_api_key`, `master_key`) or a dashboard session. Field types are enforced by
+queries — see [typed equality](/guide/data#typed-equality).
+
+Deleting a collection deletes its records in the same transaction; record version
+history is kept.
 
 ## Granting access
 
@@ -30,13 +37,15 @@ A new collection grants nothing. Open it explicitly:
 
 ```bash
 curl -s -X PUT http://127.0.0.1:8080/api/apps/1/collections/1 \
-  -H "X-Mozia-App-Key: KEY" \
+  -H "X-Mozia-App-Key: REST_OR_MASTER_KEY" \
   -H 'Content-Type: application/json' -H 'Accept: application/json' \
   -d '{"app_user_permissions":{"read":true,"create":true}}'
 ```
 
 `app_user_permissions` and `public_key_permissions` are independent. Granting `read` and
-`create` does **not** grant `delete`.
+`create` does **not** grant `delete`. `public_key_permissions` accepts **`read` only**:
+`create`, `update` or `delete` there is refused with `422` ("Public app keys cannot be
+granted write access.").
 
 Until granted, requests answer `404` rather than `403`, so a collection's existence is
 not disclosed.

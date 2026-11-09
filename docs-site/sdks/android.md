@@ -25,11 +25,11 @@ Once an artifact is published:
 
 ```kotlin
 dependencies {
-    implementation("io.mozia:mozia-android:1.0.0")
+    implementation("io.mozia:mozia-android:<published version>")
 }
 ```
 
-No such coordinate exists today. Do not substitute a Git dependency on the private
+No artifact exists under `io.mozia` today, so this will not resolve. Do not substitute a Git dependency on the private
 repository.
 
 ## Initialize
@@ -111,4 +111,4 @@ try {
 ## Full API
 
 See the [API reference](../api/). `Mozia` exposes `auth`, `records`, `files`,
-`push`, `functions` and `livequery`.
+`push`, `functions` and `livequery`. Core 1.0 refuses `push` and `functions` (`501`/`503`).

@@ -7,15 +7,16 @@
 | `POST` | `/api/apps/{app}/keys/{appKey}/regenerate` |
 | `POST` | `/api/apps/{app}/keys/{appKey}/revoke` |
 
-Key management is performed with a dashboard session or a platform API key, not with a
-public app key — these routes read **`X-Mozia-Api-Key`**, and a request carrying only
-`X-Mozia-App-Key` answers `401 UNAUTHENTICATED`.
+Key management is performed with a signed-in dashboard session (**Settings → Security &
+Keys**) or with a `master_key` sent as **`X-Mozia-Api-Key`**. These routes do not read
+`X-Mozia-App-Key`: a request carrying only that header answers `401 UNAUTHENTICATED`, and
+a key type without the `keys.manage` capability (anything but `master_key`) is refused.
 
 ## Generate
 
 ```bash
 curl -s -X POST http://127.0.0.1:8080/api/apps/1/keys \
-  -H "X-Mozia-Api-Key: KEY" \
+  -H "X-Mozia-Api-Key: MASTER_KEY" \
   -H 'Content-Type: application/json' -H 'Accept: application/json' \
   -d '{"key_type":"client_key"}'
 ```
@@ -37,10 +38,15 @@ secret is never in that list. Copy `raw_key` immediately.
 
 ## Types
 
-| Type | Secret? | Use |
+| Type | Secret? | May |
 | --- | --- | --- |
-| `client_key`, `javascript_key`, `dotnet_key` | no | Browsers and mobile apps |
-| `rest_api_key`, `master_key`, `webhook_key`, `file_key` | **yes** | **Server-side only** |
+| `client_key`, `javascript_key`, `dotnet_key` | no | Read collections and records **where the collection grants public read**; app-user signup and login; realtime subscribe. Never write. |
+| `rest_api_key` | **yes** | Read and write collections, records and files; installations; realtime. Reads only records that carry **no read ACL** (an app user's owner-scoped records are not visible to it). Not keys, roles or app settings. |
+| `master_key` | **yes** | Everything `rest_api_key` may, plus app settings, roles, keys and app-user sessions. Reads every record regardless of record ACL. |
+| `file_key` | **yes** | Files only |
+| `webhook_key` | **yes** | No API route in Core 1.0 |
+
+Secret keys are **server-side only**.
 
 Never ship a secret type in a client binary — it can be read out and carries write access
 to every record in the app.

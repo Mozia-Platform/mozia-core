@@ -9,7 +9,9 @@
 | `PATCH` | `/api/apps/{app}/collections/{collection}/records/{record}` |
 | `DELETE` | `/api/apps/{app}/collections/{collection}/records/{record}` |
 
-Writes require an **app-user session token**. A public key alone is never authorised.
+Client writes require an **app-user session token** in a collection that grants the
+operation to app users; a public key alone is never authorised. A secret key
+(`rest_api_key`, `master_key`) writes server-side without a session.
 
 ## Create
 
@@ -46,12 +48,15 @@ curl -s -G http://127.0.0.1:8080/api/apps/1/collections/1/records \
 | Parameter | Meaning |
 | --- | --- |
 | `where` | JSON filter object |
-| `order` | Sort field |
-| `limit`, `skip` | Pagination |
-| `cursor`, `cursorDirection` | Cursor traversal |
+| `order` | Comma-separated fields, `-` prefix for descending. Default: newest first |
+| `limit` | 1–1000, default 20 |
+| `skip` | Offset |
+| `cursor`, `cursorDirection` | Cursor traversal (`after` or `before`) |
 | `includeTotal` | Set `false` to omit the count |
 
-Type and null semantics are described in [Data](/guide/data).
+`meta` carries `total`, `limit` and `skip`, and on a cursor-capable first page
+`next_cursor` and `prev_cursor`. Type and null semantics, cursor errors and `$regex`
+limits are described in [Data](/guide/data).
 
 ## Delete
 
@@ -61,4 +66,4 @@ curl -s -X DELETE http://127.0.0.1:8080/api/apps/1/collections/1/records/1 \
   -H 'Accept: application/json'
 ```
 
-Returns `204`. Fetching the record afterwards returns `404`.
+Returns `200` with `success: true`. Fetching the record afterwards returns `404`.

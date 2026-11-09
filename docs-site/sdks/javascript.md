@@ -49,7 +49,7 @@ const records = await client.records.query(appId, collectionId, {
 });
 ```
 
-Surfaces: `auth`, `records`, `files`, `push`, `functions`, `livequery`. Errors are raised
+Surfaces: `auth`, `records`, `files`, `push`, `functions`, `livequery` (Core 1.0 refuses `push` and `functions`). Errors are raised
 as `MoziaError`, carrying `status`, `code` and per-field `errors`.
 
 ## Known limitations

@@ -1,15 +1,16 @@
 # Realtime
 
-::: danger Not release-verified
-Realtime **delivery** has not completed release verification. What has been verified is
-that a deployment without a transport **refuses clearly** rather than failing silently.
-Do not build on realtime expecting production guarantees yet.
+::: warning Beta
+Realtime is **Beta** in Core 1.0. Delivery is **best effort and at most once**: an event can
+be lost, and is never delivered twice. Build on it for live updates, not as a source of
+truth — reload from the API when a client reconnects.
 :::
 
 ## Architecture
 
-Realtime uses a WebSocket transport (Reverb / Pusher protocol). Core issues the channel
-and authorises the subscription; the client connects to the transport directly.
+Realtime uses a WebSocket transport that speaks the Pusher protocol (Reverb, Soketi or
+Pusher). Core issues the channel and authorises the subscription; the client connects to
+the transport directly.
 
 The REST endpoints involved:
 
@@ -21,33 +22,64 @@ The REST endpoints involved:
 | `POST /api/apps/{app}/realtime/unsubscribe` | Drop one subscription |
 | `POST /api/apps/{app}/realtime/disconnect` | Drop the connection |
 
+These routes read `X-Mozia-App-Key` and, for an app user, `X-Mozia-Session-Token`.
+
+## Who receives what
+
+- Subscribing needs read access to the collection. A collection the caller cannot read
+  answers `404`, exactly like a collection that does not exist.
+- Each channel belongs to one subscriber. Another principal asking to authorise it is
+  refused with `403`.
+- Access is checked again **for every event, for every subscriber**, when the event is
+  sent. A subscriber receives only records it may read, with fields hidden from it removed.
+  A session revoked after subscribing stops receiving events.
+
+## Delivery
+
+- A record write queues **one** job per event on the `realtime` queue, after the write's
+  database transaction commits. A write that rolls back is never announced.
+- That job sends to the transport directly. Nothing goes through the `default` queue.
+- If the transport cannot be reached, the job logs `Realtime transport unreachable; event
+  dropped.` once, skips the remaining subscribers of that event, and ends. Nothing is
+  retried and nothing lands in `failed_jobs`. Events written during an outage are **not**
+  delivered later.
+- A record write never fails because realtime did: the write has committed before any of
+  this runs, and a queue that refuses the job is logged, not reported to the client.
+
 ## Setup
 
-Realtime needs a broadcast transport. With `BROADCAST_CONNECTION=log` — the Quick Start
-default — there is **no transport**, and that is a supported deployment mode.
+1. Run a Pusher-protocol server, for example Reverb (`php artisan reverb:start`, or your
+   own process manager).
+2. Configure the transport: `BROADCAST_CONNECTION=reverb` with `REVERB_APP_ID`,
+   `REVERB_APP_KEY`, `REVERB_APP_SECRET`, `REVERB_HOST`, `REVERB_PORT`, `REVERB_SCHEME`.
+3. Run a worker on the realtime queue: `php artisan queue:work --queue=realtime`. The
+   Docker image runs one.
+4. Point clients at the transport (`reverbKey`, `reverbHost`, `reverbPort`, `reverbSecure`
+   in the SDKs).
 
-Configure a Reverb-compatible server and point the client at it (`reverbKey`,
-`reverbHost`, `reverbPort`, `reverbSecure` in the SDKs).
+`php artisan mozia:deployment-check` reports `realtime` `OK` once the transport is
+configured.
 
 ## What happens without a transport
 
-`php artisan mozia:deployment-check` reports:
+With `BROADCAST_CONNECTION=log` — the Quick Start default — there is **no transport**, and
+that is a supported deployment mode. `mozia:deployment-check` reports:
 
 ```
 realtime  UNAVAILABLE  This deployment has no realtime transport ...
-                       Subscriptions are refused with 503 REALTIME_UNAVAILABLE.
 ```
 
-Subscription attempts are refused with **`503`** and the code `REALTIME_UNAVAILABLE`,
-carrying a reason. That refusal path **is** verified: the failure is loud, not a silent
-drop.
+Subscription attempts are refused with **`503`** and the code `REALTIME_UNAVAILABLE`, and
+record writes queue no realtime work at all.
 
-## Verification limits
+## Verification status
 
-- **Delivery of events from a live transport is NOT verified.** No release testing has
-  exercised a running Reverb server end to end.
+| Verified | Where |
+| --- | --- |
+| Two clients against a running Reverb: authorised delivery, refused subscription, per-recipient record ACL and field redaction, revocation between events, no delivery to a third socket | Local, release candidate, PHP 8.4 and PostgreSQL 18 (19/19 checks) |
+| Transport down, transport absent, realtime queue refusing jobs: writes succeed, no failed jobs | Local, release candidate |
+| The same on PostgreSQL 16 | **Pending** |
+
 - The **Flutter** SDK surfaces realtime failures as a transport exception rather than the
   REST `503` contract, because it dials the socket directly instead of asking Core.
 - The native **iOS** and **Android** SDKs have no verified realtime behaviour.
-
-Treat realtime as preview functionality.

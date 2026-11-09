@@ -28,13 +28,25 @@ A failure:
 
 ## Headers
 
+The two key headers are **not interchangeable**. Which one a route reads depends on the
+route group:
+
+| Routes | Credential | Notes |
+| --- | --- | --- |
+| `auth/*`, `collections` and `…/records`, `files`, `realtime/*`, `broadcasting/auth`, `search`, `analytics` | **`X-Mozia-App-Key`**, plus `X-Mozia-Session-Token` when acting as an app user | The canonical client header. These routes also accept the same key value under `X-Mozia-Api-Key`. |
+| App management — `apps`, `keys`, `roles`, `sessions`, `installations`, `plugins` — and the excluded `push`, `functions`, `hooks`, `devtools` | **`X-Mozia-Api-Key`** with a secret key whose type allows the route (for example `master_key` for `keys`), **or** a signed-in dashboard session | `X-Mozia-App-Key` is **not** read here: a request carrying only it answers `401 UNAUTHENTICATED`. |
+
 | Header | Carries |
 | --- | --- |
-| `X-Mozia-App-Key` | Your app key — required on app-scoped requests |
-| `X-Mozia-Session-Token` | An app user's session |
-| `X-Mozia-Api-Key` | A platform API key |
+| `X-Mozia-App-Key` | An app key — public (`client_key`, `javascript_key`, `dotnet_key`) in clients, secret on servers |
+| `X-Mozia-Session-Token` | An app user's session, from `auth/login` or `auth/signup` |
+| `X-Mozia-Api-Key` | A secret app key on management routes |
 
-Send `Accept: application/json`, and `Content-Type: application/json` on writes.
+What each key **type** may do is fixed per type; see [Keys](/api/keys#types).
+
+Send `Accept: application/json`, and `Content-Type: application/json` on writes. Without
+`Accept: application/json`, a validation failure can come back as a redirect rather than a
+`422`.
 
 ## Sections
 
@@ -46,13 +58,20 @@ Send `Accept: application/json`, and `Content-Type: application/json` on writes.
 - [Keys](/api/keys)
 - [Errors](/api/errors)
 
-## Also implemented
+## Also routable
 
-These exist and are routable, but are not documented in depth here:
+These exist in the route table but are not documented in depth here. Several are **not
+available in Core 1.0** even though the route exists — see
+[Supported features](/guide/features):
 
-`analytics`, `devtools` (api-logs, query explain, record versions, replay), `functions`,
-`hooks`, `installations`, `plugins`, `push/send`, `rate-limit/config`, `realtime`
-(subscribe, unsubscribe, heartbeat, disconnect), `broadcasting/auth`, `roles`, `search`,
-`sessions`, `payments` (config, create-intent), and collection `migrations`.
+| Route | Core 1.0 status |
+| --- | --- |
+| `push/send` | **Excluded.** Answers `501 PUSH_UNAVAILABLE`; nothing is queued. Device installations still register. |
+| `functions`, `hooks` (create, activate, invoke) | **Excluded.** Answers `503 CLOUD_CODE_DISABLED`. Listing, deleting and deactivating still work. |
+| `payments` (config, create-intent) | **Excluded.** Off unless `MOZIA_PAYMENTS_ENABLED=true`; otherwise `404`. Not supported in 1.0. |
+| `devtools` (api-logs, query explain, record versions, replay) | Off unless `MOZIA_DEVTOOLS_ENABLED=true` |
+| `realtime/*`, `broadcasting/auth` | **Beta** — see [Realtime](/guide/realtime) |
+| `search` | **Beta** — substring match over record data, not full-text |
+| `analytics`, `installations`, `plugins`, `rate-limit/config`, `roles`, `sessions`, collection `migrations` | Routable; not covered by this reference |
 
 Platform-level: `GET /api/user`, `GET /api/plugins`, `POST /api/cli/token`.

@@ -21,6 +21,20 @@ client — see the [API reference](/api/).
 older published versions, not the source this documentation describes. The other four
 cannot be installed by any command.
 
+Checked against the registries on 2026-11-09: npm lists `@mozia/js` 0.1.0 and 0.2.0 and
+`mozia-cli` 0.1.0; `@mozia/react-native`, pub.dev `mozia_flutter` and Maven `io.mozia`
+return not found; the iOS repository has no tags.
+
+## Core 1.0 support
+
+**No SDK is part of the Core 1.0 support contract.** Each SDK gets its own release gate:
+a published, installable package whose examples run against a released Core. Until then,
+the REST API is the supported interface.
+
+The SDK sources also expose `push` and `functions`. Core 1.0 refuses both
+(`501 PUSH_UNAVAILABLE`, `503 CLOUD_CODE_DISABLED`); see
+[Supported features](/guide/features). Realtime calls reach a **Beta** feature.
+
 ## Verification
 
 "Tests pass" is not the same as "ready". These are separated deliberately.
@@ -34,8 +48,8 @@ cannot be installed by any command.
 | Android | ✅ | ✅ | ✅ **emulator** |
 | CLI | ❌ none | ✅ | n/a |
 
-Live HTTP results were obtained against **PostgreSQL 18.3**, which is **not** the
-certified engine. They demonstrate transport and decoding, not engine certification.
+Live HTTP results were obtained against **PostgreSQL 18.3**, not PostgreSQL 16, the Core
+1.0 target. They demonstrate transport and decoding, not engine qualification.
 
 No SDK is marked stable. Passing unit tests was not treated as sufficient for that.
 

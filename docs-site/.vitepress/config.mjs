@@ -92,8 +92,18 @@ export default defineConfig({
           text: 'Running Mozia',
           items: [
             { text: 'Deployment', link: '/guide/deployment' },
+            { text: 'Operations', link: '/guide/operations' },
+            { text: 'Backup and restore', link: '/guide/backup-restore' },
+            { text: 'Security', link: '/guide/security' },
             { text: 'Compatibility', link: '/guide/compatibility' },
             { text: 'Troubleshooting', link: '/guide/troubleshooting' },
+          ],
+        },
+        {
+          text: 'Scope',
+          items: [
+            { text: 'Supported features', link: '/guide/features' },
+            { text: 'Known limitations', link: '/guide/limitations' },
           ],
         },
       ],

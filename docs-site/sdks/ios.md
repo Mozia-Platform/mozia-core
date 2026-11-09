@@ -22,10 +22,10 @@ The API is `async`/`await` throughout.
 Once a version is tagged:
 
 ```swift
-.package(url: "https://github.com/Mozia-Platform/mozia-ios", from: "1.0.0")
+.package(url: "https://github.com/Mozia-Platform/mozia-ios", from: "<tagged version>")
 ```
 
-That tag does not exist today, so this will fail to resolve. Do not point SwiftPM at
+No tag exists today, so this will fail to resolve. Do not point SwiftPM at
 a branch of a private repository as a substitute.
 
 ## Initialize
@@ -105,4 +105,4 @@ do {
 ## Full API
 
 See the [API reference](../api/). `Mozia` exposes `auth`, `records`, `files`,
-`push`, `functions`, plus `livequerySubscribe(appId:collection:query:callbacks:)`.
+`push`, `functions`, plus `livequerySubscribe(appId:collection:query:callbacks:)`. Core 1.0 refuses `push` and `functions` (`501`/`503`).

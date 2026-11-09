@@ -89,26 +89,30 @@ curl -s -G https://your-mozia-server.example/api/apps/1/collections/1/records \
       "acl": { "read": { "app_users": [1] }, "write": { "app_users": [1] } },
       "is_owner": true, "created_by": 1 }
   ],
-  "meta": { "limit": 20, "skip": 0, "total": 2 }
+  "meta": { "limit": 20, "skip": 0, "total": 2, "next_cursor": null, "prev_cursor": null }
 }
 ```
 
-Shortened to one record for length; keys redacted. The shape is verbatim from a live
-server.
+Shortened to one record for length; keys redacted. A first page also carries cursors for
+the next and previous page; see [Data](/guide/data#pagination).
 
 ## Documentation
 
 - **[Quick Start](/guide/quick-start)** — a clean machine to your first authenticated request
 - **[Core concepts](/guide/concepts)** — apps, collections, records, app users, keys
 - **[Example: a Notes app](/guide/example-app)** — one model, four front ends
-- **[Data](/guide/data)** — filtering, JSON queries, pagination
+- **[Data](/guide/data)** — filtering, JSON queries, pagination, regex limits
 - **[API reference](/api/)** — the endpoints that exist, from the route table
+- **[Supported features](/guide/features)** and **[Known limitations](/guide/limitations)** — what Core 1.0 does and does not do
+- **[Deployment](/guide/deployment)**, **[Operations](/guide/operations)**, **[Backup and restore](/guide/backup-restore)**, **[Security](/guide/security)**
 - **[Troubleshooting](/guide/troubleshooting)** — when the list comes back empty
 
 ::: warning Current status
-Mozia has not had a public release. The REST API is usable today with any HTTP client.
-Most SDKs are not installable yet, and `@mozia/js` publishes at **0.2.0** while these
-guides document and test **0.3.0** — see [SDK status](/sdks/) before you install.
+Mozia has not had a public release. These pages describe the **Core 1.0 release
+candidate**; its qualification on PostgreSQL 16 is pending. The REST API is usable today
+with any HTTP client. Most SDKs are not installable yet, and `@mozia/js` publishes at
+**0.2.0** while these guides document and test **0.3.0** — see [SDK status](/sdks/)
+before you install.
 :::
 
 ## Scope

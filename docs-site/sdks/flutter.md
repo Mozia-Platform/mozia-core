@@ -13,11 +13,11 @@ it with `dart analyze`, but there is no release to install. See
 
 ## Install
 
-When the package is published:
+Once a version is published to pub.dev (none is today; the source is 0.2.0):
 
 ```yaml
 dependencies:
-  mozia_flutter: ^1.0.0
+  mozia_flutter: ^<published version>
 ```
 
 Do not treat the private Git repository as an installation channel.
@@ -119,4 +119,4 @@ Licensing and ownership remain open questions for the owner and are not resolved
 ## Full API
 
 See the [API reference](../api/). The Dart surface mirrors it: `auth`, `records`,
-`files`, `push`, `functions`, `livequery`.
+`files`, `push`, `functions`, `livequery`. Core 1.0 refuses `push` and `functions` (`501`/`503`).

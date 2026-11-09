@@ -1,5 +1,15 @@
 # Deployment
 
+## Requirements
+
+| | |
+| --- | --- |
+| Database | **PostgreSQL 16** — the Core 1.0 target. Qualification is pending; see [Compatibility](/guide/compatibility). |
+| PHP | **8.2 or newer** (`composer.json`: `^8.2`). The Docker image ships 8.3. Release-candidate testing ran on 8.4; 8.2 is pending. |
+| PHP extensions | `pdo_pgsql`, `pgsql`, `mbstring`, `zip`, `intl`, `bcmath`, `pcntl`, `opcache`; `redis` when Redis is the cache or queue |
+| Build tools | Composer 2; Node.js and npm to build the dashboard assets |
+| Installation | **Fresh installations only** for 1.0. Upgrading an earlier build is possible but not certified; see [Operations](/guide/operations#upgrades). |
+
 ## Docker
 
 The image is built from source — there is no published image:
@@ -9,23 +19,31 @@ docker build --file Dockerfile --tag mozia-core:local .
 ```
 
 The build installs production-only dependencies and compiles the dashboard assets. The
-runtime image carries no Node toolchain and no development dependencies.
+runtime image carries no Node toolchain and no development dependencies. It runs nginx,
+php-fpm, one queue worker for `default` and one for `realtime`, and the scheduler, and it
+ships the PHP and nginx upload limits described under [Files](/guide/files#size-limit).
 
-## PostgreSQL 16
+The Quick Start walks through it end to end: [Quick Start](/guide/quick-start).
 
-PostgreSQL 16 is the certified engine. Point the app at it:
+## Without Docker
 
-```
-DB_CONNECTION=pgsql
-DB_HOST=...      DB_PORT=5432
-DB_DATABASE=...  DB_USERNAME=...  DB_PASSWORD=...
-```
+1. `cp .env.example .env`; set `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL` and the
+   `DB_*` settings.
+2. Install and build:
 
-Then migrate:
+   ```bash
+   composer install --no-dev --optimize-autoloader
+   php artisan key:generate          # ONCE, ever -- then copy APP_KEY to your secrets backup
+   npm ci && npm run build
+   php artisan migrate --force
+   php artisan mozia:bootstrap-admin --name="Your Name" --email=you@your-domain.com
+   ```
 
-```bash
-php artisan migrate --force
-```
+3. Serve `public/` as the document root; make `storage/` and `bootstrap/cache/` writable
+   by the PHP user; set the upload limits in [Files](/guide/files#size-limit).
+4. Run the [workers and the scheduler](/guide/operations#workers-and-scheduler).
+
+Never run `key:generate` again on an installation that has data.
 
 ## Required vs optional configuration
 
@@ -33,9 +51,9 @@ php artisan migrate --force
 
 | Variable | Notes |
 | --- | --- |
-| `APP_KEY` | Generate once and keep it. Losing it makes encrypted values unreadable. |
+| `APP_KEY` | Generate once and keep it, separately from database backups. Losing it makes encrypted values unreadable. |
 | `APP_URL` | The URL the app is served on |
-| `DB_*` | Connection to PostgreSQL 16 |
+| `DB_*` | Connection to PostgreSQL |
 
 **Optional**
 
@@ -45,6 +63,11 @@ php artisan migrate --force
 | `QUEUE_CONNECTION` | `sync` runs jobs inline — no worker needed, slower writes |
 | `BROADCAST_CONNECTION` | `log` means **no realtime transport** |
 | `FILESYSTEM_DISK` | `local` needs nothing; `s3` needs the `AWS_*` set |
+| `MOZIA_REGISTRATION_ENABLED` | `false`: public dashboard sign-up at `/register` is off (`404`) |
+| `MOZIA_CORS_ALLOWED_ORIGINS` | `*`; browser origins that may read app-API responses. Credentials are never allowed cross-origin. |
+| `SESSION_SECURE_COOKIE` | Set `true` behind HTTPS |
+| `MOZIA_QUERY_REGEX_MAX_LENGTH`, `MOZIA_QUERY_REGEX_TIMEOUT_MS` | `256`, `2000`: `$regex` bounds ([Data](/guide/data#regular-expressions)) |
+| `MOZIA_RETENTION_*` | Unset: nothing is pruned ([Operations](/guide/operations#retention)) |
 
 ## Checking a deployment
 
@@ -52,9 +75,21 @@ php artisan migrate --force
 php artisan mozia:deployment-check
 ```
 
-Each capability is reported `OK`, `DEGRADED` or `UNAVAILABLE`, with the reason. A
-deployment with `queue=sync` and `broadcast=log` reports `DEGRADED` and `UNAVAILABLE`
-respectively — both are supported modes, reported rather than hidden.
+Each capability is reported `OK`, `DEGRADED` or `UNAVAILABLE`, with the reason and a
+severity. The command exits non-zero on a **critical** finding:
+
+- `APP_DEBUG=true` or sample accounts in production;
+- a missing `APP_KEY`, or stored secrets that do not decrypt with it (`encryption`);
+- unwritable directories;
+- PostgreSQL older than 16;
+- a feature the deployment claims but cannot serve.
+
+A deployment with `queue=sync` and `broadcast=log` reports `DEGRADED` and `UNAVAILABLE`
+respectively; both are supported modes, reported rather than hidden. Push, Cloud Code,
+payments and billing are not part of Core 1.0 and never fail the check on their own.
+
+Then confirm the safe defaults: `GET /register` answers `404`, and an API response to a
+foreign `Origin` carries no `Access-Control-Allow-Credentials` header.
 
 ## Shared hosting
 
@@ -62,18 +97,12 @@ Core can run without Redis and without queue workers: set `CACHE_STORE=file`,
 `QUEUE_CONNECTION=sync`, `BROADCAST_CONNECTION=log`, `FILESYSTEM_DISK=local`. Jobs run
 inline, which makes writes slower, and there is no realtime.
 
-This mode is exercised in CI. It is not a reason to expect realtime or background
-processing.
+Shared hosting is **not certified** for Core 1.0. It is not a reason to expect realtime or
+background processing.
 
-## Security checklist
+## Next
 
-- [ ] `APP_DEBUG=false` in production. Debug output can expose configuration.
-- [ ] `APP_KEY` generated, stored in a secret manager, never committed.
-- [ ] **No secret key type shipped in a client.** `rest_api_key`, `master_key`,
-      `webhook_key` and `file_key` are server-side only.
-- [ ] Database credentials not reused from an example file.
-- [ ] Collection grants reviewed — a collection is closed until you open it, and
-      granting read and create does **not** grant delete.
-- [ ] HTTPS terminated in front of the app; `APP_URL` matches the public URL.
-- [ ] Database reachable only from the application, not the public internet.
-- [ ] Backups taken and a restore actually rehearsed, not assumed.
+- [Security checklist](/guide/security)
+- [Operations](/guide/operations) — workers, scheduler, retention, upgrades
+- [Backup and restore](/guide/backup-restore)
+- [Troubleshooting](/guide/troubleshooting)
