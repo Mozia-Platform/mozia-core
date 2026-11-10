@@ -393,7 +393,7 @@ jobs:
       - checkout
       - run:
           name: phpredis (the realtime queue failure case uses the redis queue driver)
-          command: sudo install-php-extensions redis && php -m | grep -qx redis
+          command: sudo -E install-php-extensions redis && php -m | grep -qx redis
       - run:
           name: nginx (packaged; not started by the package)
           command: |
@@ -456,7 +456,7 @@ jobs:
       - no-private-dependency
       - run:
           name: phpredis
-          command: sudo install-php-extensions redis && php -m | grep -qx redis
+          command: sudo -E install-php-extensions redis && php -m | grep -qx redis
       - install-node
       - composer-install:
           php: '8.4'
