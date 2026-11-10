@@ -136,6 +136,19 @@ commands:
             done
             echo "PostgreSQL did not accept connections within 60s"; exit 1
 
+  install-phpredis:
+    description: phpredis through pecl. cimg/php points pear's php_ini at /etc/php.d/circleci.ini, the scanned directory, so pecl registers the extension there; install-php-extensions writes to $PHP_INI_DIR/conf.d, which cimg does not scan.
+    steps:
+      - run:
+          name: phpredis 6.3.0 (pecl)
+          command: |
+            set -euo pipefail
+            # pecl asks about optional serializers and compressors; empty lines accept the defaults (all off).
+            printf '\n\n\n\n\n\n\n\n' | sudo pecl install redis-6.3.0
+            php --ini | sed -n '1,4p'
+            php -r 'exit(extension_loaded("redis") ? 0 : 1);' || { echo "redis is built but not loaded; scanned ini files:"; php --ini; exit 1; }
+            php -r 'echo "phpredis ", phpversion("redis"), PHP_EOL;'
+
   install-pg16-client:
     description: PostgreSQL 16 client tools from the PGDG apt repository (signing key fingerprint pinned), so pg_dump/pg_restore match the server.
     steps:
@@ -391,9 +404,8 @@ jobs:
     environment: *qualification-env
     steps:
       - checkout
-      - run:
-          name: phpredis (the realtime queue failure case uses the redis queue driver)
-          command: sudo -E install-php-extensions redis && php -m | grep -qx redis
+      # The G13 realtime-queue failure case uses the redis queue driver.
+      - install-phpredis
       - run:
           name: nginx (packaged; not started by the package)
           command: |
@@ -454,9 +466,7 @@ jobs:
     steps:
       - checkout
       - no-private-dependency
-      - run:
-          name: phpredis
-          command: sudo -E install-php-extensions redis && php -m | grep -qx redis
+      - install-phpredis
       - install-node
       - composer-install:
           php: '8.4'
