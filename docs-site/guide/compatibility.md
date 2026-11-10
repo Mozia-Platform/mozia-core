@@ -6,15 +6,15 @@ What Core 1.0 targets, what has actually been verified, and what is not implemen
 
 | Engine | Status |
 | --- | --- |
-| **PostgreSQL 16** | **The Core 1.0 target.** The release candidate passed its qualification here: the full test suite on PHP 8.2 and 8.4, fresh installation, foreign-key upgrade, backup and restore, queue and scheduler, live integration, browser smoke, two-client realtime and the nginx upload limit. |
+| **PostgreSQL 16** | **The Core 1.0 target.** Release-candidate runs passed here: the full test suite and a fresh installation on PHP 8.2 and 8.4; and, on PHP 8.4, the foreign-key upgrade, backup and restore, queue and scheduler, live integration, browser smoke, two-client realtime and the nginx upload limit. Final qualification is still in progress. |
 | PostgreSQL 18 | Release-candidate testing also ran here (full suite, backup and restore, realtime). Not qualified; `mozia:deployment-check` warns. |
 | MySQL 8.4 | Compatibility test coverage. **Not supported in production.** |
 | MariaDB 10.11 / 11.4 | Compatibility test coverage. **Not supported in production.** |
 
 ## PHP
 
-PHP **8.2 or newer** is required. The Docker image ships 8.3; the release candidate was
-qualified on 8.2 and 8.4. 8.3 is not separately tested.
+PHP **8.2 or newer** is required. The Docker image ships 8.3; the release candidate's test
+suite passes on 8.2 and 8.4. 8.3 is not separately tested.
 
 MySQL and MariaDB are exercised in CI so that a divergence in query semantics is caught
 early. That is regression coverage, **not** production support. Running Mozia on them is

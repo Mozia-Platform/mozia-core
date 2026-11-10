@@ -109,7 +109,8 @@ the next and previous page; see [Data](/guide/data#pagination).
 
 ::: warning Current status
 Mozia has not had a public release. These pages describe the **Core 1.0 release
-candidate**, which passed its qualification on PostgreSQL 16 with PHP 8.2 and 8.4. The REST API is usable today
+candidate**. Its test runs on PostgreSQL 16 (PHP 8.2 and 8.4) have passed; final qualification
+is still in progress. The REST API is usable today
 with any HTTP client. Most SDKs are not installable yet, and `@mozia/js` publishes at
 **0.2.0** while these guides document and test **0.3.0** — see [SDK status](/sdks/)
 before you install.

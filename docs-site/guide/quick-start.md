@@ -32,8 +32,7 @@ one queue worker per queue (`default`, `realtime`) and the scheduler.
 
 ## 2. Start PostgreSQL 16
 
-PostgreSQL 16 is the engine Core 1.0 targets and the one the release candidate was
-qualified on.
+PostgreSQL 16 is the engine Core 1.0 targets and the one release-candidate testing runs on.
 
 ```bash
 docker network create mozia-net
