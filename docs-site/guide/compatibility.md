@@ -6,15 +6,15 @@ What Core 1.0 targets, what has actually been verified, and what is not implemen
 
 | Engine | Status |
 | --- | --- |
-| **PostgreSQL 16** | **The Core 1.0 target.** Qualification of the release candidate on PostgreSQL 16 is **pending**. |
-| PostgreSQL 18 | Release-candidate testing ran here (full suite, backup and restore, realtime). Not the certification target. |
+| **PostgreSQL 16** | **The Core 1.0 target.** The release candidate passed its qualification here: the full test suite on PHP 8.2 and 8.4, fresh installation, foreign-key upgrade, backup and restore, queue and scheduler, live integration, browser smoke, two-client realtime and the nginx upload limit. |
+| PostgreSQL 18 | Release-candidate testing also ran here (full suite, backup and restore, realtime). Not qualified; `mozia:deployment-check` warns. |
 | MySQL 8.4 | Compatibility test coverage. **Not supported in production.** |
 | MariaDB 10.11 / 11.4 | Compatibility test coverage. **Not supported in production.** |
 
 ## PHP
 
-PHP **8.2 or newer** is required. The Docker image ships 8.3; release-candidate testing ran
-on 8.4. The PHP 8.2 run is pending.
+PHP **8.2 or newer** is required. The Docker image ships 8.3; the release candidate was
+qualified on 8.2 and 8.4. 8.3 is not separately tested.
 
 MySQL and MariaDB are exercised in CI so that a divergence in query semantics is caught
 early. That is regression coverage, **not** production support. Running Mozia on them is
@@ -41,8 +41,8 @@ production.
 
 ## Realtime
 
-**Beta.** Two-client delivery was verified locally on the release candidate (PostgreSQL 18);
-the PostgreSQL 16 run is pending. See [Realtime](/guide/realtime).
+**Beta** (best effort, at most once). Two-client delivery was verified on the release
+candidate on PostgreSQL 18 and on PostgreSQL 16. See [Realtime](/guide/realtime).
 
 ## Self-hosted Core and hosted functionality
 

@@ -94,4 +94,5 @@ before moving it into place, and checks that encrypted data decrypts.
 
 Backup and restore were rehearsed on the release candidate with PostgreSQL 18: identical
 table contents and files after restore, record ACLs intact over HTTP, and 19 failure cases
-behaving as described above. The same rehearsal on PostgreSQL 16 is pending.
+behaving as described above. The same rehearsal passed on PostgreSQL 16 with `pg_dump` and
+`pg_restore` 16.

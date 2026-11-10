@@ -41,5 +41,6 @@ the API and still be excluded here; this page, not the route table, is the contr
 
 ## Platform support
 
-PostgreSQL 16 is the Core 1.0 target; its qualification is **pending**. See
+PostgreSQL 16 is the Core 1.0 target; the release candidate passed its qualification on it
+(PHP 8.2 and 8.4). See
 [Compatibility](/guide/compatibility).

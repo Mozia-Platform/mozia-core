@@ -5,8 +5,9 @@ are listed under [Supported features](/guide/features#excluded-from-core-1-0).
 
 ## Platform
 
-- **PostgreSQL 16 qualification is pending.** Release-candidate testing ran on PostgreSQL
-  18 with PHP 8.4. PHP 8.2 and PostgreSQL 16 runs have not happened yet.
+- **PostgreSQL 16 is the only supported engine.** The release candidate was qualified on
+  PostgreSQL 16 with PHP 8.2 and 8.4. Other PostgreSQL majors work but are not qualified;
+  `mozia:deployment-check` warns on them.
 - **Fresh installations only.** Upgrading an earlier build is possible but not certified.
 - **Shared hosting is not certified.**
 - Apache, and proxies or load balancers in front of Mozia, are untested. The Docker image's

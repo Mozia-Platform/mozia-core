@@ -14,8 +14,7 @@ built from source below. See [SDK status](/sdks/) and [Supported features](/guid
 :::
 
 The steps follow the repository's `docs/GETTING_STARTED.md`, which was executed end to end
-during release-candidate verification (PHP 8.4, PostgreSQL 18). Qualification on
-**PostgreSQL 16**, the intended production engine, is still pending — see
+during release-candidate verification, on **PostgreSQL 16** with PHP 8.2 and 8.4 — see
 [Compatibility](/guide/compatibility).
 
 ## 1. Build the image
@@ -33,7 +32,8 @@ one queue worker per queue (`default`, `realtime`) and the scheduler.
 
 ## 2. Start PostgreSQL 16
 
-PostgreSQL 16 is the engine Core 1.0 targets; its certification is pending.
+PostgreSQL 16 is the engine Core 1.0 targets and the one the release candidate was
+qualified on.
 
 ```bash
 docker network create mozia-net

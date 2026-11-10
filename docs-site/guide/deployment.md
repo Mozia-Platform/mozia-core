@@ -4,8 +4,8 @@
 
 | | |
 | --- | --- |
-| Database | **PostgreSQL 16** — the Core 1.0 target. Qualification is pending; see [Compatibility](/guide/compatibility). |
-| PHP | **8.2 or newer** (`composer.json`: `^8.2`). The Docker image ships 8.3. Release-candidate testing ran on 8.4; 8.2 is pending. |
+| Database | **PostgreSQL 16** — the Core 1.0 target, which the release candidate was qualified on; see [Compatibility](/guide/compatibility). |
+| PHP | **8.2 or newer** (`composer.json`: `^8.2`). The Docker image ships 8.3. The release candidate was qualified on 8.2 and 8.4. |
 | PHP extensions | `pdo_pgsql`, `pgsql`, `mbstring`, `zip`, `intl`, `bcmath`, `pcntl`, `opcache`; `redis` when Redis is the cache or queue |
 | Build tools | Composer 2; Node.js and npm to build the dashboard assets |
 | Installation | **Fresh installations only** for 1.0. Upgrading an earlier build is possible but not certified; see [Operations](/guide/operations#upgrades). |
