@@ -4,12 +4,19 @@ namespace App\Support\Query;
 
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\QueryException;
+use Illuminate\Validation\ValidationException;
 use Modules\Collections\app\Models\Collection;
 use Modules\Records\app\Models\Record;
 
 class RecordQueryBuilder
 {
     protected const ALLOWED_TABLE_COLUMNS = ['id', 'created_at', 'updated_at'];
+
+    /** REL-04C: the two answers to a cursor that cannot be used, under `errors.cursor`. */
+    public const CURSOR_INVALID = 'The cursor is not a valid cursor token.';
+
+    public const CURSOR_MISMATCH = 'The cursor does not match the order of this query.';
 
     /**
      * Build a query from a QueryDTO without executing. Used for EXPLAIN / DevTools.
@@ -27,18 +34,125 @@ class RecordQueryBuilder
      * Build and execute a query from a QueryDTO, returning paginated results.
      * Supports both offset and cursor-based pagination.
      *
-     * @return array{items: \Illuminate\Database\Eloquent\Collection, total: int|null, next_cursor?: string|null, prev_cursor?: string|null}
+     * REL-03: with a read scope the record ACL is part of the WHERE clause, so the count,
+     * the offset window and the rows a cursor is built from are all authorized rows, and
+     * the result says so with `acl_scoped`. Without one the result is the raw match set,
+     * for callers that apply no ACL.
+     *
+     * @return array{items: \Illuminate\Database\Eloquent\Collection, total: int|null, next_cursor?: string|null, prev_cursor?: string|null, acl_scoped?: bool}
      */
-    public function execute(Collection $collection, QueryDTO $query): array
+    public function execute(Collection $collection, QueryDTO $query, ?RecordReadScope $scope = null): array
+    {
+        // REL-04C: the cursor is read before anything runs, so an unusable one is refused
+        // with a 422 rather than costing a count -- or quietly answering page one.
+        $decoded = $this->decodeCursor($query->cursor, $this->primaryOrderField($query->orders));
+
+        if (! self::usesRegex($query->conditions)) {
+            return $this->run($collection, $query, $scope, $decoded);
+        }
+
+        return $this->boundedRegexRead($query->conditions, fn (): array => $this->run($collection, $query, $scope, $decoded));
+    }
+
+    /**
+     * REL-09B: a read carrying `$regex` runs under statement_timeout, scoped to its own
+     * transaction (a savepoint when one is already open), so the limit covers the count and
+     * the page and cannot reach any later statement on the connection. Stored values are
+     * not bounded in size, so this -- not the pattern checks in RecordQueryParser -- is what
+     * bounds the work. PostgreSQL only: Core 1.0 supports no other engine.
+     *
+     * A timeout (57014) and a pattern PostgreSQL rejects (2201B) answer 422 under `where`;
+     * neither carries the SQL.
+     *
+     * @param  array<int, mixed>  $conditions
+     * @param  callable(): array<string, mixed>  $read
+     * @return array<string, mixed>
+     */
+    protected function boundedRegexRead(array $conditions, callable $read): array
+    {
+        $connection = Record::query()->getConnection();
+
+        if ($connection->getDriverName() !== 'pgsql') {
+            return $read();
+        }
+
+        $timeout = max(1, (int) config('mozia.query.regex.timeout_ms', 2000)).'ms';
+
+        try {
+            return $connection->transaction(function () use ($connection, $read, $timeout): array {
+                $previous = $connection->selectOne("select current_setting('statement_timeout') as v")->v;
+                $connection->select("select set_config('statement_timeout', ?, true)", [$timeout]);
+                $result = $read();
+                // Inside an outer transaction RELEASE SAVEPOINT would keep the local setting
+                // until that transaction ends; put it back first.
+                $connection->select("select set_config('statement_timeout', ?, true)", [$previous]);
+
+                return $result;
+            });
+        } catch (QueryException $e) {
+            $message = match ($e->getCode()) {
+                '57014' => 'The $regex query exceeded its time limit. Use a simpler pattern or narrow the filter.',
+                '2201B' => 'Invalid regex pattern for '.(self::regexFieldIn($conditions) ?? 'this field').'.',
+                default => null,
+            };
+
+            if ($message === null) {
+                throw $e;
+            }
+
+            throw ValidationException::withMessages(['where' => [$message]]);
+        }
+    }
+
+    /**
+     * The first data field a `$regex` applies to, anywhere in the conditions.
+     *
+     * @param  array<int, mixed>  $conditions
+     */
+    protected static function regexFieldIn(array $conditions): ?string
+    {
+        foreach ($conditions as $condition) {
+            if (! is_array($condition)) {
+                continue;
+            }
+
+            if (isset($condition['logic'])) {
+                $field = self::regexFieldIn($condition['conditions'] ?? []);
+            } else {
+                $field = ($condition['operator'] ?? null) === Operators::Regex ? (string) $condition['field'] : null;
+            }
+
+            if ($field !== null) {
+                return $field;
+            }
+        }
+
+        return null;
+    }
+
+    /** @param  array<int, mixed>  $conditions */
+    protected static function usesRegex(array $conditions): bool
+    {
+        return self::regexFieldIn($conditions) !== null;
+    }
+
+    /**
+     * @param  array{id: int, field: string, value: mixed}|null  $decoded  from decodeCursor()
+     * @return array<string, mixed>
+     */
+    protected function run(Collection $collection, QueryDTO $query, ?RecordReadScope $scope, ?array $decoded): array
     {
         $builder = Record::query()->where('collection_id', $collection->id);
 
         $this->applyConditions($builder, $query->conditions);
 
+        $scope?->apply($builder);
+        $scoped = $scope !== null ? ['acl_scoped' => true] : [];
+
         $total = $query->includeTotal ? $builder->count() : null;
 
-        if ($query->usesCursor()) {
-            return $this->executeCursorQuery($builder, $query, $total ?? 0, $collection);
+        if ($query->usesKeyset()) {
+            return [...$this->executeCursorQuery($builder, $query, $total, $collection, $decoded), ...$scoped];
         }
 
         $this->applyOrdering($builder, $query->orders, $collection);
@@ -48,36 +162,44 @@ class RecordQueryBuilder
             ->take($query->limit)
             ->get();
 
-        return ['items' => $items, 'total' => $total];
+        return ['items' => $items, 'total' => $total, ...$scoped];
     }
 
     /**
-     * Execute a cursor-based paginated query.
+     * Execute a cursor-based paginated query: a page after a cursor, the page before one,
+     * or -- with no cursor -- the first page.
      *
-     * @return array{items: \Illuminate\Database\Eloquent\Collection, total: int, next_cursor: string|null, prev_cursor: string|null}
+     * REL-04: a `before` page is read nearest-first. It used to keep the forward ORDER BY
+     * and take the first rows that sort before the cursor, which are the first rows of the
+     * whole result: "the page before page 3" was page 1. Now the ORDER BY is reversed, the
+     * nearest limit+1 rows are taken, and the page is put back in display order. The extra
+     * row says whether anything lies further back, so prev_cursor is null at the start.
+     *
+     * @param  array{id: int, field: string, value: mixed}|null  $decoded  from decodeCursor()
+     * @return array{items: \Illuminate\Database\Eloquent\Collection, total: int|null, next_cursor: string|null, prev_cursor: string|null}
      */
-    protected function executeCursorQuery(Builder $builder, QueryDTO $query, int $total, Collection $collection): array
+    protected function executeCursorQuery(Builder $builder, QueryDTO $query, ?int $total, Collection $collection, ?array $decoded): array
     {
         $primaryOrderField = $this->primaryOrderField($query->orders);
-        $decoded = $this->decodeCursor($query->cursor, $primaryOrderField);
         $orderDirection = $this->primaryOrderDirection($query->orders);
 
-        if ($decoded) {
-            $direction = $query->cursorDirection;
+        // Without a usable cursor this is a first page, whichever direction was asked for.
+        $forward = ! $decoded || $query->cursorDirection === 'after';
 
-            $operator = ($direction === 'after')
+        if ($decoded) {
+            $operator = $forward
                 ? ($orderDirection === 'desc' ? '<' : '>')
                 : ($orderDirection === 'desc' ? '>' : '<');
 
             $this->applyCursorConstraint(
                 $builder, $primaryOrderField, $decoded['value'], $decoded['id'], $operator,
-                $collection, $direction === 'after',
+                $collection, $forward,
             );
         }
 
         // applyOrdering appends the id tiebreaker itself, so the ORDER BY here is
-        // identical to the unpaginated one by construction.
-        $this->applyOrdering($builder, $query->orders, $collection);
+        // identical to the unpaginated one by construction -- or its exact reverse.
+        $this->applyOrdering($builder, $query->orders, $collection, reverse: ! $forward);
 
         $items = $builder->take($query->limit + 1)->get();
 
@@ -86,11 +208,20 @@ class RecordQueryBuilder
             $items = $items->slice(0, $query->limit)->values();
         }
 
-        $nextCursor = $hasMore && $items->isNotEmpty()
+        if (! $forward) {
+            $items = $items->reverse()->values();
+        }
+
+        // Forward, more rows ahead is what $hasMore measured and a cursor means something
+        // lies behind. Backward it is the other way round: the cursor's own row lies ahead.
+        $moreAhead = $forward ? $hasMore : true;
+        $moreBehind = $forward ? (bool) $decoded : $hasMore;
+
+        $nextCursor = $moreAhead && $items->isNotEmpty()
             ? $this->encodeCursor($items->last(), $primaryOrderField)
             : null;
 
-        $prevCursor = $decoded && $items->isNotEmpty()
+        $prevCursor = $moreBehind && $items->isNotEmpty()
             ? $this->encodeCursor($items->first(), $primaryOrderField)
             : null;
 
@@ -127,7 +258,26 @@ class RecordQueryBuilder
     }
 
     /**
+     * The position a cursor names, or null when there is no cursor.
+     *
+     * A token is client input. REL-04C: one that cannot name a position in THIS query is
+     * refused with a 422 -- CURSOR_INVALID when it is not a token this API issues,
+     * CURSOR_MISMATCH when it is one but for another order. It used to be ignored, so the
+     * request answered page one and a client that changed `order` mid-walk looped there
+     * without an error; the shapes that reached a cast or a binding answered 500.
+     *
+     * Accepted, as issued: {id, field, value} with `value` null or a scalar (a timestamp
+     * as a parseable string, an id as an integer), and the legacy {id, created_at} on the
+     * default order. A numeric-string id is accepted as the integer it names.
+     *
+     * Not detectable without a different token: a changed sort DIRECTION on the same
+     * field, a changed `where`, or a token from another collection. The token carries none
+     * of those, so it is applied as the position it names -- which only ever bounds a
+     * result the caller is authorized to read.
+     *
      * @return array{id: int, field: string, value: mixed}|null
+     *
+     * @throws ValidationException
      */
     protected function decodeCursor(?string $cursor, string $primaryField): ?array
     {
@@ -136,13 +286,10 @@ class RecordQueryBuilder
         }
 
         $json = base64_decode($cursor, true);
-        if ($json === false) {
-            return null;
-        }
+        $data = $json === false ? null : json_decode($json, true);
 
-        $data = json_decode($json, true);
-        if (! is_array($data) || ! isset($data['id'])) {
-            return null;
+        if (! is_array($data) || ! self::isCursorId($data['id'] ?? null)) {
+            throw self::cursorError(self::CURSOR_INVALID);
         }
 
         // array_key_exists, not isset: a null sort value is a legitimate cursor position
@@ -150,30 +297,60 @@ class RecordQueryBuilder
         // so the token was silently discarded, no keyset constraint was applied, and the
         // next page restarted from the first record -- a walk that never terminated
         // rather than one that stopped early.
-        if (array_key_exists('field', $data) && array_key_exists('value', $data)) {
-            if ($this->normalizeOrderField((string) $data['field']) !== $primaryField) {
-                return null;
+        if (array_key_exists('field', $data)) {
+            if (! is_string($data['field']) || ! array_key_exists('value', $data)) {
+                throw self::cursorError(self::CURSOR_INVALID);
             }
 
-            return [
-                'id' => (int) $data['id'],
-                'field' => $primaryField,
-                // The raw value, exactly as the record held it. Each sort key derives
-                // its own view of it through sortKeyValue(), so normalising here would
-                // throw away what the text key needs on an undeclared field.
-                'value' => $this->normalizeCursorValue($primaryField, $data['value']),
-            ];
+            $field = $this->normalizeOrderField($data['field']);
+            $raw = $data['value'];
+        } elseif (array_key_exists('created_at', $data)) {
+            $field = 'created_at';
+            $raw = $data['created_at'];
+        } else {
+            throw self::cursorError(self::CURSOR_INVALID);
         }
 
-        if ($primaryField === 'created_at' && isset($data['created_at'])) {
-            return [
-                'id' => (int) $data['id'],
-                'field' => 'created_at',
-                'value' => $this->normalizeCursorValue('created_at', $data['created_at']),
-            ];
+        if ($field !== $primaryField) {
+            throw self::cursorError(self::CURSOR_MISMATCH);
         }
 
-        return null;
+        if ($raw !== null && ! is_scalar($raw)) {
+            throw self::cursorError(self::CURSOR_INVALID);
+        }
+
+        if ($field === 'id' && ! self::isCursorId($raw)) {
+            throw self::cursorError(self::CURSOR_INVALID);
+        }
+
+        if (in_array($field, ['created_at', 'updated_at'], true) && ! is_string($raw)) {
+            throw self::cursorError(self::CURSOR_INVALID);
+        }
+
+        $value = $this->normalizeCursorValue($field, $field === 'id' ? (int) $raw : $raw);
+
+        if ($value === false) {
+            throw self::cursorError(self::CURSOR_INVALID);
+        }
+
+        return [
+            'id' => (int) $data['id'],
+            'field' => $field,
+            // The raw value, exactly as the record held it. Each sort key derives its own
+            // view of it through sortKeyValue(), so normalising here would throw away what
+            // the text key needs on an undeclared field.
+            'value' => $value,
+        ];
+    }
+
+    protected static function isCursorId(mixed $id): bool
+    {
+        return is_int($id) || (is_string($id) && $id !== '' && ctype_digit($id));
+    }
+
+    protected static function cursorError(string $message): ValidationException
+    {
+        return ValidationException::withMessages(['cursor' => [$message]]);
     }
 
     protected function encodeCursor(Record $record, string $primaryField): string
@@ -269,7 +446,11 @@ class RecordQueryBuilder
             Operators::In => $builder->whereIn($column, (array) $value),
             Operators::Nin => $builder->whereNotIn($column, (array) $value),
             Operators::Exists => $value ? $builder->whereNotNull($column) : $builder->whereNull($column),
-            Operators::Regex => $builder->where($column, 'REGEXP', $value),
+            // C7.2: RecordQueryParser refuses this; a caller that builds a QueryDTO itself
+            // gets the same refusal instead of `REGEXP` reaching PostgreSQL as a 42601.
+            Operators::Regex => throw ValidationException::withMessages([
+                'where' => ["\$regex is not supported on {$column}. It applies to record data fields only."],
+            ]),
         };
     }
 
@@ -291,14 +472,15 @@ class RecordQueryBuilder
             : $this->jsonExtract($field);
         $nullCheck = $this->jsonNullCheck($field);
         $missingCheck = $this->jsonKeyMissingCheck($field);
+        $rangeExpr = $this->rangeExpression($field, $extract, $value, $useNumeric);
 
         match ($operator) {
             Operators::Eq => $this->applyEqCondition($builder, $field, $value),
             Operators::Ne => $this->applyNotEqualCondition($builder, $field, $value, $nullCheck),
-            Operators::Gt => $builder->whereRaw("{$extract} > ?", [$value]),
-            Operators::Gte => $builder->whereRaw("{$extract} >= ?", [$value]),
-            Operators::Lt => $builder->whereRaw("{$extract} < ?", [$value]),
-            Operators::Lte => $builder->whereRaw("{$extract} <= ?", [$value]),
+            Operators::Gt => $builder->whereRaw("{$rangeExpr} > ?", [$value]),
+            Operators::Gte => $builder->whereRaw("{$rangeExpr} >= ?", [$value]),
+            Operators::Lt => $builder->whereRaw("{$rangeExpr} < ?", [$value]),
+            Operators::Lte => $builder->whereRaw("{$rangeExpr} <= ?", [$value]),
             Operators::In => $this->applyInCondition($builder, $field, (array) $value),
             Operators::Nin => $this->applyNotInCondition($builder, $field, (array) $value, $nullCheck),
             Operators::Exists => $value
@@ -306,6 +488,39 @@ class RecordQueryBuilder
                 : $builder->whereRaw($missingCheck),
             Operators::Regex => $this->applyRegexCondition($builder, $extract, $value),
         };
+    }
+
+    /**
+     * FIX-QUERY-STRING-RANGE-01: a string range operand compares stored STRINGS only.
+     *
+     * The range operators read the raw text extraction, so a STRING operand was compared
+     * against the rendered text of whatever was stored -- including arrays and objects.
+     * Issue #22 item D1, measured on PostgreSQL 16:
+     *
+     *   {"v": {"$lt": "9"}}  ->  arr, obj, num10, str10
+     *
+     * `arr` is [1,2] and `obj` is {"a":1}. There is no reading of any contract under which
+     * an array is less than the string "9"; their JSON rendering was simply being compared
+     * lexically. A numeric operand was already guarded by FIX-NUMERIC-01a's expression; a
+     * string operand had no guard at all.
+     *
+     * The guard is jsonStringExpression(), the same discrimination $eq has used since
+     * FIX-QUERY-OPERATORS-01, so there is no second mechanism to keep in step.
+     *
+     * Lexical ordering between strings is deliberately UNCHANGED. "10" < "9" still holds,
+     * because these are strings and that is what comparing strings means. Whether that is
+     * the ordering Mozia wants is issue #22 item D2 -- a contract decision, separate from
+     * this correction, and not answered here. Nothing becomes a numeric range.
+     *
+     * $regex keeps using $extract and is untouched; its own type eligibility is item C.
+     */
+    protected function rangeExpression(string $field, string $extract, mixed $value, bool $useNumeric): string
+    {
+        if ($useNumeric) {
+            return $extract;
+        }
+
+        return is_string($value) ? $this->jsonStringExpression($field) : $extract;
     }
 
     /**
@@ -660,17 +875,19 @@ class RecordQueryBuilder
 
     /**
      * @param  array<int, array{field: string, direction: 'asc'|'desc'}>  $orders
+     * @param  bool  $reverse  the exact reverse of the order, for reading a page backwards
      */
-    protected function applyOrdering(Builder $builder, array $orders, Collection $collection): void
+    protected function applyOrdering(Builder $builder, array $orders, Collection $collection, bool $reverse = false): void
     {
+        $flip = fn (string $direction): string => $reverse ? ($direction === 'asc' ? 'desc' : 'asc') : $direction;
+
         if (empty($orders)) {
-            // Left exactly as it was, deliberately. Adding an id tiebreaker here flips
-            // the order of records sharing a created_at second, which four existing
-            // filtering tests depend on, and the default listing is not what this change
-            // is about. The non-cursor default page and a cursor page therefore still
-            // disagree about created_at ties -- a pre-existing gap, reported rather than
-            // quietly changed here.
-            $builder->latest();
+            // REL-04 (#13): newest first, then the id. created_at has one-second
+            // precision, so records written in the same second used to come back in
+            // whatever order the engine chose, while the cursor comparator assumed
+            // (created_at, id) -- a default walk could skip or repeat them. The id now
+            // breaks the tie the same way here and in the comparator.
+            $builder->orderBy('created_at', $flip('desc'))->orderBy('id', $flip('desc'));
 
             return;
         }
@@ -679,7 +896,7 @@ class RecordQueryBuilder
 
         foreach ($orders as $order) {
             $field = $this->normalizeOrderField($order['field']);
-            $direction = $order['direction'];
+            $direction = $flip($order['direction']);
 
             if (in_array($field, self::ALLOWED_TABLE_COLUMNS, true)) {
                 $builder->orderBy($field, $direction);
@@ -697,8 +914,11 @@ class RecordQueryBuilder
             // form: false sorts before true everywhere, so present values come first
             // whichever way the real sort key runs, which is what pins the missing group
             // behind the data instead of flipping with it.
+            //
+            // Reversed, the missing group comes first instead: a backwards read starts
+            // from the end of the order, and the end of the order is that group.
             foreach ($this->sortKeys($field, $collection) as $key) {
-                $builder->orderByRaw("({$key['expr']} IS NULL) ASC");
+                $builder->orderByRaw("({$key['expr']} IS NULL) ".($reverse ? 'DESC' : 'ASC'));
                 $builder->orderByRaw("{$key['expr']} {$direction}");
             }
         }
@@ -713,7 +933,7 @@ class RecordQueryBuilder
         // walk that reported no error. Ties need a total order on every path, or the
         // comparator has nothing stable to compare against.
         if (! $sortsOnId) {
-            $builder->orderBy('id', $this->primaryOrderDirection($orders));
+            $builder->orderBy('id', $flip($this->primaryOrderDirection($orders)));
         }
     }
 
@@ -932,12 +1152,21 @@ class RecordQueryBuilder
         };
     }
 
+    /**
+     * The cursor's value as the comparator needs it, or false when a timestamp cannot be
+     * read -- decodeCursor() then refuses the token rather than answering 500.
+     */
     protected function normalizeCursorValue(string $field, mixed $value): mixed
     {
-        return match ($field) {
-            'created_at', 'updated_at' => Carbon::parse((string) $value)->format('Y-m-d H:i:s'),
-            default => $value,
-        };
+        if (! in_array($field, ['created_at', 'updated_at'], true)) {
+            return $value;
+        }
+
+        try {
+            return Carbon::parse((string) $value)->format('Y-m-d H:i:s');
+        } catch (\Carbon\Exceptions\InvalidFormatException) {
+            return false;
+        }
     }
 
     protected function cursorValueFromRecord(Record $record, string $primaryField): mixed

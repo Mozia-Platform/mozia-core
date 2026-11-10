@@ -1,6 +1,7 @@
 <?php
 
 use App\Exceptions\CloudCode\CloudCodeDisabledException;
+use App\Exceptions\Push\PushUnavailableException;
 use App\Http\Middleware\AddRequestId;
 use App\Http\Middleware\AuthenticateWithMoziaKey;
 use App\Http\Middleware\EnforceQuota;
@@ -26,6 +27,10 @@ return Application::configure(basePath: dirname(__DIR__))
         channels: __DIR__.'/../routes/channels.php',
         health: '/up',
     )
+    // Listeners are registered explicitly in AppServiceProvider::configureEvents().
+    // Discovery registered everything in app/Listeners a second time, so each record
+    // write stored two version rows (REL-14 G11).
+    ->withEvents(discover: false)
     ->withMiddleware(function (Middleware $middleware): void {
         // Trusted proxies are configured in config/trustedproxy.php, NOT here: this
         // closure runs when the HTTP kernel is resolved, before .env is loaded, so an
@@ -86,13 +91,40 @@ return Application::configure(basePath: dirname(__DIR__))
             }
         });
 
+        // REL-06: an unavailable feature answers with its documented code on every API
+        // request, not only on one that sent `Accept: application/json` -- otherwise a plain
+        // curl got the framework's 500 for the same refusal.
         $exceptions->render(function (CloudCodeDisabledException $e, Request $request) {
-            if ($request->expectsJson()) {
+            if ($request->expectsJson() || $request->is('api/*')) {
                 return response()->json([
                     'success' => false,
                     'message' => CloudCodeDisabledException::MESSAGE,
                     'code' => CloudCodeDisabledException::ERROR_CODE,
                 ], 503);
+            }
+        });
+
+        // REL-09B: a body over PHP's post_max_size. The supported upload is 50 MB
+        // (UploadFileRequest); post_max_size sits above it to leave room for multipart
+        // framing, so this only answers bodies no supported request sends. Same JSON shape
+        // and code as the image's nginx answers above client_max_body_size.
+        $exceptions->render(function (\Illuminate\Http\Exceptions\PostTooLargeException $e, Request $request) {
+            if ($request->expectsJson() || $request->is('api/*')) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Request body too large. Maximum upload: 50 MB.',
+                    'code' => 'PAYLOAD_TOO_LARGE',
+                ], 413);
+            }
+        });
+
+        $exceptions->render(function (PushUnavailableException $e, Request $request) {
+            if ($request->expectsJson() || $request->is('api/*')) {
+                return response()->json([
+                    'success' => false,
+                    'message' => PushUnavailableException::MESSAGE,
+                    'code' => PushUnavailableException::ERROR_CODE,
+                ], 501);
             }
         });
 

@@ -1,0 +1,65 @@
+# Upgrades and their limits
+
+## What Core 1.0 supports
+
+**Core 1.0 is qualified for fresh installations.** Upgrading an installation of a pre-1.0
+build (alpha or release candidate) to 1.0 is **possible** with the procedure below. It
+has been rehearsed on disposable PostgreSQL 18 databases, but it is **not certified**: it
+has not run on PostgreSQL 16, and pre-1.0 data can hold states 1.0 refuses, such as
+orphaned records. Whether 1.0 also commits to supporting such upgrades is an owner
+decision (D-01). Until it is made, treat an upgrade as a migration project with a tested
+backup, not a routine deploy.
+
+Downgrades are not supported. Restore the backup taken before the upgrade instead.
+
+## Procedure
+
+1. Read the release notes for migrations that take locks (below).
+2. `php artisan down`, stop or pause the workers, then `php artisan mozia:backup …` and
+   `mozia:backup-verify` ([BACKUP_RESTORE.md](BACKUP_RESTORE.md)). Copy the backup off the
+   host.
+3. Deploy the new code. Then:
+   - `php artisan migrate --force`;
+   - `php artisan queue:restart`;
+   - `php artisan mozia:deployment-check`;
+   - `php artisan up`.
+4. If `migrate` refuses, nothing it refused has been applied. Read its message, and do not
+   bring the installation up on a half-migrated schema: either resolve the issue and run
+   `migrate` again, or restore the step-2 backup into a new empty database.
+
+## Migrations with operational impact
+
+### `2026_11_09_000001` — records foreign keys (REL-07A)
+
+The migration restores the keys PostgreSQL lost when `records` was partitioned:
+`app_id`→apps, `(collection_id, app_id)`→collections, and `created_by`→app_users.
+
+- **It refuses over existing orphans and changes nothing.** That covers records whose
+  collection was deleted while the keys were missing, or that name another app's
+  collection. `php artisan mozia:records-orphans` lists their ids. Decide per group, after a
+  backup, whether to delete those records or move them into an existing collection of the
+  same app; apply that yourself, and run `migrate` again. Nothing deletes them
+  automatically.
+- **Locking:** adding each key validates all of `records` under a lock that blocks writes
+  (SHARE ROW EXCLUSIVE). In the REL-08 rehearsal, on PostgreSQL 18 with a local SSD:
+  - 600,010 records (311 MB) took **0.69 s**;
+  - the whole `migrate` took 1.38 s;
+  - one unique key was also added on `collections`.
+  
+  Time grows roughly with table size and disk speed. Rehearse on a copy of production-sized
+  data to size the window, and run it with writes stopped.
+- After the upgrade, deleting a collection deletes its records in the database (`ON DELETE
+  CASCADE`, as originally declared). Record version history is kept.
+
+### Partitioning
+
+`records` is LIST-partitioned by collection. In 1.0 every record is in `records_default`:
+per-collection partitions are not created (see [PARTITIONS.md](PARTITIONS.md)). No
+partition maintenance is needed for an upgrade.
+
+## Restoring an older backup into newer code
+
+`mozia:restore` accepts a backup whose schema is older than the code. It reports how many
+migrations are newer, and you run `php artisan migrate`. That is the upgrade path above,
+applied to a restored copy, and the same refusals apply. A backup from **newer** code is
+refused.

@@ -22,7 +22,8 @@ test('plugin manager lists all loaded plugins', function () {
     expect($plugins)->toHaveKey('search');
     expect($plugins)->toHaveKey('rate-limit');
     expect($plugins)->toHaveKey('analytics');
-    expect($plugins)->toHaveKey('payments');
+    // REL-06: Payments is opt-in (MOZIA_PAYMENTS_ENABLED) and not loaded by default.
+    expect($plugins)->not->toHaveKey('payments');
 });
 
 test('search plugin endpoint returns results', function () {

@@ -115,10 +115,13 @@ test('a cursor crafted for a hidden field cannot be replayed without an order', 
 
     $seed = base64_encode(json_encode(['id' => 0, 'field' => 'salary', 'value' => '']));
 
-    $res = $this->getJson(data01Url($app, $collection)."?limit=1&cursor={$seed}", $headers)->assertOk();
+    // REL-04C: a token for another order field is refused (422) instead of being ignored,
+    // so the replay now ends at validation. Whatever the status, no part of the response --
+    // body or token -- may carry the hidden field or its values.
+    $res = $this->getJson(data01Url($app, $collection)."?limit=1&cursor={$seed}", $headers)->assertStatus(422);
 
     $cursor = $res->json('meta.next_cursor') ?? $res->json('next_cursor');
-    $decoded = $cursor !== null ? base64_decode($cursor) : '';
+    $decoded = ($cursor !== null ? base64_decode($cursor) : '').$res->getContent();
 
     expect($decoded)->not->toContain('AAA')
         ->and($decoded)->not->toContain('SECRET-42')

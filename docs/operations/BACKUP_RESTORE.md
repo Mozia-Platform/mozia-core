@@ -1,0 +1,168 @@
+# Backup and restore (Core 1.0)
+
+A Mozia installation is three things, and a backup needs all three:
+
+| Part | Where | Backed up by |
+|---|---|---|
+| PostgreSQL database | `DB_*` | `php artisan mozia:backup` (`pg_dump`, custom format) |
+| Uploaded files | the `local` and `public` disks (`storage/app/private`, `storage/app/public`), or S3-compatible storage | `mozia:backup` for local disks; your provider for S3 |
+| `APP_KEY` | `.env` | **you**, in a separate secrets backup (below) |
+
+`.env` holds credentials and is **not** part of a backup archive. Keep a copy of the
+non-secret settings with your infrastructure configuration, and the secrets in the secrets
+backup.
+
+## Back up
+
+```bash
+php artisan down                              # stop writes: see "Consistency"
+php artisan mozia:backup /var/backups/mozia   # creates /var/backups/mozia/mozia-backup-<UTC time>/
+php artisan up
+php artisan mozia:backup-verify /var/backups/mozia/mozia-backup-<UTC time>
+```
+
+A backup directory (mode 0700) contains:
+
+| File | Content |
+|---|---|
+| `manifest.json` | format, creation time, consistency mode, code commit and `composer.lock` hash, PHP and PostgreSQL versions, the schema's migration list, the `APP_KEY` fingerprint, file counts, and the size and sha256 of every artifact |
+| `database.dump` | `pg_dump --format=custom --no-owner --no-privileges` |
+| `files-local.tar.gz`, `files-public.tar.gz` | each local disk's root |
+| `files.sha256` | the sha256 of every object a `files` row references |
+| `SHA256SUMS` | the artifact checksums, for `shasum -a 256 -c SHA256SUMS` |
+
+- The PostgreSQL client tools must be the same major version as the server, or newer. Set
+  `MOZIA_PG_BIN_DIR` if they are not on `PATH`. Credentials are passed to `pg_dump` through
+  its environment, never on its command line.
+- Files on S3-compatible storage are **not** copied. `mozia:backup` refuses to run while any
+  file row points at a non-local disk, unless you pass `--external-object-storage` to
+  record that those objects are backed up by your provider (bucket versioning, replication
+  or a sync). A database backup without its files is incomplete.
+- If a `files` row references an object that is not on disk, the backup is written for
+  inspection but marked **incomplete** (exit 1), and `mozia:restore` refuses it.
+
+### Consistency
+
+The database and the files are **not** captured as one atomic snapshot.
+
+- **Database:** `mozia:backup` exports a PostgreSQL snapshot and runs `pg_dump --snapshot`
+  on it, so the dump is one consistent point in time. The list of objects that must be in
+  the backup (`files.sha256`) is read inside **the same snapshot**, so it matches the dump
+  exactly.
+- **Files:** archived after the snapshot. With writes stopped (`php artisan down`, the
+  default requirement) nothing changes in between.
+- **`--online`** (no maintenance mode):
+  - An object uploaded after the snapshot is archived but referenced by nothing; it is
+    harmless.
+  - An object deleted after the snapshot is missing, and the backup is marked incomplete
+    rather than silently wrong.
+  - Maintenance mode stops HTTP requests only. Queued jobs still run, so stop or pause the
+    workers (`php artisan queue:pause`, or stop the supervisor programs) for a fully
+    quiescent backup.
+
+### Scheduling
+
+Run it from cron at a quiet hour, with the maintenance window it needs. Keep
+`mozia:backup-verify` in the same job, and alert on a non-zero exit. Backups contain user
+data and request logs (IP addresses), so retain them for **no longer than your data
+retention policy allows**: pruned rows live on in every older backup
+([RETENTION.md](RETENTION.md)).
+
+## The `APP_KEY` and its fingerprint
+
+`APP_KEY` encrypts plugin secret settings, Fortify two-factor secrets and recovery codes,
+and sessions and cookies. **A database restored under a different key cannot read any of
+them**, and nothing can recover that data without the original key.
+
+- The backup records only a **fingerprint**: an HMAC-SHA256 of the key under a fixed
+  label, truncated to 96 bits, for example `sha256:c8315f10ad736b093ba3659f`. It reveals
+  nothing about the key, and it identifies a mismatch.
+  - `mozia:restore` refuses to run under a different key, or with no key.
+  - `mozia:deployment-check` reports `encryption: FAIL` when stored secrets do not decrypt.
+    That catches a manual `pg_restore` under the wrong key too.
+- The fingerprint **cannot** stand in for the key. Keep the key in a **separate,
+  access-controlled secrets backup**, such as a password manager vault or your cloud
+  secret manager, recorded with the installation name, the fingerprint and the date.
+  Never put it in the backup directory, in a ticket, or in a chat.
+- **Rotation:** put the old key in `APP_PREVIOUS_KEYS` so existing data still decrypts.
+  Take a new backup afterwards: its fingerprint is the new key's.
+
+### Off-device copies (owner action)
+
+`mozia:backup` writes to local disk. To protect against losing the host, copy each verified
+backup off the device, encrypted, and keep the key separately:
+
+1. `php artisan mozia:backup-verify <dir>` must pass.
+2. Archive and encrypt it with a passphrase or key that is **not** `APP_KEY`, for example
+   `tar -C <parent> -cf - <dir> | age -r <recipient> > mozia-backup-<time>.tar.age`, or
+   `gpg --symmetric --cipher-algo AES256`.
+3. Upload it to storage under your control, in another location or account.
+4. Store the decryption key in your secrets manager, next to the `APP_KEY` entry. Losing
+   either makes the copy useless.
+5. Rehearse a restore from the off-device copy at least once per release.
+
+## Restore
+
+Restore **into a new, empty environment**: an empty PostgreSQL database, empty storage
+directories, and the same Mozia version or a newer one. Never restore over an installation
+in use.
+
+```bash
+# in the target installation, whose .env names the EMPTY database and has the ORIGINAL APP_KEY
+php artisan mozia:restore /path/to/mozia-backup-<time>      # asks for confirmation; --yes to skip
+php artisan migrate --force                                  # only if it reports newer migrations
+php artisan mozia:deployment-check
+```
+
+`mozia:restore` decides everything that could stop it **before writing anything**:
+
+1. The manifest and every artifact checksum are verified, and `pg_restore --list` reads the
+   archive.
+2. The `APP_KEY` fingerprint matches.
+3. The code knows every migration in the backup. A backup from a **newer** Mozia is
+   refused; an older one is fine, and you run `migrate` afterwards.
+4. The target database has no tables, and the target disks have no files.
+
+It then:
+- unpacks the files into staging directories and checks every object's sha256;
+- restores the database in **one transaction** (`pg_restore --single-transaction
+  --exit-on-error`);
+- moves the files into place;
+- verifies that every file row has its object with the recorded checksum, and that the
+  encrypted data decrypts;
+- writes `storage/mozia-restore.json`.
+
+Exit 0 means all of that passed; anything else is a failure.
+
+## When a restore fails
+
+| Message begins | State | What to do |
+|---|---|---|
+| `Backup directory not found`, `manifest.json is missing`, `does not match its checksum`, `is missing from the backup`, `marked incomplete`, `pg_restore --list failed` | nothing written | Use another backup, or the off-device copy. Never edit a manifest to make a backup pass. |
+| `APP_KEY is not set` / `does not match the backup` | nothing written | Put the original key in `.env` from the secrets backup. If it is lost, the encrypted data is lost: see below. |
+| `newer schema than this code knows` | nothing written | Install the Mozia version the backup came from (`code.commit` in the manifest). |
+| `target database is not empty` / `already contains files` | nothing written | Create a new empty database, or empty storage. `mozia:restore` never deletes anything. |
+| `File restore check FAILED` | database untouched; staging removed | The archive does not match its file list: use another backup. |
+| `Database restore FAILED and was rolled back` (for example `permission denied for schema public`) | target database still empty | Fix the database role (it needs `CREATE` on schema `public`), then run again. |
+| `RESTORE INCOMPLETE: … could not be moved into …` | database restored; files verified in `<disk>.mozia-restore-staging` | Move the staged files into the disk root yourself, then run `mozia:deployment-check`. |
+| `RESTORE INCOMPLETE: … cannot be decrypted` | database and files restored | Wrong key despite a matching fingerprint should not happen: stop and investigate. Do not start the application. |
+| Process killed during `pg_restore` | database empty (one transaction); a staging directory may remain | Run `mozia:restore` again; it reuses the target. |
+
+**Lost `APP_KEY`:** the database and files restore, but plugin secret settings and
+two-factor enrolments do not. Generate a new key and restore under it as a deliberate
+decision; this needs a supervised manual `pg_restore`, because `mozia:restore` refuses.
+Then re-enter each plugin's secrets, and have users re-enrol two-factor authentication.
+`mozia:deployment-check` reports the unreadable values until that is done.
+
+## Rehearsal evidence
+
+REL-08 rehearsed this on disposable PostgreSQL 18 databases, which is not the supported 16:
+- A full fixture was restored into a separate environment with identical per-table digests
+  and files.
+- App isolation and record ACLs were checked over HTTP.
+- Encrypted data was readable with the right key and refused under a wrong one.
+- 19 failure cases were exercised, including a `kill -9` during `pg_restore`.
+
+The evidence is in `release-readiness-01/evidence/rel08/`.
+[BACKUP_RESTORE_REHEARSAL.md](BACKUP_RESTORE_REHEARSAL.md) is the older,
+**destructive**, Docker-staging-only script; it is not the Core 1.0 procedure.

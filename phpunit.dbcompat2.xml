@@ -44,6 +44,13 @@
             <file>tests/Feature/TypedOperatorsTest.php</file>
             <file>tests/Feature/JsonNullSemanticsTest.php</file>
             <file>tests/Feature/NullMembershipTest.php</file>
+            <file>tests/Feature/QuerySecurityParityTest.php</file>
+            <file>tests/Feature/StringRangeTest.php</file>
+            <file>tests/Feature/RecordAclQuerySecurityTest.php</file>
+            <file>tests/Feature/RecordAuthorizationRevocationTest.php</file>
+            <file>tests/Feature/RecordCursorPaginationTest.php</file>
+            <file>tests/Feature/QueryContractHardeningTest.php</file>
+            <file>tests/Feature/RecordsReferentialIntegrityTest.php</file>
         </testsuite>
     </testsuites>
     <php>

@@ -49,13 +49,15 @@ class PaymentsController extends Controller
             'metadata' => ['sometimes', 'array'],
         ]);
 
-        $secretKey = $plugin->config['stripe_secret_key'] ?? null;
-        if (! $secretKey) {
-            return $this->errorResponse('Stripe secret key not configured.', status: 500);
+        // REL-06: an unavailable integration is a 501/503 with a code, not a 500. The
+        // operator-facing cause (which package or key) goes to mozia:deployment-check.
+        if (! class_exists(\Stripe\Stripe::class)) {
+            return $this->errorResponse('Payments are not available on this server.', status: 501, code: 'PAYMENTS_UNAVAILABLE');
         }
 
-        if (! class_exists(\Stripe\Stripe::class)) {
-            return $this->errorResponse('Stripe PHP SDK not installed. Run: composer require stripe/stripe-php', status: 500);
+        $secretKey = $plugin->config['stripe_secret_key'] ?? null;
+        if (! $secretKey) {
+            return $this->errorResponse('Payments are not configured for this app.', status: 503, code: 'PAYMENTS_NOT_CONFIGURED');
         }
 
         try {

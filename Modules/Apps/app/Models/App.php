@@ -11,7 +11,6 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
-use Illuminate\Support\Facades\Cache;
 use Modules\Analytics\app\Models\Analytic;
 use Modules\APIKeys\app\Models\ApiKey;
 use Modules\Collections\app\Models\Collection;
@@ -29,6 +28,21 @@ class App extends Model
         'owner_id',
         'description',
     ];
+
+    /**
+     * Role lookups made through this instance, by user id and by slug.
+     *
+     * REL-04: these used to live in Cache::memo(), which writes through to the shared
+     * store, so a membership change or a role edit kept granting for up to 60 / 300
+     * seconds after it was committed. Held on the instance instead, they last as long as
+     * the request that resolved the app and no longer.
+     *
+     * @var array<int, string|null>
+     */
+    protected array $roleSlugsByUser = [];
+
+    /** @var array<string, AppRole|null> */
+    protected array $rolesBySlug = [];
 
     /**
      * Get the factory for the model.
@@ -156,7 +170,7 @@ class App extends Model
     }
 
     /**
-     * Get the role slug for a user on this app (cached per request).
+     * Get the role slug for a user on this app (memoized on this instance).
      */
     public function getUserRoleSlug(User $user): ?string
     {
@@ -164,17 +178,17 @@ class App extends Model
             return 'admin';
         }
 
-        return Cache::memo()->remember(
-            "mozia:app:{$this->id}:user:{$user->id}:role_slug",
-            60,
-            fn () => $this->users()
+        if (! array_key_exists($user->id, $this->roleSlugsByUser)) {
+            $this->roleSlugsByUser[$user->id] = $this->users()
                 ->where('user_id', $user->id)
-                ->first()?->pivot?->role,
-        );
+                ->first()?->pivot?->role;
+        }
+
+        return $this->roleSlugsByUser[$user->id];
     }
 
     /**
-     * Get the AppRole model for a user on this app (cached per request).
+     * Get the AppRole model for a user on this app (memoized on this instance).
      */
     public function getUserRole(User $user): ?AppRole
     {
@@ -184,11 +198,11 @@ class App extends Model
             return null;
         }
 
-        return Cache::memo()->remember(
-            "mozia:app:{$this->id}:role:{$slug}",
-            300,
-            fn () => $this->roles()->where('slug', $slug)->first(),
-        );
+        if (! array_key_exists($slug, $this->rolesBySlug)) {
+            $this->rolesBySlug[$slug] = $this->roles()->where('slug', $slug)->first();
+        }
+
+        return $this->rolesBySlug[$slug];
     }
 
     /**
@@ -259,21 +273,12 @@ class App extends Model
     }
 
     /**
-     * Flush cached role/permission data for this app.
+     * Forget the role lookups this instance has made, for a caller that changes a
+     * membership or a role and then asks again within the same request.
      */
     public function flushPermissionCache(): void
     {
-        // Memo cache is per-request, so we clear the longer-lived keys
-        foreach ($this->users as $user) {
-            Cache::forget("mozia:app:{$this->id}:user:{$user->id}:role_slug");
-        }
-
-        if ($this->owner) {
-            Cache::forget("mozia:app:{$this->id}:user:{$this->owner_id}:role_slug");
-        }
-
-        foreach ($this->roles as $role) {
-            Cache::forget("mozia:app:{$this->id}:role:{$role->slug}");
-        }
+        $this->roleSlugsByUser = [];
+        $this->rolesBySlug = [];
     }
 }

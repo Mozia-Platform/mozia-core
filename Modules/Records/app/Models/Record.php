@@ -9,7 +9,6 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Arr;
-use Illuminate\Support\Facades\Cache;
 use Modules\Apps\app\Models\App;
 use Modules\Apps\app\Models\AppUser;
 use Modules\Collections\app\Models\Collection;
@@ -41,20 +40,6 @@ class Record extends Model
             'data' => 'array',
             'acl' => 'array',
         ];
-    }
-
-    /**
-     * Boot the model and register cache invalidation.
-     */
-    protected static function booted(): void
-    {
-        static::saved(function (Record $record): void {
-            $record->flushAclCache();
-        });
-
-        static::deleted(function (Record $record): void {
-            $record->flushAclCache();
-        });
     }
 
     /**
@@ -277,7 +262,14 @@ class Record extends Model
     }
 
     /**
-     * Check if a user can read this record based on ACL (cached).
+     * Check if a user can read this record based on ACL.
+     *
+     * Not cached (REL-04). The answer used to be kept in Cache::memo() for 60 seconds
+     * under a key naming neither the app nor the user's role; memo() writes through to
+     * the shared store and nothing ever invalidated the key, so a revoked user kept
+     * reading for up to a minute and an answer given under one app was reused under
+     * another. A decision now reads the record's current ACL and the user's current role
+     * on every call.
      *
      * ACL format. A principal is named by the key for its own id space —
      * `app_users` is app_users.id, `dashboard_users` is users.id. The two sequences
@@ -298,15 +290,11 @@ class Record extends Model
             return true;
         }
 
-        return Cache::memo()->remember(
-            "mozia:record:{$this->id}:acl:read:{$user->id}",
-            60,
-            fn () => $this->resolveReadAccess($user, $app),
-        );
+        return $this->resolveReadAccess($user, $app);
     }
 
     /**
-     * Check if a user can write this record based on ACL (cached).
+     * Check if a user can write this record based on ACL. Not cached; see canUserRead().
      */
     public function canUserWrite(User $user, ?App $app = null): bool
     {
@@ -314,11 +302,7 @@ class Record extends Model
             return true;
         }
 
-        return Cache::memo()->remember(
-            "mozia:record:{$this->id}:acl:write:{$user->id}",
-            60,
-            fn () => $this->resolveWriteAccess($user, $app),
-        );
+        return $this->resolveWriteAccess($user, $app);
     }
 
     /**
@@ -484,17 +468,7 @@ class Record extends Model
     }
 
     /**
-     * Flush cached ACL checks for this record.
-     */
-    public function flushAclCache(): void
-    {
-        // Memo cache is per-request, so we flush pattern-based keys
-        // For database cache, we'd need to track which users accessed this record
-        // For now, memo cache handles per-request dedup automatically
-    }
-
-    /**
-     * Resolve read access without cache.
+     * Resolve read access.
      */
     protected function resolveReadAccess(User $user, ?App $app): bool
     {
@@ -533,7 +507,7 @@ class Record extends Model
     }
 
     /**
-     * Resolve write access without cache.
+     * Resolve write access.
      */
     protected function resolveWriteAccess(User $user, ?App $app): bool
     {

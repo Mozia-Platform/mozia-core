@@ -49,7 +49,10 @@ class RealtimeQueryMatcher
             }
 
             foreach ($fields as $restrictedField) {
-                if ($field === $restrictedField || str_starts_with($field, $restrictedField.'.')) {
+                // The field, anything beneath it, or a parent that contains it (REL-04C).
+                if ($field === $restrictedField
+                    || str_starts_with($field, $restrictedField.'.')
+                    || str_starts_with($restrictedField, $field.'.')) {
                     return true;
                 }
             }

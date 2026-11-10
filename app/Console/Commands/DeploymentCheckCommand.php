@@ -2,8 +2,14 @@
 
 namespace App\Console\Commands;
 
+use App\Models\CloudHook;
+use App\Models\User;
 use App\Support\Realtime\RealtimeAvailability;
+use App\Support\Retention\RetentionPruner;
+use App\Support\Security\EncryptedDataProbe;
 use Illuminate\Console\Command;
+use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Encryption\Encrypter;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
@@ -21,13 +27,18 @@ use Throwable;
  * This prints the state of each one and exits non-zero when a *claimed* capability
  * cannot be served. Run it after deploying, and in CI against a production-shaped
  * install.
+ *
+ * REL-06 adds the settings that make a deployment unsafe rather than incapable -- debug
+ * mode, the application key, sample accounts, open registration, the database version --
+ * and the features Core 1.0 does not serve. Each row carries a severity; only `critical`
+ * fails the command, and an excluded feature is never critical merely for being absent.
  */
 class DeploymentCheckCommand extends Command
 {
     protected $signature = 'mozia:deployment-check
                             {--json : Machine-readable output}';
 
-    protected $description = 'Report which Mozia capabilities this deployment can serve, and fail if a claimed one cannot';
+    protected $description = 'Report which Mozia capabilities this deployment can serve and whether it is configured safely; fail on a critical finding';
 
     protected bool $verbose = false;
 
@@ -39,20 +50,37 @@ class DeploymentCheckCommand extends Command
         // behind -v and the default says only what kind of failure it was.
         $this->verbose = $this->output->isVerbose();
 
+        $database = $this->checkDatabase();
+        $databaseUp = $database['state'] !== 'FAIL';
+
         $checks = [
-            $this->checkDatabase(),
+            $this->checkEnvironment(),
+            $this->checkDebug(),
+            $this->checkAppKey(),
+            $database,
+            $this->checkEncryptedData($databaseUp),
+            $this->checkWritablePaths(),
             $this->checkCache(),
             $this->checkQueue(),
+            $this->checkScheduler(),
+            $this->checkRetention(),
             $this->checkStorage(),
+            $this->checkRegistration(),
+            $this->checkSampleAccounts($databaseUp),
             $this->checkRealtime($realtime),
+            $this->checkPush(),
+            $this->checkCloudCode($databaseUp),
+            $this->checkPayments(),
+            $this->checkBilling(),
+            $this->checkDevtools(),
         ];
 
         if ($this->option('json')) {
             $this->line(json_encode($checks, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
         } else {
             $this->table(
-                ['Capability', 'State', 'Detail'],
-                array_map(static fn (array $c): array => [$c['capability'], $c['state'], $c['detail']], $checks),
+                ['Capability', 'State', 'Severity', 'Detail'],
+                array_map(static fn (array $c): array => [$c['capability'], $c['state'], $c['severity'], $c['detail']], $checks),
             );
         }
 
@@ -106,11 +134,284 @@ class DeploymentCheckCommand extends Command
     }
 
     /**
-     * @return array{capability: string, state: string, detail: string}
+     * REL-06: every state maps to one severity, so automation can act on it without knowing
+     * each capability. Only `critical` makes the command exit non-zero.
+     *
+     *  - critical: FAIL -- unsafe, or a claimed capability that cannot be served.
+     *  - warning:  WARN, DEGRADED, UNAVAILABLE -- works, but not the way production should,
+     *              or a conditional feature this deployment cannot serve.
+     *  - info:     OK, INFO, DISABLED -- as intended; DISABLED is a feature Core 1.0 does
+     *              not include, refused with a documented error.
+     */
+    protected const SEVERITY = [
+        'FAIL' => 'critical',
+        'WARN' => 'warning',
+        'DEGRADED' => 'warning',
+        'UNAVAILABLE' => 'warning',
+        'OK' => 'info',
+        'INFO' => 'info',
+        'DISABLED' => 'info',
+    ];
+
+    /** The PostgreSQL major version Core 1.0 is released against. */
+    public const SUPPORTED_POSTGRES_MAJOR = 16;
+
+    /**
+     * @return array{capability: string, state: string, severity: string, detail: string}
      */
     protected function check(string $capability, string $state, string $detail): array
     {
-        return ['capability' => $capability, 'state' => $state, 'detail' => $detail];
+        return ['capability' => $capability, 'state' => $state, 'severity' => self::SEVERITY[$state], 'detail' => $detail];
+    }
+
+    protected function isProduction(): bool
+    {
+        return app()->environment('production');
+    }
+
+    protected function checkEnvironment(): array
+    {
+        $env = (string) app()->environment();
+
+        return $this->isProduction()
+            ? $this->check('environment', 'OK', "APP_ENV is 'production'.")
+            : $this->check('environment', 'WARN', "APP_ENV is '{$env}', not 'production': development defaults apply and the production checks below are relaxed.");
+    }
+
+    protected function checkDebug(): array
+    {
+        if (! config('app.debug')) {
+            return $this->check('debug', 'OK', 'APP_DEBUG is off: errors are answered without internals.');
+        }
+
+        // An exception page shows the stack, the query and its bindings, and the request to
+        // whoever triggered it.
+        return $this->isProduction()
+            ? $this->check('debug', 'FAIL', 'APP_DEBUG is true in production: error responses expose stack traces, SQL and configuration to any caller. Set APP_DEBUG=false.')
+            : $this->check('debug', 'WARN', 'APP_DEBUG is true. Never in production.');
+    }
+
+    /**
+     * Shape only. The key itself is never printed, hashed, or compared with anything.
+     */
+    protected function checkAppKey(): array
+    {
+        $key = (string) config('app.key');
+        $cipher = (string) config('app.cipher');
+
+        if ($key === '') {
+            return $this->check('app_key', 'FAIL', 'APP_KEY is not set. Generate one with `php artisan key:generate --show` and keep it with your backups.');
+        }
+
+        $raw = str_starts_with($key, 'base64:') ? base64_decode(substr($key, 7), true) : $key;
+
+        if ($raw === false || ! Encrypter::supported($raw, $cipher)) {
+            return $this->check('app_key', 'FAIL', "APP_KEY is not a valid key for the '{$cipher}' cipher. Encrypted columns and sessions cannot be used.");
+        }
+
+        return $this->check('app_key', 'OK', "APP_KEY is set and valid for '{$cipher}'.");
+    }
+
+    /**
+     * REL-08: a database restored under another APP_KEY passes every other check and fails
+     * only when someone opens a plugin's settings or signs in with two-factor. Decrypt a
+     * sample now. Counts only, never a value.
+     */
+    protected function checkEncryptedData(bool $databaseUp): array
+    {
+        if (! $databaseUp || (string) config('app.key') === '') {
+            return $this->check('encryption', 'INFO', 'Not checked: needs the database and an APP_KEY.');
+        }
+
+        try {
+            ['checked' => $checked, 'failed' => $failed] = app(EncryptedDataProbe::class)->probe();
+        } catch (Throwable $e) {
+            return $this->check('encryption', 'WARN', 'Could not be checked. '.$this->cause($e));
+        }
+
+        return match (true) {
+            $failed > 0 => $this->check('encryption', 'FAIL', "{$failed} of {$checked} sampled encrypted value(s) cannot be decrypted with this APP_KEY: the data was encrypted with another key (a restore under the wrong key?). Restore the original key from your secrets backup."),
+            $checked === 0 => $this->check('encryption', 'OK', 'No encrypted data stored yet.'),
+            default => $this->check('encryption', 'OK', "{$checked} sampled encrypted value(s) decrypt with this APP_KEY."),
+        };
+    }
+
+    protected function checkWritablePaths(): array
+    {
+        $paths = [
+            storage_path('app'),
+            storage_path('framework/cache'),
+            storage_path('framework/sessions'),
+            storage_path('framework/views'),
+            storage_path('logs'),
+            base_path('bootstrap/cache'),
+        ];
+
+        $unwritable = array_values(array_filter($paths, static fn (string $path): bool => ! is_dir($path) || ! is_writable($path)));
+
+        if ($unwritable !== []) {
+            $relative = array_map(static fn (string $path): string => ltrim(str_replace(base_path(), '', $path), '/') ?: $path, $unwritable);
+
+            return $this->check('writable_paths', 'FAIL', 'Missing or not writable by this user: '.implode(', ', $relative).'.');
+        }
+
+        return $this->check('writable_paths', 'OK', 'storage/ and bootstrap/cache/ are writable.');
+    }
+
+    protected function checkScheduler(): array
+    {
+        $count = count(app(Schedule::class)->events());
+
+        // Whether cron runs `schedule:run` cannot be seen from here; the count can.
+        return $count === 0
+            ? $this->check('scheduler', 'INFO', 'No scheduled tasks are defined. Keep `php artisan schedule:run` in cron every minute so future ones run.')
+            : $this->check('scheduler', 'INFO', "{$count} scheduled task(s). `php artisan schedule:run` must run every minute from cron.");
+    }
+
+    /**
+     * REL-07B: say whether anything is pruned, rather than let a command's existence imply it.
+     */
+    protected function checkRetention(): array
+    {
+        $pruner = app(RetentionPruner::class);
+        $configured = [];
+
+        foreach (array_keys(RetentionPruner::CATEGORIES) as $category) {
+            try {
+                if (($period = $pruner->period($category)) !== null) {
+                    $configured[] = "{$category} ({$period} d)";
+                }
+            } catch (\InvalidArgumentException $e) {
+                return $this->check('retention', 'FAIL', $e->getMessage().' mozia:prune refuses to run with it.');
+            }
+        }
+
+        $scheduled = (bool) config('mozia.retention.schedule');
+
+        return match (true) {
+            $scheduled && $configured !== [] => $this->check('retention', 'OK', 'Scheduled daily: '.implode(', ', $configured).'. Requires `schedule:run` in cron.'),
+            $scheduled => $this->check('retention', 'WARN', 'MOZIA_RETENTION_SCHEDULE is true but no retention period is set, so mozia:prune deletes nothing.'),
+            $configured !== [] => $this->check('retention', 'INFO', 'Periods set ('.implode(', ', $configured).') but not scheduled: nothing is pruned unless `mozia:prune` is run.'),
+            default => $this->check('retention', 'INFO', 'No retention policy: request logs and expired sessions and tokens are kept indefinitely. See docs/operations/RETENTION.md.'),
+        };
+    }
+
+    protected function checkRegistration(): array
+    {
+        if (! config('mozia.registration.enabled')) {
+            return $this->check('registration', 'OK', 'Public Dashboard registration is closed; /register answers 404.');
+        }
+
+        // Possibly deliberate (REL-05 makes it an opt-in), so it is stated, not failed.
+        return $this->isProduction()
+            ? $this->check('registration', 'WARN', 'Public Dashboard registration is OPEN (MOZIA_REGISTRATION_ENABLED=true): anyone who reaches /register gets an account that can create apps. Close it unless that is intended.')
+            : $this->check('registration', 'INFO', 'Public Dashboard registration is open (MOZIA_REGISTRATION_ENABLED=true).');
+    }
+
+    /**
+     * Dashboard accounts on reserved sample domains -- what the development seeder creates.
+     * Counted, never listed: the addresses are not secret, but there is no need to print them.
+     */
+    protected function checkSampleAccounts(bool $databaseUp): array
+    {
+        if (! $databaseUp) {
+            return $this->check('sample_accounts', 'INFO', 'Not checked: the database is unreachable.');
+        }
+
+        try {
+            $count = User::query()
+                ->where(function ($query): void {
+                    foreach (['%@example.com', '%.example.com', '%@example.net', '%.example.net', '%@example.org', '%.example.org', '%.test', '%.example', '%.invalid', '%.localhost', '%@localhost'] as $pattern) {
+                        $query->orWhereRaw('LOWER(email) LIKE ?', [$pattern]);
+                    }
+                })
+                ->pluck('email')
+                ->filter(static fn (string $email): bool => BootstrapAdmin::isSampleAddress($email))
+                ->count();
+        } catch (Throwable $e) {
+            return $this->check('sample_accounts', 'WARN', 'Could not be checked. '.$this->cause($e));
+        }
+
+        if ($count === 0) {
+            return $this->check('sample_accounts', 'OK', 'No Dashboard account uses a sample address.');
+        }
+
+        return $this->isProduction()
+            ? $this->check('sample_accounts', 'FAIL', "{$count} Dashboard account(s) use a sample address (example.com, .test, ...), as the development seeder creates -- typically with a known password. Remove them.")
+            : $this->check('sample_accounts', 'INFO', "{$count} development account(s) with sample addresses (expected outside production).");
+    }
+
+    protected function checkPush(): array
+    {
+        $configured = array_filter([
+            config('mozia.push.fcm.server_key'),
+            config('mozia.push.apns.team_id'),
+            config('mozia.push.apns.key_id'),
+        ]);
+
+        // Only whether they are set, never what they are.
+        return $configured !== []
+            ? $this->check('push', 'WARN', 'Push credentials are set, but push delivery is not available in Core 1.0 and nothing uses them. Sending answers 501 PUSH_UNAVAILABLE.')
+            : $this->check('push', 'DISABLED', 'Not included in Core 1.0. Sending answers 501 PUSH_UNAVAILABLE; device installations are still stored.');
+    }
+
+    protected function checkCloudCode(bool $databaseUp): array
+    {
+        if (! $databaseUp) {
+            return $this->check('cloud_code', 'DISABLED', 'Not included in Core 1.0. Active hooks not checked: the database is unreachable.');
+        }
+
+        try {
+            $blocking = CloudHook::query()
+                ->join('collections', 'collections.id', '=', 'cloud_hooks.collection_id')
+                ->whereColumn('collections.app_id', 'cloud_hooks.app_id')
+                ->where('cloud_hooks.active', true);
+            $hooks = (clone $blocking)->count();
+            $collections = (clone $blocking)->distinct()->count('cloud_hooks.collection_id');
+        } catch (Throwable $e) {
+            return $this->check('cloud_code', 'WARN', 'Active hooks could not be checked. '.$this->cause($e));
+        }
+
+        return $hooks === 0
+            ? $this->check('cloud_code', 'DISABLED', 'Not included in Core 1.0. Functions and hooks cannot be created or run (503 CLOUD_CODE_DISABLED); no active hook blocks writes.')
+            : $this->check('cloud_code', 'WARN', "{$hooks} active hook(s) refuse writes to {$collections} collection(s) with 503 CLOUD_CODE_DISABLED. Review them with `php artisan mozia:cloud-code-hooks`.");
+    }
+
+    protected function checkPayments(): array
+    {
+        if (! config('mozia.payments.enabled')) {
+            return $this->check('payments', 'DISABLED', 'Not included in Core 1.0. The Payments plugin is not loaded; its routes do not exist.');
+        }
+
+        if (! class_exists(\Stripe\Stripe::class)) {
+            return $this->check('payments', 'FAIL', 'MOZIA_PAYMENTS_ENABLED is true but stripe/stripe-php is not installed: every payment request answers 501 PAYMENTS_UNAVAILABLE.');
+        }
+
+        return $this->check('payments', 'WARN', 'The Payments plugin is enabled. It is not part of the Core 1.0 release and is not covered by its tests.');
+    }
+
+    protected function checkBilling(): array
+    {
+        $provider = array_key_exists('MoziaPlatform\\MoziaCloud\\MoziaCloudServiceProvider', app()->getLoadedProviders());
+
+        if (config('billing.enabled') === true && ! $provider) {
+            return $this->check('billing', 'FAIL', 'BILLING_ENABLED is true but no billing provider is installed: nothing enforces or records billing.');
+        }
+
+        return $provider
+            ? $this->check('billing', 'INFO', 'Billing is provided by an installed extension, outside Core.')
+            : $this->check('billing', 'DISABLED', 'Not included in Core. No billing routes exist and nothing is charged.');
+    }
+
+    protected function checkDevtools(): array
+    {
+        if (! config('mozia.devtools.enabled')) {
+            return $this->check('devtools', 'DISABLED', 'DevTools are off; their pages and API answer 404.');
+        }
+
+        return $this->isProduction()
+            ? $this->check('devtools', 'WARN', 'DevTools are enabled in production (MOZIA_DEVTOOLS_ENABLED=true): members with the devtools permissions can read request logs, record history and query plans (redacted). Turn them off unless you are debugging.')
+            : $this->check('devtools', 'INFO', 'DevTools are enabled.');
     }
 
     protected function checkDatabase(): array
@@ -121,16 +422,36 @@ class DeploymentCheckCommand extends Command
 
             // PostgreSQL is the engine every suite runs against; anything else is
             // unverified rather than forbidden, and should say so.
-            $state = $driver === 'pgsql' ? 'OK' : 'WARN';
-            $detail = $driver === 'pgsql'
-                ? 'Connected (pgsql, the verified engine).'
-                : "Connected ({$driver}). Only pgsql is covered by the test suites.";
+            if ($driver !== 'pgsql') {
+                return $this->check('database', 'WARN', "Connected ({$driver}). Only pgsql is covered by the test suites.");
+            }
 
-            return $this->check('database', $state, $detail);
+            return $this->postgresVersionCheck((int) DB::selectOne('SHOW server_version_num')->server_version_num);
         } catch (Throwable $e) {
             // The database is not optional. Nothing works without it.
             return $this->check('database', 'FAIL', 'Cannot connect. '.$this->cause($e));
         }
+    }
+
+    /**
+     * REL-06: the release contract names one PostgreSQL major. Older is refused; newer is
+     * very likely fine but is not the release target, and says so.
+     *
+     * REL-11B: this is a runtime compatibility check. Whether a release has been qualified
+     * on a version is decided by its release process, not by comparing version numbers, so
+     * the message never claims certification. It names the server's exact version.
+     */
+    protected function postgresVersionCheck(int $versionNum): array
+    {
+        $major = intdiv($versionNum, 10000);
+        $version = "PostgreSQL {$major}.".($versionNum % 10000);
+        $target = self::SUPPORTED_POSTGRES_MAJOR;
+
+        return match (true) {
+            $major < $target => $this->check('database', 'FAIL', "Connected ({$version}). Core 1.0 requires PostgreSQL {$target} or newer."),
+            $major > $target => $this->check('database', 'WARN', "Connected ({$version}). Newer than the Core 1.0 target, PostgreSQL {$target}; this release has not been qualified on {$major}."),
+            default => $this->check('database', 'OK', "Connected ({$version}), the Core 1.0 target major. This is a runtime compatibility check, not release certification."),
+        };
     }
 
     protected function checkCache(): array

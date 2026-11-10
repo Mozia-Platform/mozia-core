@@ -49,7 +49,7 @@ class FortifyServiceProvider extends ServiceProvider
     {
         Fortify::loginView(fn (Request $request) => Inertia::render('auth/login', [
             'canResetPassword' => Features::enabled(Features::resetPasswords()),
-            'canRegister' => Features::enabled(Features::registration()),
+            'canRegister' => (bool) config('mozia.registration.enabled'),
             'status' => $request->session()->get('status'),
         ]));
 
@@ -80,6 +80,11 @@ class FortifyServiceProvider extends ServiceProvider
     {
         RateLimiter::for('two-factor', function (Request $request) {
             return Limit::perMinute(5)->by($request->session()->get('login.id'));
+        });
+
+        // Dashboard registration, when a deployment enables it (REL-05): per address.
+        RateLimiter::for('register', function (Request $request) {
+            return Limit::perMinute(max(1, (int) config('mozia.registration.per_minute', 5)))->by($request->ip());
         });
 
         RateLimiter::for('login', function (Request $request) {

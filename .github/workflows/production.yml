@@ -113,6 +113,8 @@ jobs:
         run: php artisan mozia:deployment-check
         env:
           APP_ENV: production
+          # .env.example sets APP_DEBUG=true; a production check fails on it (REL-06).
+          APP_DEBUG: 'false'
           DB_CONNECTION: pgsql
           DB_HOST: 127.0.0.1
           DB_PORT: '55432'

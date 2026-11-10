@@ -5,14 +5,28 @@ return [
     'plugins' => [
         'path' => base_path('plugins'),
 
-        'enabled' => [
+        /*
+         * Payments (Stripe) is not part of Core 1.0: it needs stripe/stripe-php, which
+         * Core does not ship, and it is loaded only when a deployment opts in (REL-06).
+         * Without it, its routes do not exist and the Dashboard does not list it.
+         */
+        'enabled' => array_values(array_filter([
             \Plugins\Search\SearchPlugin::class,
             \Plugins\RateLimit\RateLimitPlugin::class,
             \Plugins\Analytics\AnalyticsPlugin::class,
-            \Plugins\Payments\PaymentsPlugin::class,
-        ],
+            filter_var(env('MOZIA_PAYMENTS_ENABLED', false), FILTER_VALIDATE_BOOL) ? \Plugins\Payments\PaymentsPlugin::class : null,
+        ])),
     ],
 
+    'payments' => [
+        'enabled' => filter_var(env('MOZIA_PAYMENTS_ENABLED', false), FILTER_VALIDATE_BOOL),
+    ],
+
+    /*
+     * Push delivery is not available in Core 1.0 (REL-06): sending answers 501
+     * PUSH_UNAVAILABLE and queues nothing. These credentials are read by no working
+     * provider; `mozia:deployment-check` says so when they are set.
+     */
     'push' => [
         'fcm' => [
             'server_key' => env('MOZIA_FCM_SERVER_KEY'),
@@ -47,6 +61,19 @@ return [
     | rather than a count that includes records the caller may not read.
     |
     */
+    /*
+     * REL-09B: bounds on `$regex` in record queries. A pattern longer than max_length, or
+     * one with a backreference, is refused with 422. A read that carries a `$regex` runs
+     * under a transaction-scoped statement_timeout of timeout_ms on PostgreSQL and answers
+     * 422 when it is reached; the setting never outlives that read.
+     */
+    'query' => [
+        'regex' => [
+            'max_length' => (int) env('MOZIA_QUERY_REGEX_MAX_LENGTH', 256),
+            'timeout_ms' => (int) env('MOZIA_QUERY_REGEX_TIMEOUT_MS', 2000),
+        ],
+    ],
+
     'search' => [
         'max_exact_total' => env('MOZIA_SEARCH_MAX_EXACT_TOTAL', 1000),
     ],
@@ -86,6 +113,66 @@ return [
     */
 
     'hosted' => (bool) env('MOZIA_HOSTED', false),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Dashboard registration (REL-05)
+    |--------------------------------------------------------------------------
+    |
+    | Public sign-up for DASHBOARD accounts -- the people who operate this server and
+    | create apps on it. Off unless a deployment turns it on: with it open, anyone who
+    | can reach /register gets an account and the right to create apps here. The first
+    | administrator is created with `php artisan mozia:bootstrap-admin`, and further
+    | dashboard users by an administrator or with registration deliberately enabled.
+    |
+    | This has nothing to do with APP users (the end users of an app built on Mozia),
+    | whose sign-up is governed per app by its keys and collection permissions.
+    |
+    */
+    'registration' => [
+        'enabled' => (bool) env('MOZIA_REGISTRATION_ENABLED', false),
+        'per_minute' => (int) env('MOZIA_REGISTRATION_PER_MINUTE', 5),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Retention (REL-07B)
+    |--------------------------------------------------------------------------
+    |
+    | How long disposable rows are kept before `php artisan mozia:prune` may delete them.
+    | Every period is UNSET by default: an unset category is never pruned. Nothing runs on
+    | its own either -- `schedule` must be turned on, and then routes/console.php schedules
+    | mozia:prune and Laravel's own pruning daily, without overlap. Record data, record
+    | version history and analytics are not prunable here at all.
+    |
+    | See docs/operations/RETENTION.md for what each category holds and the recommended
+    | periods awaiting owner approval.
+    |
+    */
+    'retention' => [
+        'schedule' => filter_var(env('MOZIA_RETENTION_SCHEDULE', false), FILTER_VALIDATE_BOOL),
+        'batch_size' => (int) env('MOZIA_RETENTION_BATCH_SIZE', 1000),
+        'max_batches' => (int) env('MOZIA_RETENTION_MAX_BATCHES', 100),
+
+        // Operational request logs (method, path, status, timing, redacted bodies), by age.
+        'api_request_logs_days' => env('MOZIA_RETENTION_API_REQUEST_LOGS_DAYS'),
+        // App sessions, this long after they expired.
+        'expired_app_sessions_grace_days' => env('MOZIA_RETENTION_EXPIRED_APP_SESSIONS_GRACE_DAYS'),
+        // App email-verification and password-reset tokens, this long after they expired.
+        'expired_app_tokens_grace_days' => env('MOZIA_RETENTION_EXPIRED_APP_TOKENS_GRACE_DAYS'),
+        // Laravel's failed_jobs (queue:prune-failed) and expired Sanctum tokens
+        // (sanctum:prune-expired), in hours. Only used by the schedule.
+        'failed_jobs_hours' => env('MOZIA_RETENTION_FAILED_JOBS_HOURS'),
+        'expired_sanctum_tokens_hours' => env('MOZIA_RETENTION_EXPIRED_SANCTUM_TOKENS_HOURS'),
+    ],
+
+    /*
+     * REL-08: backup and restore. The PostgreSQL client tools must match or be newer than
+     * the server's major version; point this at their directory when they are not on PATH.
+     */
+    'backup' => [
+        'pg_bin_dir' => env('MOZIA_PG_BIN_DIR', ''),
+    ],
 
     'rate_limit' => [
         'sdk_requests_per_minute' => (int) env('MOZIA_RATE_LIMIT_SDK_REQUESTS', 120),

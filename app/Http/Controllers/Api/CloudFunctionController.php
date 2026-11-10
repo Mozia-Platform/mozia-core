@@ -10,6 +10,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\Rule;
 use Modules\Apps\app\Models\App;
 
 class CloudFunctionController extends Controller
@@ -47,84 +48,55 @@ class CloudFunctionController extends Controller
 
     /**
      * POST /api/apps/{app}/functions
+     *
+     * REL-06: 503 CLOUD_CODE_DISABLED. Nothing can run a function, so storing one would
+     * only look like it worked.
      */
     public function store(Request $request, App $app): JsonResponse
     {
         Gate::authorize('manageCloudCode', $app);
 
-        $validated = $request->validate([
-            'name' => 'required|string|max:255',
-            'code' => 'required|string',
-            'runtime' => 'nullable|string|in:php',
-            'timeout' => 'nullable|integer|min:1|max:300',
-            'memory_limit' => 'nullable|integer|min:32|max:512',
-        ]);
-
-        $existing = CloudFunction::query()
-            ->where('app_id', $app->id)
-            ->where('name', $validated['name'])
-            ->first();
-
-        if ($existing) {
-            return $this->errorResponse("Function '{$validated['name']}' already exists.", status: 409);
-        }
-
-        $function = CloudFunction::query()->create([
-            'app_id' => $app->id,
-            'name' => $validated['name'],
-            'code' => $validated['code'],
-            'runtime' => $validated['runtime'] ?? 'php',
-            'timeout' => $validated['timeout'] ?? 30,
-            'memory_limit' => $validated['memory_limit'] ?? 128,
-        ]);
-
-        return $this->createdResponse(new \Illuminate\Http\Resources\Json\JsonResource($function));
+        throw new CloudCodeDisabledException;
     }
 
     /**
      * PUT /api/apps/{app}/functions/{name}
+     *
+     * REL-06: 503 CLOUD_CODE_DISABLED for an existing function, 404 for an unknown one.
+     * Stored functions are kept as they are.
      */
     public function update(Request $request, App $app, string $name): JsonResponse
     {
         Gate::authorize('manageCloudCode', $app);
 
-        $validated = $request->validate([
-            'code' => 'required|string',
-            'runtime' => 'nullable|string|in:php',
-            'timeout' => 'nullable|integer|min:1|max:300',
-            'memory_limit' => 'nullable|integer|min:32|max:512',
-            'active' => 'nullable|boolean',
-        ]);
-
-        $function = CloudFunction::query()
+        $exists = CloudFunction::query()
             ->where('app_id', $app->id)
             ->where('name', $name)
-            ->first();
+            ->exists();
 
-        if (! $function) {
+        if (! $exists) {
             return $this->notFoundResponse("Function '{$name}' not found.");
         }
 
-        $function->update([
-            'code' => $validated['code'],
-            'runtime' => $validated['runtime'] ?? $function->runtime,
-            'timeout' => $validated['timeout'] ?? $function->timeout,
-            'memory_limit' => $validated['memory_limit'] ?? $function->memory_limit,
-            'active' => $validated['active'] ?? $function->active,
-        ]);
-
-        return $this->successResponse($function->fresh());
+        throw new CloudCodeDisabledException;
     }
 
     /**
      * POST /api/apps/{app}/hooks
+     *
+     * REL-06: a valid request answers 503 CLOUD_CODE_DISABLED and creates nothing: an
+     * active hook could not run, it would only block writes to its collection.
+     *
+     * The request is still validated first, against THIS app: `exists:collections,id`
+     * used to accept any app's collection, so a hook could be created against a
+     * collection the caller does not own.
      */
     public function storeHook(Request $request, App $app): JsonResponse
     {
         Gate::authorize('manageCloudCode', $app);
 
         $validated = $request->validate([
-            'collection_id' => 'required|integer|exists:collections,id',
+            'collection_id' => ['required', 'integer', Rule::exists('collections', 'id')->where('app_id', $app->id)],
             'event_type' => 'required|string|in:'.implode(',', CloudHook::VALID_EVENTS),
             'function_name' => 'required|string|max:255',
         ]);
@@ -138,14 +110,7 @@ class CloudFunctionController extends Controller
             return $this->notFoundResponse("Function '{$validated['function_name']}' not found.");
         }
 
-        $hook = CloudHook::query()->create([
-            'app_id' => $app->id,
-            'collection_id' => $validated['collection_id'],
-            'event_type' => $validated['event_type'],
-            'function_name' => $validated['function_name'],
-        ]);
-
-        return $this->createdResponse(new \Illuminate\Http\Resources\Json\JsonResource($hook));
+        throw new CloudCodeDisabledException;
     }
 
     /**
@@ -164,6 +129,8 @@ class CloudFunctionController extends Controller
 
     /**
      * PUT /api/apps/{app}/hooks/{hook}
+     *
+     * REL-06: deactivating (`active: false`) is always allowed; activating is refused.
      */
     public function updateHook(Request $request, App $app, CloudHook $hook): JsonResponse
     {
@@ -199,6 +166,17 @@ class CloudFunctionController extends Controller
             if (! $function) {
                 return $this->notFoundResponse("Function '{$validated['function_name']}' not found.");
             }
+        }
+
+        // REL-06: a hook may be switched off or edited while it stays off, never switched on
+        // or re-pointed while on. Either would put an active hook on a collection whose
+        // writes it could only block.
+        $staysActive = (bool) ($validated['active'] ?? $hook->active);
+        $repointed = collect(['collection_id', 'event_type', 'function_name'])
+            ->contains(fn (string $key): bool => array_key_exists($key, $validated) && $validated[$key] != $hook->{$key});
+
+        if ($staysActive && (! $hook->active || $repointed)) {
+            throw new CloudCodeDisabledException;
         }
 
         $hook->update($validated);

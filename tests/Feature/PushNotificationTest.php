@@ -1,5 +1,6 @@
 <?php
 
+use App\Exceptions\Push\PushUnavailableException;
 use App\Jobs\SendPushNotificationJob;
 use App\Models\User;
 use App\Services\Push\ApnsProvider;
@@ -21,8 +22,21 @@ function pushContext(): array
 }
 
 // --- Push API ---
+//
+// REL-06: push delivery is not part of Core 1.0. These used to assert 200 "N queued" for
+// jobs no provider could deliver; they now assert the refusal, and that nothing was queued
+// for the same requests.
 
-test('push send endpoint queues notifications for user_ids', function () {
+function assertPushRefused(Illuminate\Testing\TestResponse $response): void
+{
+    $response->assertStatus(501)->assertExactJson([
+        'success' => false,
+        'message' => 'Push delivery is not available in Mozia Core 1.0. No notification was queued.',
+        'code' => 'PUSH_UNAVAILABLE',
+    ]);
+}
+
+test('push send for user_ids is refused and queues nothing', function () {
     Queue::fake();
 
     [$user, $app] = pushContext();
@@ -37,20 +51,17 @@ test('push send endpoint queues notifications for user_ids', function () {
         'push_type' => 'fcm',
     ]);
 
-    $response = $this->actingAs($user, 'sanctum')
+    assertPushRefused($this->actingAs($user, 'sanctum')
         ->postJson("/api/apps/{$app->id}/push/send", [
             'title' => 'Test Push',
             'body' => 'Hello World',
             'user_ids' => [$appUser->id],
-        ]);
+        ]));
 
-    $response->assertOk();
-    expect($response->json('data.queued'))->toBe(1);
-
-    Queue::assertPushed(SendPushNotificationJob::class);
+    Queue::assertNothingPushed();
 });
 
-test('push send endpoint queues to all installations when no user_ids', function () {
+test('push send to all installations is refused and queues nothing', function () {
     Queue::fake();
 
     [$user, $app] = pushContext();
@@ -61,28 +72,23 @@ test('push send endpoint queues to all installations when no user_ids', function
         'push_type' => 'fcm',
     ]);
 
-    $response = $this->actingAs($user, 'sanctum')
+    assertPushRefused($this->actingAs($user, 'sanctum')
         ->postJson("/api/apps/{$app->id}/push/send", [
             'title' => 'Broadcast',
             'body' => 'To everyone',
-        ]);
+        ]));
 
-    $response->assertOk();
-    expect($response->json('data.queued'))->toBe(3);
-
-    Queue::assertPushed(SendPushNotificationJob::class, 3);
+    Queue::assertNothingPushed();
 });
 
-test('push send requires title and body', function () {
+test('push send is refused before validation', function () {
     [$user, $app] = pushContext();
 
-    $response = $this->actingAs($user, 'sanctum')
-        ->postJson("/api/apps/{$app->id}/push/send", []);
-
-    $response->assertUnprocessable();
+    assertPushRefused($this->actingAs($user, 'sanctum')
+        ->postJson("/api/apps/{$app->id}/push/send", []));
 });
 
-test('push send with channels filters by device_type', function () {
+test('push send with channels and custom data is refused and queues nothing', function () {
     Queue::fake();
 
     [$user, $app] = pushContext();
@@ -95,52 +101,17 @@ test('push send with channels filters by device_type', function () {
         'device_type' => 'ios',
         'push_type' => 'apns',
     ]);
-    Installation::factory()->create([
-        'app_id' => $app->id,
-        'app_user_id' => $appUser->id,
-        'device_token' => 'android_token',
-        'device_type' => 'android',
-        'push_type' => 'fcm',
-    ]);
 
-    $response = $this->actingAs($user, 'sanctum')
+    assertPushRefused($this->actingAs($user, 'sanctum')
         ->postJson("/api/apps/{$app->id}/push/send", [
             'title' => 'iOS only',
             'body' => 'Test',
-            'user_ids' => [$appUser->id],
-            'channels' => ['ios'],
-        ]);
-
-    $response->assertOk();
-    expect($response->json('data.queued'))->toBe(1);
-});
-
-test('push send with custom data', function () {
-    Queue::fake();
-
-    [$user, $app] = pushContext();
-    $appUser = AppUser::factory()->create(['app_id' => $app->id]);
-
-    Installation::factory()->create([
-        'app_id' => $app->id,
-        'app_user_id' => $appUser->id,
-        'device_token' => 'token_data',
-        'push_type' => 'fcm',
-    ]);
-
-    $response = $this->actingAs($user, 'sanctum')
-        ->postJson("/api/apps/{$app->id}/push/send", [
-            'title' => 'Data Push',
-            'body' => 'With payload',
             'data' => ['action' => 'open_chat', 'chat_id' => 42],
             'user_ids' => [$appUser->id],
-        ]);
+            'channels' => ['ios'],
+        ]));
 
-    $response->assertOk();
-
-    Queue::assertPushed(SendPushNotificationJob::class, function ($job) {
-        return $job->payloadData['data']['action'] === 'open_chat';
-    });
+    Queue::assertNothingPushed();
 });
 
 // --- Push Job ---
@@ -203,57 +174,26 @@ test('push payload serializes correctly', function () {
     expect($arr['data']['key'])->toBe('value');
 });
 
-test('push service queues jobs for multiple installations', function () {
+test('push service refuses to queue for users or for all installations', function () {
     Queue::fake();
 
     [$user, $app] = pushContext();
-
-    $appUser1 = AppUser::factory()->create(['app_id' => $app->id]);
-    $appUser2 = AppUser::factory()->create(['app_id' => $app->id]);
+    $appUser = AppUser::factory()->create(['app_id' => $app->id]);
 
     Installation::factory()->create([
         'app_id' => $app->id,
-        'app_user_id' => $appUser1->id,
+        'app_user_id' => $appUser->id,
         'device_token' => 'multi_1',
         'push_type' => 'fcm',
     ]);
-    Installation::factory()->create([
-        'app_id' => $app->id,
-        'app_user_id' => $appUser2->id,
-        'device_token' => 'multi_2',
-        'push_type' => 'apns',
-    ]);
 
     $payload = new PushPayload(title: 'Multi', body: 'Test');
+    $service = app(PushService::class);
 
-    $count = $pushService = app(PushService::class)->sendToUsers(
-        $app, $payload, [$appUser1->id, $appUser2->id]
-    );
+    expect(fn () => $service->sendToUsers($app, $payload, [$appUser->id]))
+        ->toThrow(PushUnavailableException::class)
+        ->and(fn () => $service->sendToAll($app, $payload))
+        ->toThrow(PushUnavailableException::class);
 
-    expect($count)->toBe(2);
-    Queue::assertPushed(SendPushNotificationJob::class, 2);
-});
-
-test('push send to all only targets app installations', function () {
-    Queue::fake();
-
-    [$user, $app] = pushContext();
-    [, $otherApp] = pushContext();
-
-    Installation::factory()->create([
-        'app_id' => $app->id,
-        'device_token' => 'my_app_token',
-        'push_type' => 'fcm',
-    ]);
-    Installation::factory()->create([
-        'app_id' => $otherApp->id,
-        'device_token' => 'other_app_token',
-        'push_type' => 'fcm',
-    ]);
-
-    $payload = new PushPayload(title: 'App Only', body: 'Test');
-    $count = app(PushService::class)->sendToAll($app, $payload);
-
-    expect($count)->toBe(1);
-    Queue::assertPushed(SendPushNotificationJob::class, 1);
+    Queue::assertNothingPushed();
 });

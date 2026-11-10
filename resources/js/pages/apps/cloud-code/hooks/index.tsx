@@ -2,6 +2,8 @@ import { Head, router } from '@inertiajs/react';
 import { Plus, Webhook } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 import { HookTable } from '@/cloud/HookTable';
+import FeatureUnavailable from '@/components/feature-unavailable';
+import { usePlatformFeatures } from '@/hooks/use-platform-features';
 import AppLayout from '@/layouts/app-layout';
 import { hooksApi } from '@/services/api';
 import type { BreadcrumbItem, CloudHook, Collection, MoziaApp } from '@/types';
@@ -27,6 +29,7 @@ export default function CloudHooksPage({
     functions,
 }: Props) {
     const appData = app.data;
+    const features = usePlatformFeatures();
     const [isOpen, setIsOpen] = useState(false);
     const [collectionId, setCollectionId] = useState('');
     const [eventType, setEventType] = useState('');
@@ -72,12 +75,29 @@ export default function CloudHooksPage({
                     title="Cloud Hooks"
                     description="Trigger functions on record lifecycle events"
                     actions={
-                        <Button onClick={() => setIsOpen(true)}>
+                        <Button
+                            disabled={!features.cloudCode}
+                            onClick={() => setIsOpen(true)}
+                        >
                             <Plus className="size-4" />
                             Add Hook
                         </Button>
                     }
                 />
+
+                {!features.cloudCode && (
+                    <FeatureUnavailable title="Cloud Code is not available">
+                        <p>
+                            Mozia Core 1.0 cannot run hooks, so new hooks cannot
+                            be added or activated. An active hook makes its
+                            collection refuse writes (503 CLOUD_CODE_DISABLED)
+                            rather than skip its logic. Once that logic is no
+                            longer needed, an operator can review and deactivate
+                            such hooks with{' '}
+                            <code>php artisan mozia:cloud-code-hooks</code>.
+                        </p>
+                    </FeatureUnavailable>
+                )}
 
                 {hooks.length === 0 ? (
                     <EmptyState
@@ -85,7 +105,10 @@ export default function CloudHooksPage({
                         title="No hooks configured"
                         description="Add hooks to trigger cloud functions on collection events."
                         action={
-                            <Button onClick={() => setIsOpen(true)}>
+                            <Button
+                                disabled={!features.cloudCode}
+                                onClick={() => setIsOpen(true)}
+                            >
                                 <Plus className="size-4" />
                                 Add Hook
                             </Button>

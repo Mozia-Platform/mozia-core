@@ -90,5 +90,7 @@ class AppRepository
         $app->users()->syncWithoutDetaching([
             $user->id => ['role' => $role],
         ]);
+
+        $app->flushPermissionCache();
     }
 }

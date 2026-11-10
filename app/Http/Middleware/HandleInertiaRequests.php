@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Services\Push\PushService;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
 use Modules\Apps\app\Models\App;
@@ -55,6 +56,13 @@ class HandleInertiaRequests extends Middleware
                     ->toArray()
                 : [],
             'currentAppId' => fn () => $this->resolveCurrentAppId($request),
+            // REL-06: what the Dashboard may offer. The server refuses the rest regardless;
+            // this only keeps the UI from presenting it as available.
+            'features' => fn (): array => [
+                'push' => app(PushService::class)->isAvailable(),
+                'cloudCode' => false,
+                'devtools' => (bool) config('mozia.devtools.enabled'),
+            ],
         ];
     }
 

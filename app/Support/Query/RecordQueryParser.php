@@ -7,6 +7,9 @@ use Illuminate\Validation\ValidationException;
 
 class RecordQueryParser
 {
+    /** Table columns, under every name a query may use for them. None of them is text. */
+    public const NON_TEXT_COLUMNS = ['id', 'created_at', 'updated_at', 'createdAt', 'updatedAt'];
+
     protected const MAX_LIMIT = 1000;
 
     protected const MAX_DEPTH = 5;
@@ -94,7 +97,11 @@ class RecordQueryParser
         $cursor = $request->query('cursor');
         $cursorDirection = $request->query('cursorDirection', $request->query('cursor_direction', 'after'));
         if (! in_array($cursorDirection, ['after', 'before'], true)) {
-            $cursorDirection = 'after';
+            // REL-04C: an unknown direction used to become `after` silently, so a client
+            // asking for the previous page received the next one.
+            throw ValidationException::withMessages([
+                'cursorDirection' => ['cursorDirection must be "after" or "before".'],
+            ]);
         }
 
         $includeTotal = filter_var(
@@ -275,9 +282,30 @@ class RecordQueryParser
             Operators::Exists => ! is_bool($value) ? throw ValidationException::withMessages([
                 'where' => ["\$exists for {$field} requires a boolean value."],
             ]) : null,
-            Operators::Regex => ! is_string($value) || @preg_match("/{$value}/", '') === false ? throw ValidationException::withMessages([
-                'where' => ["Invalid regex pattern for {$field}."],
-            ]) : null,
+            Operators::Regex => match (true) {
+                // C7.2: a regex on a non-text column is refused here, before it reaches an
+                // engine. On PostgreSQL `id REGEXP ?` is a syntax error (42601) and the
+                // request answered 500; the MySQL family accepted it.
+                in_array($field, self::NON_TEXT_COLUMNS, true) => throw ValidationException::withMessages([
+                    'where' => ["\$regex is not supported on {$field}. It applies to record data fields only."],
+                ]),
+                ! is_string($value) => throw ValidationException::withMessages([
+                    'where' => ["Invalid regex pattern for {$field}."],
+                ]),
+                // REL-09B: refused before any SQL. The length cap bounds the pattern, not its
+                // cost; backreferences are what made a 22-byte pattern hold a backend for
+                // seconds. The time limit in RecordQueryBuilder bounds the rest.
+                mb_strlen($value) > self::regexMaxLength() => throw ValidationException::withMessages([
+                    'where' => ["\$regex for {$field} is limited to ".self::regexMaxLength().' characters.'],
+                ]),
+                @preg_match("/{$value}/", '') === false => throw ValidationException::withMessages([
+                    'where' => ["Invalid regex pattern for {$field}."],
+                ]),
+                self::hasBackreference($value) => throw ValidationException::withMessages([
+                    'where' => ["\$regex for {$field} cannot use a backreference."],
+                ]),
+                default => null,
+            },
             default => null,
         };
     }
@@ -351,5 +379,40 @@ class RecordQueryParser
         throw ValidationException::withMessages([
             'cursor' => ['Cursor pagination currently supports a single explicit ordering field.'],
         ]);
+    }
+
+    protected static function regexMaxLength(): int
+    {
+        return max(1, (int) config('mozia.query.regex.max_length', 256));
+    }
+
+    /**
+     * True when the pattern holds a backreference: `\1`..`\9` (PostgreSQL, PCRE) or a named
+     * one (`\k<..>`, `\g{..}`, `(?P=..)`), outside an escaped backslash. Read left to
+     * right so that `\\1` -- a literal backslash, then "1" -- is not one.
+     */
+    public static function hasBackreference(string $pattern): bool
+    {
+        if (str_contains($pattern, '(?P=')) {
+            return true;
+        }
+
+        $length = strlen($pattern);
+
+        for ($i = 0; $i < $length - 1; $i++) {
+            if ($pattern[$i] !== '\\') {
+                continue;
+            }
+
+            $next = $pattern[$i + 1];
+
+            if (($next >= '1' && $next <= '9') || $next === 'k' || $next === 'g') {
+                return true;
+            }
+
+            $i++;
+        }
+
+        return false;
     }
 }
