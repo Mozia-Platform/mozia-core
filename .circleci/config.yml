@@ -320,7 +320,7 @@ jobs:
 
   # G6: INSTALL.md and GETTING_STARTED §8-§15 on a production-shaped install, per PHP version.
   extended-production-install:
-    parameters:
+    parameters: &php-version
       php:
         type: enum
         enum: ['8.2.35', '8.4.27']
@@ -368,8 +368,9 @@ jobs:
   # G7 foreign-key upgrade (600,000 records), G8 backup/restore with pg_dump 16, G11 queue,
   # scheduler and retention. One job: they share the install and the PG16 client tools.
   extended-data-gates:
+    parameters: *php-version
     docker:
-      - image: cimg/php:8.4.27
+      - image: cimg/php:<< parameters.php >>
       - image: cimg/postgres:16.15
         environment: *qualification-pg
     resource_class: medium
@@ -378,7 +379,7 @@ jobs:
       - checkout
       - install-pg16-client
       - composer-install:
-          php: '8.4'
+          php: << parameters.minor >>
       - wait-for-postgres
       - record-environment
       - qualification-gate:
@@ -392,12 +393,13 @@ jobs:
           script: g11-queue-scheduler.sh
       - store_artifacts:
           path: test-results
-          destination: extended-data-gates
+          destination: extended-data-gates-php<< parameters.php >>
 
   # G13 two-client realtime with Reverb, and the nginx + php-fpm upload gateway.
   extended-realtime-gateway:
+    parameters: *php-version
     docker:
-      - image: cimg/php:8.4.27
+      - image: cimg/php:<< parameters.php >>
       - image: cimg/postgres:16.15
         environment: *qualification-pg
     resource_class: medium
@@ -416,7 +418,7 @@ jobs:
       - install-node
       - install-pg16-client
       - composer-install:
-          php: '8.4'
+          php: << parameters.minor >>
       - run:
           name: npm ci (pusher-js for the realtime clients)
           command: npm ci --no-audit --no-fund
@@ -430,7 +432,7 @@ jobs:
           script: gateway-upload.sh
       - store_artifacts:
           path: test-results
-          destination: extended-realtime-gateway
+          destination: extended-realtime-gateway-php<< parameters.php >>
 
   # G10 and the HTTP/WebSocket integration suite: scripts/integration.sh run, as
   # .github/workflows/integration.yml does it (PostgreSQL 16, Redis, S3 CloudServer, Reverb).
@@ -442,8 +444,14 @@ jobs:
       playwright:
         type: boolean
         default: false
+      php:
+        type: enum
+        enum: ['8.2.35', '8.4.27']
+      minor:
+        type: enum
+        enum: ['8.2', '8.4']
     docker:
-      - image: cimg/php:8.4.27
+      - image: cimg/php:<< parameters.php >>
       - image: cimg/postgres:16.15
         environment:
           POSTGRES_USER: mozia
@@ -469,7 +477,7 @@ jobs:
       - install-phpredis
       - install-node
       - composer-install:
-          php: '8.4'
+          php: << parameters.minor >>
       - run:
           name: npm ci
           command: npm ci --no-audit --no-fund
@@ -510,12 +518,23 @@ jobs:
           name: Diagnostics (on failure, redacted by the script)
           when: on_fail
           command: ./scripts/integration.sh diagnose || true
+      - when:
+          condition: << parameters.playwright >>
+          steps:
+            - run:
+                name: Playwright counts (from storage/e2e/results.json; the HTML report is not uploaded)
+                when: always
+                command: |
+                  mkdir -p test-results/e2e
+                  test -f storage/e2e/results.json || { echo "no results.json"; exit 0; }
+                  cp storage/e2e/results.json test-results/e2e/results.json
+                  php -r '$r=json_decode(file_get_contents("storage/e2e/results.json"),true); $s=$r["stats"]??[]; printf("expected %d, unexpected %d, skipped %d, flaky %d\n", $s["expected"]??-1, $s["unexpected"]??-1, $s["skipped"]??-1, $s["flaky"]??-1);' | tee test-results/e2e/summary.txt
       - store_artifacts:
           path: storage/integration/logs
-          destination: extended-integration-logs
+          destination: extended-integration-logs-php<< parameters.php >>
       - store_artifacts:
           path: test-results
-          destination: extended-integration
+          destination: extended-integration-php<< parameters.php >>
 
 workflows:
   # Automatic, on release-candidate branches only: G1-G5 and G9 on both PHP versions.
@@ -561,18 +580,33 @@ workflows:
           requires:
             - approve-extended-gates
       - extended-data-gates:
+          name: extended-data-gates-php<< matrix.php >>
+          matrix: &both-php
+            parameters:
+              php: ['8.2.35', '8.4.27']
+              minor: ['8.2', '8.4']
+            exclude:
+              - php: '8.2.35'
+                minor: '8.4'
+              - php: '8.4.27'
+                minor: '8.2'
           requires:
             - approve-extended-gates
       - extended-realtime-gateway:
+          name: extended-realtime-gateway-php<< matrix.php >>
+          matrix: *both-php
           requires:
             - approve-extended-gates
       - extended-integration:
-          name: extended-integration-run
+          name: extended-integration-run-php<< matrix.php >>
+          matrix: *both-php
           requires:
             - approve-extended-gates
+      # G12: the full Playwright project (all specs, the smoke specs included).
       - extended-integration:
-          name: extended-e2e-smoke
-          command: e2e smoke
+          name: extended-e2e-full-php<< matrix.php >>
+          command: e2e full
           playwright: true
+          matrix: *both-php
           requires:
             - approve-extended-gates
