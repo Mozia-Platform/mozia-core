@@ -27,6 +27,10 @@ return Application::configure(basePath: dirname(__DIR__))
         channels: __DIR__.'/../routes/channels.php',
         health: '/up',
     )
+    // Listeners are registered explicitly in AppServiceProvider::configureEvents().
+    // Discovery registered everything in app/Listeners a second time, so each record
+    // write stored two version rows (REL-14 G11).
+    ->withEvents(discover: false)
     ->withMiddleware(function (Middleware $middleware): void {
         // Trusted proxies are configured in config/trustedproxy.php, NOT here: this
         // closure runs when the HTTP kernel is resolved, before .env is loaded, so an
