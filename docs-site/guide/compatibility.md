@@ -6,7 +6,7 @@ What Core 1.0 targets, what has actually been verified, and what is not implemen
 
 | Engine | Status |
 | --- | --- |
-| **PostgreSQL 16** | **The Core 1.0 target.** Release-candidate runs passed here: the full test suite and a fresh installation on PHP 8.2 and 8.4; and, on PHP 8.4, the foreign-key upgrade, backup and restore, queue and scheduler, live integration, browser smoke, two-client realtime and the nginx upload limit. Final qualification is still in progress. |
+| **PostgreSQL 16** | **The Core 1.0 target.** The release candidate was qualified here on PHP 8.2 and 8.4: the full test suite, a fresh installation, the foreign-key upgrade, backup and restore, queue and scheduler, live integration, the full browser suite, two-client realtime and the nginx upload limit. |
 | PostgreSQL 18 | Release-candidate testing also ran here (full suite, backup and restore, realtime). Not qualified; `mozia:deployment-check` warns. |
 | MySQL 8.4 | Compatibility test coverage. **Not supported in production.** |
 | MariaDB 10.11 / 11.4 | Compatibility test coverage. **Not supported in production.** |
