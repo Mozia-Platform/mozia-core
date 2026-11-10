@@ -47,19 +47,25 @@ that key and leaves the rest of `profile`. Without it such a name redacted nothi
 the query gate still refused the query — a confident refusal over a value that was in
 every response body.
 
+The gate refuses a hidden field, anything beneath it, **and any parent of it** (REL-04C).
+With `profile.ssn` hidden, `?order=profile` and `?where={"profile":…}` are 422 too: they
+compare the whole object, ssn included, and ordering by it put that object verbatim into
+`next_cursor`. Sibling paths such as `profile.name` stay queryable. The 422 names the
+caller's own term (`profile`), never the hidden path beneath it.
+
 ## What each surface does now
 
 | Surface | Behaviour |
 |---|---|
 | `GET /records` with `?where=` / `?order=` | 422 if the query reads a hidden field |
-| `next_cursor` / `prev_cursor` | never built from a hidden field — the ordering is refused first |
+| `next_cursor` / `prev_cursor` | never built from a hidden field or a parent of one — the ordering is refused first |
 | `GET /search?q=` | a record whose only match is in a hidden field is **not** a match; `total` agrees with the page |
 | `?include=` of a record relation | the related record is filtered by **its own** field ACL (FIX-02D.1) |
 | `?include=` of an `app_users` relation | `name` only for app-user sessions; `email` and `email_verified_at` for dashboard and key principals |
 | Dashboard Inertia page | `data` filtered by the viewing member's field ACL |
 | Dashboard relation picker | `canUserRead` applied, and labels built from filtered data |
 | Devtools `query/explain` | same parser and same query surface, so the same 422 |
-| Realtime | unchanged — already withheld **per record** on a hidden-field query (`BroadcastRealtimeEventJob`), which is more precise than the collection-wide rule |
+| Realtime | withheld **per record** on a query that reads a hidden field, beneath it, or a parent of it (`BroadcastRealtimeEventJob`), which is more precise than the collection-wide rule |
 
 ## Consequences worth knowing before upgrading
 

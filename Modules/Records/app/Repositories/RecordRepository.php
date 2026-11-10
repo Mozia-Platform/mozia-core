@@ -5,6 +5,7 @@ namespace Modules\Records\app\Repositories;
 use App\Support\Query\QueryCache;
 use App\Support\Query\QueryDTO;
 use App\Support\Query\RecordQueryBuilder;
+use App\Support\Query\RecordReadScope;
 use Modules\Collections\app\Models\Collection;
 use Modules\Records\app\Models\Record;
 
@@ -21,12 +22,13 @@ class RecordRepository
      *
      * @return array{items: \Illuminate\Database\Eloquent\Collection, total: int}
      */
-    public function query(Collection $collection, QueryDTO $queryDTO): array
+    public function query(Collection $collection, QueryDTO $queryDTO, ?RecordReadScope $scope = null): array
     {
         return $this->queryCache->remember(
             $collection,
             $queryDTO,
-            fn () => $this->queryBuilder->execute($collection, $queryDTO),
+            fn () => $this->queryBuilder->execute($collection, $queryDTO, $scope),
+            $scope,
         );
     }
 

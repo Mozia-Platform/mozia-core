@@ -27,7 +27,9 @@ function cloudContext(): array
 
 // --- Cloud Function API ---
 
-test('create a cloud function', function () {
+// REL-06: nothing can run a function, so creating or editing one is refused (it used to
+// answer 201/200 for code that could never execute).
+test('creating a cloud function is refused and stores nothing', function () {
     [$user, $app] = cloudContext();
 
     $response = $this->actingAs($user, 'sanctum')
@@ -36,8 +38,9 @@ test('create a cloud function', function () {
             'code' => 'return "Hello, " . ($params["name"] ?? "World");',
         ]);
 
-    $response->assertCreated();
-    expect($response->json('data.name'))->toBe('greet');
+    $response->assertStatus(503)
+        ->assertJsonPath('code', CloudCodeDisabledException::ERROR_CODE);
+    expect(CloudFunction::query()->where('app_id', $app->id)->exists())->toBeFalse();
 });
 
 test('list cloud functions', function () {
@@ -110,7 +113,7 @@ test('inactive cloud function invocation is also disabled', function () {
         ->assertJsonPath('code', CloudCodeDisabledException::ERROR_CODE);
 });
 
-test('update a cloud function', function () {
+test('updating a cloud function is refused and leaves it unchanged', function () {
     [$user, $app] = cloudContext();
 
     CloudFunction::query()->create([
@@ -124,11 +127,11 @@ test('update a cloud function', function () {
             'code' => 'return "Hello, " . ($params["name"] ?? "World");',
         ]);
 
-    $response->assertOk();
-    expect($response->json('data.code'))->toContain('Hello');
+    $response->assertStatus(503)
+        ->assertJsonPath('code', CloudCodeDisabledException::ERROR_CODE);
 
     $fn = CloudFunction::query()->where('app_id', $app->id)->where('name', 'greet')->first();
-    expect($fn->code)->toContain('Hello');
+    expect($fn->code)->toBe('return "Hi";');
 });
 
 test('update nonexistent function returns 404', function () {
@@ -142,7 +145,7 @@ test('update nonexistent function returns 404', function () {
     $response->assertNotFound();
 });
 
-test('duplicate function name returns 409', function () {
+test('creating a function with a taken name is refused the same way', function () {
     [$user, $app] = cloudContext();
 
     CloudFunction::query()->create([
@@ -157,7 +160,9 @@ test('duplicate function name returns 409', function () {
             'code' => 'return 2;',
         ]);
 
-    $response->assertStatus(409);
+    $response->assertStatus(503)
+        ->assertJsonPath('code', CloudCodeDisabledException::ERROR_CODE);
+    expect(CloudFunction::query()->where('app_id', $app->id)->value('code'))->toBe('return 1;');
 });
 
 test('disabled invocation never compiles invalid stored source', function () {
@@ -281,7 +286,8 @@ test('runner does not execute array operation source', function () {
 
 // --- Cloud Hooks ---
 
-test('create a cloud hook', function () {
+// REL-06: an active hook could not run; it would only block its collection's writes.
+test('creating a cloud hook is refused and stores nothing', function () {
     [$user, $app, $collection] = cloudContext();
 
     CloudFunction::query()->create([
@@ -297,8 +303,9 @@ test('create a cloud hook', function () {
             'function_name' => 'validateOrder',
         ]);
 
-    $response->assertCreated();
-    expect($response->json('data.event_type'))->toBe('beforeSave');
+    $response->assertStatus(503)
+        ->assertJsonPath('code', CloudCodeDisabledException::ERROR_CODE);
+    expect(CloudHook::query()->where('app_id', $app->id)->exists())->toBeFalse();
 });
 
 test('create hook for nonexistent function returns 404', function () {
@@ -356,7 +363,7 @@ test('list hooks for app', function () {
     expect(count($response->json('data')))->toBe(1);
 });
 
-test('update a cloud hook', function () {
+test('update an inactive cloud hook', function () {
     [$user, $app, $collection] = cloudContext();
 
     CloudFunction::query()->create([
@@ -370,11 +377,13 @@ test('update a cloud hook', function () {
         'code' => 'return true;',
     ]);
 
+    // REL-06: an inactive hook may still be edited; re-pointing an ACTIVE one is refused.
     $hook = CloudHook::query()->create([
         'app_id' => $app->id,
         'collection_id' => $collection->id,
         'event_type' => 'beforeSave',
         'function_name' => 'fn1',
+        'active' => false,
     ]);
 
     $response = $this->actingAs($user, 'sanctum')

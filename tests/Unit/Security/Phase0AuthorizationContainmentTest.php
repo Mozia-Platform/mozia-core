@@ -244,12 +244,21 @@ it('denies key authentication on an unmapped route even with null scopes', funct
 it('allows a dashboard app owner to manage definitions but never execute them', function (): void {
     $owner = User::query()->findOrFail(DB::table('apps')->value('owner_id'));
 
+    // REL-06: the owner passes the gate; creating a definition is then refused as unavailable.
     $create = $this->actingAs($owner, 'sanctum')->postJson(
         "/api/apps/{$this->fixture['app_id']}/functions",
         ['name' => 'managed', 'code' => 'return "stored-only";'],
     );
 
-    $create->assertCreated()->assertJsonPath('data.name', 'managed');
+    $create->assertStatus(503)->assertJsonPath('code', 'CLOUD_CODE_DISABLED');
+
+    DB::table('cloud_functions')->insert([
+        'app_id' => $this->fixture['app_id'],
+        'name' => 'managed',
+        'code' => 'return "stored-only";',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
 
     $invoke = $this->actingAs($owner, 'sanctum')->postJson(
         "/api/apps/{$this->fixture['app_id']}/functions/managed",
@@ -320,7 +329,9 @@ it('allows only dashboard members with the cloud code management permission', fu
             'name' => 'admin-managed',
             'code' => 'return "stored-only";',
         ])
-        ->assertCreated();
+        // REL-06: past the permission check, refused as unavailable -- not as forbidden.
+        ->assertStatus(503)
+        ->assertJsonPath('code', 'CLOUD_CODE_DISABLED');
 
     $this->actingAs(User::query()->findOrFail($viewerId), 'sanctum')
         ->postJson("/api/apps/{$this->fixture['app_id']}/functions", [

@@ -262,9 +262,12 @@ test('record list supports pagination with limit and offset', function () {
     $response = $this->actingAs($user, 'sanctum')
         ->getJson("/api/apps/{$app->id}/collections/{$collection->id}/records?limit=2&skip=0");
 
+    // meta.total is the number of matching records the caller may read (contract C8.1),
+    // not the size of the page. This asserted 2 -- the page size -- until REL-03 moved the
+    // record ACL into the query; the owner reads all five.
     $response->assertOk()
         ->assertJsonCount(2, 'data')
-        ->assertJsonPath('meta.total', 2)
+        ->assertJsonPath('meta.total', 5)
         ->assertJsonPath('meta.limit', 2)
         ->assertJsonPath('meta.skip', 0);
 });

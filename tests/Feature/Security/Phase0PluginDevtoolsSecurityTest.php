@@ -15,6 +15,17 @@ use Modules\Apps\app\Models\AppRole;
 use Modules\Collections\app\Models\Collection;
 use Modules\Records\app\Models\Record;
 
+/*
+ * Payments is the only bundled plugin with a secret config field, so the secret-handling
+ * tests below run against it. Since REL-06 it is opt-in (MOZIA_PAYMENTS_ENABLED), so this
+ * file loads it the way an opted-in deployment would.
+ */
+beforeEach(function (): void {
+    config(['mozia.payments.enabled' => true]);
+    config(['mozia.plugins.enabled' => [...config('mozia.plugins.enabled'), \Plugins\Payments\PaymentsPlugin::class]]);
+    app(\App\Support\Plugins\PluginManager::class)->discover();
+});
+
 function phase0Cs2Member(App $app, string $role): User
 {
     $user = User::factory()->create();

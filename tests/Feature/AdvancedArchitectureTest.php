@@ -277,7 +277,7 @@ test('cursor pagination meta includes cursor fields', function () {
     expect($meta)->toHaveKey('prev_cursor');
 });
 
-test('invalid cursor is ignored gracefully', function () {
+test('invalid cursor is refused with a validation error', function () {
     [$user, $app, $collection] = createTestContext();
 
     Record::factory()->count(3)->create([
@@ -288,8 +288,12 @@ test('invalid cursor is ignored gracefully', function () {
     $response = $this->actingAs($user, 'sanctum')
         ->getJson("/api/apps/{$app->id}/collections/{$collection->id}/records?limit=10&cursor=invalid-base64");
 
-    $response->assertOk();
-    expect(count($response->json('data')))->toBe(3);
+    // REL-04C: an unusable cursor used to be ignored, answering page one as if the walk
+    // had restarted. It is now a 422 the client can act on.
+    $response->assertStatus(422)
+        ->assertJsonPath('code', 'VALIDATION_ERROR')
+        ->assertJsonPath('errors.cursor.0', 'The cursor is not a valid cursor token.');
+    expect($response->json())->not->toHaveKey('data');
 });
 
 test('cursor direction before works', function () {
@@ -416,11 +420,18 @@ test('query builder offset pagination does not include cursor keys', function ()
     ]);
 
     $builder = app(RecordQueryBuilder::class);
-    $dto = new QueryDTO(limit: 10, skip: 0);
 
-    $result = $builder->execute($collection, $dto);
+    // REL-04 (#14): a first page (skip 0) now carries cursors so a walk can start from it;
+    // a page reached by skip still does not, because no cursor continues an offset walk.
+    $result = $builder->execute($collection, new QueryDTO(limit: 10, skip: 1));
 
     expect($result)->toHaveKey('items');
     expect($result)->toHaveKey('total');
     expect($result)->not->toHaveKey('next_cursor');
+    expect($result)->not->toHaveKey('prev_cursor');
+
+    $first = $builder->execute($collection, new QueryDTO(limit: 2, skip: 0));
+
+    expect($first['next_cursor'])->not->toBeNull();
+    expect($first['prev_cursor'])->toBeNull();
 });

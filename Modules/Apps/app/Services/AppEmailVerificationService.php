@@ -2,6 +2,9 @@
 
 namespace Modules\Apps\app\Services;
 
+use App\Support\Retention\RetentionPruner;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Modules\Apps\app\Models\App;
 use Modules\Apps\app\Models\AppEmailVerification;
@@ -77,10 +80,19 @@ class AppEmailVerificationService
         return true;
     }
 
+    /**
+     * Clean up expired tokens, app by app, in bounded batches (REL-07B).
+     */
     public function cleanExpired(): int
     {
-        return AppEmailVerification::query()
-            ->where('expires_at', '<', now())
-            ->delete();
+        $pruner = app(RetentionPruner::class);
+        $cutoff = CarbonImmutable::now();
+        $deleted = 0;
+
+        foreach (DB::table('apps')->orderBy('id')->pluck('id') as $appId) {
+            $deleted += $pruner->prune('app_email_verifications', (int) $appId, $cutoff, 1000, PHP_INT_MAX)['deleted'];
+        }
+
+        return $deleted;
     }
 }

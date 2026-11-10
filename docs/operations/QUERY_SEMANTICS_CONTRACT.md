@@ -24,7 +24,8 @@ Three kinds of statement appear, and they are not interchangeable:
 | *(evidence)* | What the engines actually do today, from DB-COMPAT-01. |
 
 Implemented does not mean certified, and it does not make an engine supported.
-**PostgreSQL 16 remains the only certified engine.** The clauses marked IMPLEMENTED are
+**PostgreSQL 16 remains the only supported engine** (the Core 1.0 target; supported is not
+certified). The clauses marked IMPLEMENTED are
 exercised on MySQL 8.4 and MariaDB 10.11 and 11.4 so that a divergence is caught rather
 than discovered later; that is regression coverage, not production certification. The
 clauses still marked MUST without that label came from raw SQL probes rather than from
@@ -126,6 +127,25 @@ first on DESC — matching PostgreSQL's default only because a choice is require
 **C4.3 MUST** — the filter expression and the ORDER BY expression are the same expression.
 **C4.4 MUST** — a complete cursor walk returns every matching record exactly once.
 **C4.5 MUST** — ordering is total: a tie-break on `id` is always appended.
+*(Implemented in REL-04, including the default order: `created_at DESC, id DESC`.)*
+
+**C4.6 IMPLEMENTED (REL-04/REL-04C)** — cursor tokens.
+- A first page (no `skip`, at most one order field) carries `meta.next_cursor` (null on the
+  last page) and `meta.prev_cursor: null`. A page reached by `skip` carries neither.
+- `cursorDirection=before` returns the page immediately before the cursor, in display
+  order; `prev_cursor` is null when nothing lies further back. Any other direction value is
+  422 under `errors.cursorDirection`; an empty value means the default, `after`.
+- The token is `base64(json{id, field, value})`, or the legacy `{id, created_at}` on the
+  default order. It is opaque to clients and unchanged by REL-04C.
+- A token this API did not issue is **422**, `code: VALIDATION_ERROR`,
+  `errors.cursor: ["The cursor is not a valid cursor token."]`. A token for a different
+  order field is 422 with `["The cursor does not match the order of this query."]`. Neither
+  is ever answered with page one or a 500.
+- **Not detected** (the token does not carry it): a changed sort direction on the same
+  field, a changed `where`, a token from another collection or application. Such a token
+  is applied as the position it names, and only bounds rows the caller may read.
+- A walk ordered by a field that holds objects or arrays stops at the first such value
+  with the 422 above; ordering by a structured field is not supported for cursors.
 
 *Evidence.* Uncast ordering is lexicographic on **all four** engines — `10` before `9`.
 NULL position diverges: PostgreSQL `[5,1,2,3,4]` (nulls last), the MySQL family
@@ -161,7 +181,9 @@ that difference and nothing else. PostgreSQL needs no guard and does not get one
 
 **C5.3 is NOT implemented.** Collation defaults still differ even between MariaDB LTS
 releases — 10.11 `utf8mb4_general_ci`, 11.4 `utf8mb4_uca1400_ai_ci` — so a deployment that
-wants C5.3 must pin collation explicitly. Nothing in this correction pins it.
+wants C5.3 must pin collation explicitly. Nothing in this correction pins it. PostgreSQL alone
+varies too: ordered by its default collation, a glibc `en_US.UTF-8` cluster returns "Johnny"
+before "John Smith" and a byte-order cluster the reverse (REL-13, CircleCI PostgreSQL 16.15).
 
 **OPEN 5.a** — whether `app_users.email` uniqueness is case-sensitive. This is an identity
 decision, not a query one, and changes signup behaviour between engines.
@@ -185,16 +207,38 @@ Both resolved correctly where tested.
 **C7.1 MUST** — `$regex` has one documented dialect across all engines, or is restricted
 to the subset all three implement identically.
 **C7.2 MUST** — `$regex` against a non-text column is rejected by validation, not passed
-to the engine.
+to the engine. *(Implemented in REL-04C: `$regex` on `id`, `created_at`/`createdAt` or
+`updated_at`/`updatedAt` is 422 under `errors.where`, anywhere in the query, `$or`/`$and`
+included. Record data fields are unchanged.)*
 
 *Evidence.* Three incompatible dialects. `\bJohn\b` matched on the MySQL family and
 returned nothing on PostgreSQL. `REGEXP` against the `id` column raised `42601` on
-PostgreSQL and worked on the MySQL family — **this is the live production bug** in
-`RecordQueryBuilder::applyTableColumnCondition()`, which emits `REGEXP` unconditionally.
+PostgreSQL and worked on the MySQL family — the production bug in
+`RecordQueryBuilder::applyTableColumnCondition()`, fixed by C7.2 above.
+
+**C7.3 MUST** — `$regex` cannot hold a database backend. *(Implemented in REL-09B.)*
+- A pattern longer than `MOZIA_QUERY_REGEX_MAX_LENGTH` (default 256 characters) is 422.
+- A pattern with a backreference is 422: `\1`–`\9`, `\k<…>`, `\g{…}` or `(?P=…)`.
+  An escaped backslash followed by a digit (`\\1`) is a literal and is allowed.
+- On PostgreSQL, a read that carries `$regex` runs under `statement_timeout =
+  MOZIA_QUERY_REGEX_TIMEOUT_MS` (default 2000 ms), scoped to that read's transaction.
+  Reaching it is 422 under `errors.where`; the setting never applies to another statement.
+- A pattern PHP's PCRE accepts but PostgreSQL rejects is 422 ("Invalid regex pattern"), not
+  500. Examples: a named group, a possessive quantifier, a repetition count over 255.
+- No response carries SQL.
+
+*Evidence (REL-09, PostgreSQL 18).* `^(.*)(.*)(.*)\3\2\1$` took 9.8 s against one
+401-character value, and passed a 20 s timeout at 1,601 characters. Without
+backreferences PostgreSQL's engine is automaton-based and these timings did not occur, but
+the length of stored values is not bounded. The time limit, not the pattern checks, is what
+bounds the work; the pattern length cap alone is **not** ReDoS protection.
+
+*Compatibility.* Backreferences and patterns over the limit used to be accepted, and were
+never documented. Realtime subscription filters use the same validation; the PHP matcher
+behind them is bounded by PCRE's backtrack limit and treats an exhausted match as no match.
 
 **OPEN 7.a** — restrict `$regex` to a portable subset, normalise per dialect, or drop it.
-Also unaddressed: ReDoS exposure, which differs by engine (MariaDB PCRE, MySQL ICU,
-PostgreSQL POSIX ARE).
+The MySQL family (not supported in 1.0) has no statement time limit for `$regex`.
 
 ---
 

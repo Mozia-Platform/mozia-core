@@ -15,10 +15,12 @@ use App\Services\CloudCode\HookExecutor;
 use App\Support\AppContext;
 use App\Support\PrincipalDTO;
 use App\Support\Query\QueryDTO;
+use App\Support\Query\RecordReadScope;
 use App\Support\Schema\RecordRelationResolver;
 use App\Support\Schema\RecordSchemaValidator;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Modules\Apps\app\Models\App;
 use Modules\Collections\app\Models\Collection;
 use Modules\Records\app\Models\Record;
@@ -40,9 +42,9 @@ class RecordService
      *
      * @return array{items: EloquentCollection, total: int}
      */
-    public function query(Collection $collection, QueryDTO $queryDTO): array
+    public function query(Collection $collection, QueryDTO $queryDTO, ?RecordReadScope $scope = null): array
     {
-        return $this->repository->query($collection, $queryDTO);
+        return $this->repository->query($collection, $queryDTO, $scope);
     }
 
     /**
@@ -50,7 +52,7 @@ class RecordService
      *
      * @return array{items: EloquentCollection, total: int}
      */
-    public function listForCollection(Collection $collection, int $limit = 25): array
+    public function listForCollection(Collection $collection, int $limit = 25, ?RecordReadScope $scope = null): array
     {
         $queryDTO = new QueryDTO(
             conditions: [],
@@ -59,7 +61,7 @@ class RecordService
             skip: 0,
         );
 
-        return $this->repository->query($collection, $queryDTO);
+        return $this->repository->query($collection, $queryDTO, $scope);
     }
 
     /**
@@ -128,7 +130,27 @@ class RecordService
         $out = [
             'items' => $filtered->values(),
         ];
-        if (array_key_exists('total', $original) && $original['total'] !== null) {
+
+        // REL-03: a scoped result was authorized in the query, so its total counts the
+        // authorized matches and its cursors were built from authorized rows. This filter
+        // is then defence in depth and should drop nothing. If it does, the query and the
+        // model disagree: the row is still withheld, the cursors are withheld too because
+        // either may name that row, and the disagreement is logged by count, never content.
+        //
+        // REL-04: the total is withheld as well. "The query's count minus what this page
+        // dropped" still counts every refused row outside the window, so it can report
+        // more records than the caller may read. No total is the only answer that is
+        // never wrong; the response simply omits meta.total.
+        if (! empty($original['acl_scoped'])) {
+            $dropped = $original['items']->count() - $filtered->count();
+
+            if ($dropped > 0) {
+                Log::error('REL-03: record ACL query scope admitted rows the model ACL refused.', ['dropped' => $dropped]);
+                $original['next_cursor'] = $original['prev_cursor'] = null;
+            } elseif (array_key_exists('total', $original) && $original['total'] !== null) {
+                $out['total'] = $original['total'];
+            }
+        } elseif (array_key_exists('total', $original) && $original['total'] !== null) {
             $out['total'] = $filtered->count();
         }
 

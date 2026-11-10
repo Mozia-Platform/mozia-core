@@ -3,6 +3,7 @@
 namespace Modules\Records\app\Http\Controllers;
 
 use App\Models\User;
+use App\Support\Query\RecordReadScope;
 use App\Support\Security\AppUserVisibility;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\Request;
@@ -34,7 +35,13 @@ class RecordPageController extends Controller
     {
         $this->authorize('viewAny', [Record::class, $app]);
 
-        $result = $this->recordService->listForCollection($collection, limit: 25);
+        // REL-03: authorized in the query, so the 25 rows are 25 readable rows, not 25 rows
+        // thinned afterwards.
+        $result = $this->recordService->listForCollection(
+            $collection,
+            limit: 25,
+            scope: RecordReadScope::resolve($request->user(), $app),
+        );
         $result = $this->recordService->filterByAcl($result, $request->user(), $app);
 
         return Inertia::render('apps/collections/records/index', [

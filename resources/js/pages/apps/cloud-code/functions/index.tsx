@@ -2,6 +2,8 @@ import { Head, router } from '@inertiajs/react';
 import { Cloud, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { FunctionEditor } from '@/cloud/FunctionEditor';
+import FeatureUnavailable from '@/components/feature-unavailable';
+import { usePlatformFeatures } from '@/hooks/use-platform-features';
 import AppLayout from '@/layouts/app-layout';
 import type { BreadcrumbItem, CloudFunction, MoziaApp } from '@/types';
 import { Badge } from '@/ui/badge';
@@ -17,6 +19,7 @@ type Props = {
 
 export default function CloudFunctionsPage({ app, functions }: Props) {
     const appData = app.data;
+    const features = usePlatformFeatures();
     const [isEditorOpen, setIsEditorOpen] = useState(false);
 
     const breadcrumbs: BreadcrumbItem[] = [
@@ -36,12 +39,23 @@ export default function CloudFunctionsPage({ app, functions }: Props) {
                     title="Cloud Functions"
                     description="Server-side logic executed on demand"
                     actions={
-                        <Button onClick={() => setIsEditorOpen(true)}>
+                        <Button
+                            disabled={!features.cloudCode}
+                            onClick={() => setIsEditorOpen(true)}
+                        >
                             <Plus className="size-4" />
                             New Function
                         </Button>
                     }
                 />
+
+                {!features.cloudCode && (
+                    <FeatureUnavailable title="Cloud Code is not available">
+                        Mozia Core 1.0 cannot run cloud functions. Existing
+                        functions are kept and listed here; new ones cannot be
+                        created or invoked (503 CLOUD_CODE_DISABLED).
+                    </FeatureUnavailable>
+                )}
 
                 {functions.length === 0 ? (
                     <EmptyState
@@ -49,7 +63,10 @@ export default function CloudFunctionsPage({ app, functions }: Props) {
                         title="No cloud functions"
                         description="Create your first cloud function to run server-side logic."
                         action={
-                            <Button onClick={() => setIsEditorOpen(true)}>
+                            <Button
+                                disabled={!features.cloudCode}
+                                onClick={() => setIsEditorOpen(true)}
+                            >
                                 <Plus className="size-4" />
                                 Create Function
                             </Button>

@@ -4,6 +4,8 @@ namespace Modules\Apps\app\Services;
 
 use App\Realtime\RealtimeCredentialReference;
 use App\Realtime\RealtimeSubscriptionManager;
+use App\Support\Retention\RetentionPruner;
+use Carbon\CarbonImmutable;
 use Modules\Apps\app\Models\App;
 use Modules\Apps\app\Models\AppSession;
 use Modules\Apps\app\Models\AppUser;
@@ -135,13 +137,13 @@ class AppSessionService
 
     /**
      * Clean up expired sessions for an app.
+     *
+     * REL-07B: in bounded batches through the retention pruner, rather than one unbounded
+     * DELETE. `php artisan mozia:prune` is the scheduled path.
      */
     public function cleanExpired(App $app): int
     {
-        return AppSession::query()
-            ->where('app_id', $app->id)
-            ->whereNotNull('expires_at')
-            ->where('expires_at', '<', now())
-            ->delete();
+        return app(RetentionPruner::class)
+            ->prune('app_sessions', $app->id, CarbonImmutable::now(), 1000, PHP_INT_MAX)['deleted'];
     }
 }

@@ -86,6 +86,20 @@ export default [
         },
     },
     {
+        // REL-14 release-qualification client (G13): a CommonJS Node script run by
+        // scripts/qualification/g13-realtime.sh, which hands it pusher-js by path.
+        files: ['scripts/qualification/**/*.cjs'],
+        languageOptions: {
+            sourceType: 'commonjs',
+            globals: {
+                ...globals.node,
+            },
+        },
+        rules: {
+            '@typescript-eslint/no-require-imports': 'off',
+        },
+    },
+    {
         ignores: [
             'vendor',
             'node_modules',

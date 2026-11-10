@@ -14,6 +14,7 @@ import {
     Users,
     Webhook,
 } from 'lucide-react';
+import { usePlatformFeatures } from '@/hooks/use-platform-features';
 import AppLayout from '@/layouts/app-layout';
 import type { BreadcrumbItem, MoziaApp } from '@/types';
 import { Badge } from '@/ui/badge';
@@ -27,6 +28,7 @@ import {
 
 export default function AppShow({ app }: { app: { data: MoziaApp } }) {
     const appData = app.data;
+    const features = usePlatformFeatures();
 
     const breadcrumbs: BreadcrumbItem[] = [
         { title: 'Apps', href: '/apps' },
@@ -109,6 +111,14 @@ export default function AppShow({ app }: { app: { data: MoziaApp } }) {
         },
     ];
 
+    // REL-06: no tile for a feature this server does not serve.
+    const hidden = new Set<string>([
+        ...(features.push ? [] : ['Push Notifications']),
+        ...(features.cloudCode ? [] : ['Cloud Functions', 'Cloud Hooks']),
+        ...(features.devtools ? [] : ['Query Playground']),
+    ]);
+    const available = sections.filter((section) => !hidden.has(section.title));
+
     return (
         <AppLayout breadcrumbs={breadcrumbs}>
             <Head title={appData.name} />
@@ -134,7 +144,7 @@ export default function AppShow({ app }: { app: { data: MoziaApp } }) {
                 </div>
 
                 <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                    {sections.map((section) => (
+                    {available.map((section) => (
                         <Link key={section.title} href={section.href}>
                             <Card className="transition-shadow hover:shadow-md">
                                 <CardHeader>

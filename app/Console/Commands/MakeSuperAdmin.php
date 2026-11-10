@@ -37,7 +37,7 @@ class MakeSuperAdmin extends Command
         }
 
         if ($this->option('revoke')) {
-            $user->update(['is_super_admin' => false]);
+            $user->forceFill(['is_super_admin' => false])->save();
             $this->info("Super admin revoked from {$user->name} ({$user->email}).");
 
             return self::SUCCESS;
@@ -49,7 +49,7 @@ class MakeSuperAdmin extends Command
             return self::SUCCESS;
         }
 
-        $user->update(['is_super_admin' => true]);
+        $user->forceFill(['is_super_admin' => true])->save();
         $this->info("✓ {$user->name} ({$user->email}) is now a super admin.");
 
         return self::SUCCESS;
@@ -73,13 +73,14 @@ class MakeSuperAdmin extends Command
             return self::FAILURE;
         }
 
-        $user = User::query()->create([
+        $user = (new User)->forceFill([
             'name' => $name,
             'email' => $email,
             'password' => $password,
             'is_super_admin' => true,
             'email_verified_at' => now(),
         ]);
+        $user->save();
 
         $this->info("✓ Super admin created: {$user->name} ({$user->email})");
 

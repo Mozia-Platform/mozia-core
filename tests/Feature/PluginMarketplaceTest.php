@@ -7,7 +7,9 @@ test('plugin marketplace lists available plugins', function () {
     $response = $this->getJson('/api/plugins');
     $response->assertOk();
     $ids = collect($response->json('data'))->pluck('id')->toArray();
-    expect($ids)->toContain('search', 'rate-limit', 'analytics', 'payments');
+    expect($ids)->toContain('search', 'rate-limit', 'analytics')
+        // REL-06: Payments is opt-in and not offered unless a deployment enables it.
+        ->not->toContain('payments');
 });
 
 test('app owner can enable plugin for app', function () {

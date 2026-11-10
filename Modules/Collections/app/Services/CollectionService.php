@@ -6,6 +6,7 @@ use App\Events\CollectionCreated;
 use App\Events\CollectionDeleted;
 use App\Services\CollectionMigrationService;
 use App\Support\Database\SchemaIndexManager;
+use Illuminate\Support\Facades\DB;
 use Modules\Apps\app\Models\App;
 use Modules\Collections\app\Models\Collection;
 use Modules\Collections\app\Repositories\CollectionRepository;
@@ -122,15 +123,23 @@ class CollectionService
     }
 
     /**
-     * Delete a collection.
+     * Delete a collection, and with it its records.
+     *
+     * REL-07A: the records go by the database's ON DELETE CASCADE (the contract
+     * 2026_02_13_000003 declared and the foreign-key migration restores), so the collection
+     * and its records disappear in one statement. The field indexes are dropped in the same
+     * transaction -- PostgreSQL DDL is transactional -- so a failure anywhere leaves the
+     * collection, its records and its indexes exactly as they were.
      */
     public function delete(Collection $collection): bool
     {
         $app = $collection->app;
 
-        $this->indexManager->dropAll($collection);
+        $result = DB::transaction(function () use ($collection): bool {
+            $this->indexManager->dropAll($collection);
 
-        $result = $this->repository->delete($collection);
+            return $this->repository->delete($collection);
+        });
 
         if ($result && $app) {
             event(new CollectionDeleted($app, $collection));

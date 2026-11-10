@@ -10,6 +10,7 @@ use App\Realtime\RealtimeSubscription;
 use App\Realtime\RealtimeSubscriptionManager;
 use App\Services\RealtimeMetricsService;
 use App\Support\PrincipalDTO;
+use Illuminate\Broadcasting\BroadcastException;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -73,7 +74,10 @@ class BroadcastRealtimeEventJob implements ShouldQueue
             ? null
             : $this->recordFromSnapshot($this->previousRecordSnapshot);
 
+        $remaining = count($subscriptions);
+
         foreach ($subscriptions as $subscription) {
+            $remaining--;
             $principal = $principalResolver->resolve($subscription);
             if ($principal === null) {
                 $subscriptionManager->remove($subscription);
@@ -96,7 +100,20 @@ class BroadcastRealtimeEventJob implements ShouldQueue
                 continue;
             }
 
-            $this->broadcast($subscription, $payload, $metricsService);
+            if (! $this->broadcast($subscription, $payload, $metricsService)) {
+                // REL-09B: the transport is not answering. Each further recipient would wait
+                // out the same connect or request timeout, so the event is dropped for them
+                // too and the job ends normally: no retry, no failed job. Realtime is
+                // best-effort (Beta); the write committed long before this ran.
+                Log::warning('Realtime transport unreachable; event dropped.', [
+                    'app_id' => $this->appId,
+                    'collection_id' => $this->collectionId,
+                    'event' => $this->eventType,
+                    'skipped_recipients' => $remaining,
+                ]);
+
+                return;
+            }
         }
     }
 
@@ -207,8 +224,13 @@ class BroadcastRealtimeEventJob implements ShouldQueue
         ];
     }
 
-    /** @param array<string, mixed> $payload */
-    protected function broadcast(RealtimeSubscription $subscription, array $payload, RealtimeMetricsService $metricsService): void
+    /**
+     * Send one recipient's payload. False only when the transport itself could not be
+     * reached; a failure about this payload is logged and the next recipient is still tried.
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    protected function broadcast(RealtimeSubscription $subscription, array $payload, RealtimeMetricsService $metricsService): bool
     {
         $payloadSize = strlen((string) json_encode($payload));
         $maxBytes = config('mozia.realtime.max_payload_bytes', 102400);
@@ -227,11 +249,29 @@ class BroadcastRealtimeEventJob implements ShouldQueue
             broadcast(new RealtimeRecordEvent($subscription->broadcastChannelName(), $payload, $subscription->id));
             $metricsService->recordEvent($subscription->appId);
         } catch (\Throwable $exception) {
+            if (self::isTransportFailure($exception)) {
+                return false;
+            }
+
             Log::warning('Realtime subscription broadcast failed', [
                 'subscription_id' => $subscription->id,
                 'exception' => $exception::class,
             ]);
         }
+
+        return true;
+    }
+
+    /**
+     * The Pusher client reports a connection-level failure as a BroadcastException carrying
+     * the cURL error: could not resolve (6), connect (7), timed out (28), TLS handshake (35),
+     * empty reply (52), receive failure (56). Anything else -- a 4xx/5xx from the server
+     * about this payload -- is not an outage.
+     */
+    protected static function isTransportFailure(\Throwable $exception): bool
+    {
+        return $exception instanceof BroadcastException
+            && preg_match('/cURL error (6|7|28|35|52|56)\b/', $exception->getMessage()) === 1;
     }
 
     protected function eventId(): string
