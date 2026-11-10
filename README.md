@@ -136,7 +136,7 @@ GET /api/apps/{app}/collections/posts/records?where={"likes":{"$gt":100}}&order=
 
 Laravel · React · Inertia.js · PostgreSQL · Redis · Queue Workers
 
-**PostgreSQL 16 is the only certified engine.** MySQL and MariaDB are exercised in CI so that a divergence in record query semantics is caught rather than discovered later — that is regression coverage, not production support. [docs/operations/QUERY_SEMANTICS_CONTRACT.md](docs/operations/QUERY_SEMANTICS_CONTRACT.md) records which clauses are implemented and enforced on every engine and which remain proposals.
+**PostgreSQL 16 is the only supported engine**: the Core 1.0 target, and the engine release-candidate testing runs on. That is not a certification; see the release notes for what was qualified. MySQL and MariaDB are exercised in CI so that a divergence in record query semantics is caught rather than discovered later — that is regression coverage, not production support. [docs/operations/QUERY_SEMANTICS_CONTRACT.md](docs/operations/QUERY_SEMANTICS_CONTRACT.md) records which clauses are implemented and enforced on every engine and which remain proposals.
 
 ---
 

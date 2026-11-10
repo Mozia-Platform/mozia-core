@@ -22,7 +22,7 @@ You also need, reachable from the container:
 
 | Service | Version | Why |
 | --- | --- | --- |
-| PostgreSQL | **16** | The only engine this release is certified on. Not MySQL or MariaDB. |
+| PostgreSQL | **16** | The only supported engine: the Core 1.0 target, which release-candidate testing runs on. Not MySQL or MariaDB. |
 | Redis | 7 | Cache. Optional — a file cache works, more slowly. |
 | S3-compatible object storage | any | Only if you set `FILESYSTEM_DISK=s3`. `local` needs nothing. |
 

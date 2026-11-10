@@ -24,7 +24,8 @@ Three kinds of statement appear, and they are not interchangeable:
 | *(evidence)* | What the engines actually do today, from DB-COMPAT-01. |
 
 Implemented does not mean certified, and it does not make an engine supported.
-**PostgreSQL 16 remains the only certified engine.** The clauses marked IMPLEMENTED are
+**PostgreSQL 16 remains the only supported engine** (the Core 1.0 target; supported is not
+certified). The clauses marked IMPLEMENTED are
 exercised on MySQL 8.4 and MariaDB 10.11 and 11.4 so that a divergence is caught rather
 than discovered later; that is regression coverage, not production certification. The
 clauses still marked MUST without that label came from raw SQL probes rather than from
@@ -180,7 +181,9 @@ that difference and nothing else. PostgreSQL needs no guard and does not get one
 
 **C5.3 is NOT implemented.** Collation defaults still differ even between MariaDB LTS
 releases — 10.11 `utf8mb4_general_ci`, 11.4 `utf8mb4_uca1400_ai_ci` — so a deployment that
-wants C5.3 must pin collation explicitly. Nothing in this correction pins it.
+wants C5.3 must pin collation explicitly. Nothing in this correction pins it. PostgreSQL alone
+varies too: ordered by its default collation, a glibc `en_US.UTF-8` cluster returns "Johnny"
+before "John Smith" and a byte-order cluster the reverse (REL-13, CircleCI PostgreSQL 16.15).
 
 **OPEN 5.a** — whether `app_users.email` uniqueness is case-sensitive. This is an identity
 decision, not a query one, and changes signup behaviour between engines.
