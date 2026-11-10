@@ -136,6 +136,35 @@ commands:
             done
             echo "PostgreSQL did not accept connections within 60s"; exit 1
 
+  install-pg16-client:
+    description: PostgreSQL 16 client tools from the PGDG apt repository (signing key fingerprint pinned), so pg_dump/pg_restore match the server.
+    steps:
+      - run:
+          name: PostgreSQL 16 client tools
+          command: |
+            set -euo pipefail
+            curl -fsSLo /tmp/pgdg.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+            gpg --show-keys --with-colons /tmp/pgdg.asc | awk -F: '$1=="fpr"{print $10; exit}' | grep -qx B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8
+            sudo gpg --dearmor --yes -o /usr/share/keyrings/pgdg.gpg /tmp/pgdg.asc
+            echo "deb [signed-by=/usr/share/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt $(. /etc/os-release && echo "$VERSION_CODENAME")-pgdg main" \
+              | sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
+            sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends postgresql-client-16
+            /usr/lib/postgresql/16/bin/pg_dump --version
+
+  qualification-gate:
+    description: Run one scripts/qualification gate. Later gates run even when an earlier one failed, so every gate reports.
+    parameters:
+      title:
+        type: string
+      script:
+        type: string
+    steps:
+      - run:
+          name: << parameters.title >>
+          when: always
+          no_output_timeout: 20m
+          command: bash scripts/qualification/<< parameters.script >>
+
 jobs:
   # G1 (Node half and audits), G2, G3. Builds the Dashboard once for both backend jobs.
   quality-and-frontend:
@@ -274,62 +303,122 @@ jobs:
 
   # ---- extended gates (manual only) ---------------------------------------------------
 
-  # G6: a production-shaped install, as .github/workflows/production.yml does it.
+  # ---- REL-08B gates scripted in scripts/qualification (MOZQ_* is read only there) -------
+
+  # G6: INSTALL.md and GETTING_STARTED §8-§15 on a production-shaped install, per PHP version.
   extended-production-install:
+    parameters:
+      php:
+        type: enum
+        enum: ['8.2.35', '8.4.27']
+      minor:
+        type: enum
+        enum: ['8.2', '8.4']
+    docker:
+      - image: cimg/php:<< parameters.php >>
+      - image: cimg/postgres:16.15
+        environment: &qualification-pg
+          POSTGRES_USER: mozq
+          POSTGRES_PASSWORD: ci-disposable
+          POSTGRES_DB: mozq
+    resource_class: medium
+    environment: &qualification-env
+      MOZQ_DISPOSABLE: 'yes'
+      MOZQ_PG_BIN_DIR: /usr/lib/postgresql/16/bin
+      PGHOST: 127.0.0.1
+      PGPORT: '5432'
+      PGUSER: mozq
+      PGPASSWORD: ci-disposable
+      # Read by wait-for-postgres and record-environment only; the gate scripts set their own.
+      DB_HOST: 127.0.0.1
+      DB_PORT: '5432'
+      DB_DATABASE: mozq
+      DB_USERNAME: mozq
+      DB_PASSWORD: ci-disposable
+    steps:
+      - checkout
+      - no-private-dependency
+      - install-node
+      - install-pg16-client
+      - restore_cache:
+          keys:
+            - composer-v1-php<< parameters.minor >>-{{ checksum "composer.lock" }}
+      - wait-for-postgres
+      - record-environment
+      - qualification-gate:
+          title: G6 fresh production-shaped install
+          script: g6-fresh-install.sh
+      - store_artifacts:
+          path: test-results
+          destination: extended-production-install-php<< parameters.php >>
+
+  # G7 foreign-key upgrade (600,000 records), G8 backup/restore with pg_dump 16, G11 queue,
+  # scheduler and retention. One job: they share the install and the PG16 client tools.
+  extended-data-gates:
     docker:
       - image: cimg/php:8.4.27
       - image: cimg/postgres:16.15
-        environment:
-          POSTGRES_USER: mozia_ci
-          POSTGRES_PASSWORD: ci-disposable
-          POSTGRES_DB: mozia_prod_check
-      - image: cimg/redis:7.4.12
+        environment: *qualification-pg
     resource_class: medium
-    environment:
-      APP_ENV: production
-      APP_DEBUG: 'false'
-      DB_CONNECTION: pgsql
-      DB_HOST: 127.0.0.1
-      DB_PORT: '5432'
-      DB_DATABASE: mozia_prod_check
-      DB_USERNAME: mozia_ci
-      DB_PASSWORD: ci-disposable
-      CACHE_STORE: redis
-      REDIS_HOST: 127.0.0.1
-      REDIS_PORT: '6379'
-      QUEUE_CONNECTION: redis
-      SESSION_DRIVER: redis
+    environment: *qualification-env
+    steps:
+      - checkout
+      - install-pg16-client
+      - composer-install:
+          php: '8.4'
+      - wait-for-postgres
+      - record-environment
+      - qualification-gate:
+          title: G7 foreign-key upgrade rehearsal
+          script: g7-fk-upgrade.sh
+      - qualification-gate:
+          title: G8 backup and restore
+          script: g8-backup-restore.sh
+      - qualification-gate:
+          title: G11 queue, scheduler and retention
+          script: g11-queue-scheduler.sh
+      - store_artifacts:
+          path: test-results
+          destination: extended-data-gates
+
+  # G13 two-client realtime with Reverb, and the nginx + php-fpm upload gateway.
+  extended-realtime-gateway:
+    docker:
+      - image: cimg/php:8.4.27
+      - image: cimg/postgres:16.15
+        environment: *qualification-pg
+    resource_class: medium
+    environment: *qualification-env
     steps:
       - checkout
       - run:
-          name: phpredis
+          name: phpredis (the realtime queue failure case uses the redis queue driver)
           command: sudo install-php-extensions redis && php -m | grep -qx redis
       - run:
-          name: Install production dependencies only
-          command: composer install --no-dev --no-interaction --optimize-autoloader --no-progress
-      - run:
-          name: Assert the development toolchain is absent and Reverb is present
+          name: nginx (packaged; not started by the package)
           command: |
             set -euo pipefail
-            for pkg in pestphp/pest mockery/mockery fakerphp/faker laravel/pint laravel/sail laravel/boost; do
-              test ! -d "vendor/${pkg}" || { echo "${pkg} is present in a --no-dev install"; exit 1; }
-            done
-            test -d vendor/laravel/reverb && php artisan list | grep -q 'reverb:start'
+            printf '#!/bin/sh\nexit 101\n' | sudo tee /usr/sbin/policy-rc.d >/dev/null && sudo chmod +x /usr/sbin/policy-rc.d
+            sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends nginx
+            nginx -v && test -x /usr/local/sbin/php-fpm
+      - install-node
+      - install-pg16-client
+      - composer-install:
+          php: '8.4'
+      - run:
+          name: npm ci (pusher-js for the realtime clients)
+          command: npm ci --no-audit --no-fund
       - wait-for-postgres
       - record-environment
-      - run:
-          name: Prepare, deployment-check, HTTP smoke
-          command: |
-            set -euo pipefail
-            cp .env.example .env
-            php artisan key:generate --no-interaction --force
-            php artisan config:clear
-            php artisan migrate --force --no-interaction
-            php artisan mozia:deployment-check | tee test-results/deployment-check.txt
-            ./scripts/production-smoke.sh 2>&1 | tee test-results/production-smoke.txt
+      - qualification-gate:
+          title: G13 two-client realtime
+          script: g13-realtime.sh
+      - qualification-gate:
+          title: Upload gateway (nginx + php-fpm, 50 MiB contract)
+          script: gateway-upload.sh
       - store_artifacts:
           path: test-results
-          destination: extended-production-install
+          destination: extended-realtime-gateway
 
   # G10 and the HTTP/WebSocket integration suite: scripts/integration.sh run, as
   # .github/workflows/integration.yml does it (PostgreSQL 16, Redis, S3 CloudServer, Reverb).
@@ -450,6 +539,21 @@ workflows:
       - approve-extended-gates:
           type: approval
       - extended-production-install:
+          name: extended-production-install-php8.2
+          php: '8.2.35'
+          minor: '8.2'
+          requires:
+            - approve-extended-gates
+      - extended-production-install:
+          name: extended-production-install-php8.4
+          php: '8.4.27'
+          minor: '8.4'
+          requires:
+            - approve-extended-gates
+      - extended-data-gates:
+          requires:
+            - approve-extended-gates
+      - extended-realtime-gateway:
           requires:
             - approve-extended-gates
       - extended-integration:
