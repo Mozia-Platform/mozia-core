@@ -1,19 +1,25 @@
 <p align="center">
-  <img src="public/icon.png" alt="Mozia" width="96" />
-</p>
-
-<h1 align="center">Mozia</h1>
-
-<p align="center">
-  <strong>Open-source Backend Platform (MBaaS)</strong>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs-site/public/brand/mozia-wordmark-panel.png">
+    <img src="docs-site/public/brand/mozia-wordmark.png" alt="Mozia" width="360">
+  </picture>
 </p>
 
 <p align="center">
-  Databases · Authentication · Realtime APIs · Files · DevTools
+  <strong>Your Backend. Your Database. Your Hosting.</strong>
 </p>
 
 <p align="center">
-  <a href="https://mozia-platform.github.io/mozia-docs/">📚 Documentation</a> ·
+  Build freely. Deploy on your terms.<br />
+  An open-source, self-hosted Backend-as-a-Service.
+</p>
+
+<p align="center">
+  Apps · Collections · Typed records · App users · API keys · File storage
+</p>
+
+<p align="center">
+  <a href="docs-site/">📚 Documentation</a> ·
   <a href="#-quick-start">Quick Start</a> ·
   <a href="#-features">Features</a> ·
   <a href="#-license">License</a>

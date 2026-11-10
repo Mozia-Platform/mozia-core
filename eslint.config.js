@@ -121,6 +121,10 @@ export default [
             'resources/js/actions',
             'resources/js/routes',
             'resources/js/wayfinder',
+            // The documentation site is a separate package with its own
+            // dependencies and its own Node build config, so it is linted by its
+            // own toolchain rather than by the dashboard's browser-globals rules.
+            'docs-site',
         ],
     },
     prettier, // Turn off all rules that might conflict with Prettier

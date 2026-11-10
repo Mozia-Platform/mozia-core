@@ -1,0 +1,277 @@
+/*
+ * Mozia brand tokens.
+ *
+ * The palette is measured from the approved artwork in the owner's Design folder,
+ * not from a style guide: LogoIconSVG.svg declares #0157FB, #051A47 and #FBFBFC,
+ * and sampling the PNGs returns the same three values. Where a measured colour does
+ * not carry enough contrast for a given surface, a tint or shade of it is used --
+ * the logo itself is never recoloured.
+ */
+
+:root {
+  /* Measured from the artwork. */
+  --mz-blue: #0157fb;
+  --mz-navy: #051a47;
+  --mz-off-white: #fbfbfc;
+
+  /* Brand ramp. -2 and -3 are darker, for hover and for the filled button, which
+     needs more than #0157FB gives against white. */
+  --vp-c-brand-1: #0f54e0;
+  --vp-c-brand-2: #0b47c4;
+  --vp-c-brand-3: #0939a3;
+  --vp-c-brand-soft: rgba(1, 87, 251, 0.12);
+
+  /* Semantic surfaces: a hint of the brand navy rather than neutral grey. */
+  --vp-c-bg-soft: #f7f8fb;
+  --vp-c-bg-alt: #f3f5f9;
+  --vp-c-divider: #e2e6ef;
+  --vp-c-border: #d6dbe7;
+
+  /* Focus ring, stated once and reused. */
+  --mz-focus: var(--mz-blue);
+
+  /* The hero headline is three short clauses; let it read as three beats. */
+  --vp-home-hero-name-color: var(--vp-c-brand-1);
+  --vp-home-hero-name-font-size: 3rem;
+  --vp-home-hero-name-letter-spacing: -0.02em;
+}
+
+.dark {
+  /* #0157FB is 3.07:1 on the dark surface -- fine for a large shape in the logo,
+     not enough for body links. These are lifted tints of the same hue. */
+  --vp-c-brand-1: #6f9dfd;
+  --vp-c-brand-2: #8db3fe;
+  --vp-c-brand-3: #a7c6fe;
+  --vp-c-brand-soft: rgba(111, 157, 253, 0.16);
+
+  /* Surfaces built on the measured navy rather than neutral grey, so the icon's
+     own navy elements sit on something related. */
+  --vp-c-bg: #0a1225;
+  --vp-c-bg-alt: #080f1e;
+  --vp-c-bg-soft: #101a33;
+  --vp-c-divider: #1d2c4d;
+  --vp-c-border: #27385c;
+
+  --mz-focus: #8db3fe;
+
+  /*
+   * The theme fills the primary button with --vp-c-brand-3 and writes white on it.
+   * With the lifted palette above that is pale-on-white and barely readable, so the
+   * button takes the brand navy instead.
+   */
+  --vp-button-brand-bg: #6f9dfd;
+  --vp-button-brand-border: #6f9dfd;
+  --vp-button-brand-text: var(--mz-navy);
+  --vp-button-brand-hover-bg: #8db3fe;
+  --vp-button-brand-hover-border: #8db3fe;
+  --vp-button-brand-hover-text: var(--mz-navy);
+  --vp-button-brand-active-bg: #5c8dfc;
+  --vp-button-brand-active-border: #5c8dfc;
+  --vp-button-brand-active-text: var(--mz-navy);
+}
+
+/* Inline code reads as code, not as a link. */
+.vp-doc :not(pre) > code {
+  background: var(--vp-c-bg-soft);
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 5px;
+  font-size: 0.85em;
+}
+
+/* The active nav item should be obvious at a glance. */
+.VPNavBarMenuLink.active,
+.VPSidebarItem.is-active > .item > .link > .text {
+  color: var(--vp-c-brand-1);
+  font-weight: 600;
+}
+
+/* ------------------------------------------------------------------
+   Homepage composition
+   Plain CSS on the stock theme: no component overrides, no JS, no
+   animation library. Everything below styles Markdown the theme
+   already renders.
+   ------------------------------------------------------------------ */
+
+/* The lede sits directly under the hero and should read as one breath,
+   not as body copy. */
+.mz-lede {
+  max-width: 46rem;
+  margin: 0 0 1rem;
+  font-size: 1.05rem;
+  line-height: 1.7;
+  color: var(--vp-c-text-2);
+}
+.mz-lede p { margin: 0 0 0.75rem; }
+
+/* Product screenshot: give it a frame so it reads as a window onto the
+   product rather than a floating image. */
+.vp-doc img[src*="/images/"] {
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 10px;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 6%), 0 8px 24px rgb(0 0 0 / 6%);
+}
+.dark .vp-doc img[src*="/images/"] {
+  box-shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 8px 24px rgb(0 0 0 / 30%);
+}
+
+/* Verification badges. Colour is a reinforcement, never the only signal:
+   each badge also carries its own word. */
+.mz-ok,
+.mz-warn,
+.mz-no {
+  display: inline-block;
+  padding: 0.05em 0.5em;
+  border-radius: 999px;
+  font-size: 0.8em;
+  font-weight: 600;
+  white-space: nowrap;
+}
+/* Colours are set explicitly rather than taken from the theme's *-soft/*-1
+   pairs: measured on this background those pairs come out between 1.07:1 and
+   2.98:1, far below the 4.5:1 a small badge needs. Each pair below was
+   measured instead of assumed. */
+.mz-ok { background: #dcf3e4; color: #10562b; }
+.mz-warn { background: #fdeed3; color: #6b4300; }
+.mz-no { background: #fbe2e0; color: #8c1d14; }
+
+.dark .mz-ok { background: #16311f; color: #86e0a6; }
+.dark .mz-warn { background: #332611; color: #f0c173; }
+.dark .mz-no { background: #371c19; color: #f3a097; }
+
+/* The stack table is a chooser, so let the first column lead. */
+.mz-stack table { width: 100%; }
+.mz-stack td:first-child,
+.mz-stack th:first-child { white-space: nowrap; }
+
+/* Numbered steps as cards rather than a bare list. */
+.mz-steps ol {
+  list-style: none;
+  counter-reset: mz-step;
+  padding: 0;
+  margin: 1.25rem 0 0;
+  display: grid;
+  gap: 0.75rem;
+}
+.mz-steps ol li {
+  counter-increment: mz-step;
+  position: relative;
+  margin: 0;
+  padding: 0.9rem 1rem 0.9rem 3rem;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 10px;
+  background: var(--vp-c-bg-soft);
+}
+.mz-steps ol li::before {
+  content: counter(mz-step);
+  position: absolute;
+  left: 0.9rem;
+  top: 0.85rem;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  background: var(--vp-c-brand-1);
+  color: #fff;
+  font-size: 0.8rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+@media (min-width: 720px) {
+  .mz-steps ol { grid-template-columns: 1fr 1fr; }
+}
+
+/* ------------------------------------------------------------------
+   Mobile
+   ------------------------------------------------------------------ */
+/* The navigation mark is a solid navy tile, so its outer corners are
+   rounded rather than left square. VitePress renders it as
+   `img.VPImage.logo` at a 24px height, and 6px is 25% of that -- the top
+   of the 20-25% the brand guidance asks for, and enough to read as
+   rounded at 24px without softening the mark itself. The radius is on the
+   image, not on a wrapper, so nothing is added around the artwork.
+
+   The hero shows the same tile. Its radius is a percentage rather than a
+   pixel value so it stays proportional as the image resizes across
+   breakpoints -- 22% of 200px on desktop and of 76px on a phone, without a
+   rule for each. */
+.VPNavBarTitle .VPImage {
+  border-radius: 6px;
+}
+.VPHero .VPImage {
+  border-radius: 22%;
+}
+
+/* The stock hero draws its image at 320px. That suits a transparent
+   illustration; a solid navy tile at the same size reads as a block and
+   crowds a 56px headline. 200px keeps it a mark rather than a slab, and
+   the image box shrinks with it so no empty space is left behind. */
+@media (min-width: 640px) {
+  .VPHome .VPHero .image-container {
+    width: 200px;
+    height: 200px;
+  }
+  .VPHome .VPHero .image-src {
+    width: 200px;
+    height: 200px;
+    max-width: 200px;
+    max-height: 200px;
+  }
+}
+
+@media (max-width: 639px) {
+  /* The stock hero reserves a fixed 320px box for the mark, so a 76px logo
+     sits in the middle of 244px of nothing and pushes the headline and both
+     buttons down the screen. Collapse the box to the image. */
+  .VPHome .VPHero .image { margin: 0 auto 8px; }
+  .VPHome .VPHero .image-container {
+    width: auto;
+    height: auto;
+    padding: 0;
+    margin: 0;
+    transform: none;
+  }
+  .VPHome .VPHero .image-src {
+    position: static;
+    top: auto;
+    left: auto;
+    max-width: 76px;
+    max-height: 76px;
+    transform: none;
+  }
+
+  /* The hero headline is three sentences; at phone width the stock size
+     wraps to five or six lines and pushes the buttons off-screen. */
+  .VPHero .name { font-size: 2.1rem; line-height: 1.15; }
+  .VPHero .text { font-size: 1.75rem; line-height: 1.2; }
+  .VPHero .tagline { font-size: 1rem; line-height: 1.55; margin-top: 0.75rem; }
+
+  /* Two full-width actions, stacked. Avoids a half-width button orphaned
+     on its own row. */
+  .VPHero .actions { flex-direction: column; gap: 0.6rem; }
+  .VPHero .actions .action { flex: 1 1 auto; width: 100%; }
+  .VPHero .actions .action .VPButton { width: 100%; text-align: center; }
+
+  .VPHero .image { margin-bottom: 0.5rem; }
+  .mz-lede { font-size: 1rem; }
+}
+
+/* A code block scrolls inside its own box. Without this the longest line
+   sets the page width and the whole document scrolls sideways. */
+.vp-doc div[class*='language-'] > pre {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.vp-doc div[class*='language-'] code {
+  white-space: pre;
+}
+
+/* Focus must stay visible everywhere, including on the hero buttons. */
+.VPButton:focus-visible,
+.vp-doc a:focus-visible,
+.VPNavBarMenuLink:focus-visible,
+.copy:focus-visible {
+  outline: 2px solid var(--mz-focus);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
