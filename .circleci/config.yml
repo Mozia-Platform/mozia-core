@@ -120,6 +120,7 @@ commands:
               echo "composer:   $(composer --version 2>/dev/null | head -1)"
               if [ -n "${DB_HOST:-}" ]; then
                 echo "postgres:   $(php -r '$p=new PDO("pgsql:host=".getenv("DB_HOST").";port=".getenv("DB_PORT").";dbname=".getenv("DB_DATABASE"),getenv("DB_USERNAME"),getenv("DB_PASSWORD")); echo $p->query("show server_version")->fetchColumn();')"
+                echo "collation:  $(php -r '$p=new PDO("pgsql:host=".getenv("DB_HOST").";port=".getenv("DB_PORT").";dbname=".getenv("DB_DATABASE"),getenv("DB_USERNAME"),getenv("DB_PASSWORD")); echo $p->query("select concat_ws(chr(32), datlocprovider, datcollate) from pg_database where datname = current_database()")->fetchColumn();')"
               fi
               if command -v node >/dev/null; then echo "node:       $(node --version)"; fi
             } | tee test-results/environment.txt
