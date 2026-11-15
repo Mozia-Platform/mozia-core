@@ -419,19 +419,8 @@ echo "File uploaded, and an unauthenticated request for it is refused (401)."
 
 `npm install @mozia/js` therefore installs **0.2.0**, which is **not** the version this
 guide was verified with. Use it knowing that; the examples below were checked against
-0.3.0 built from source.
-
-Mozia maintainers with repository access can use the exact verified source:
-
-```bash
-git clone --branch phase-0/sdk-stabilization https://github.com/Mozia-Platform/mozia-js.git
-cd mozia-js && npm install && npm run build && npm pack
-# then, in your project:
-npm install /path/to/mozia-js/mozia-js-0.3.0.tgz
-```
-
-That is an **internal** procedure for a private repository — it is not public
-installation, and it publishes nothing.
+0.3.0 built from source. That source is not publicly available yet: the SDK repositories
+are private, so there is no way to install 0.3.0 today.
 
 > **Publication blockers.** `@mozia/js`, `@mozia/react-native` and `mozia-cli` each have a
 > `package-lock.json` that disagrees with its `package.json` on version — and for the

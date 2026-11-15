@@ -154,8 +154,11 @@ Laravel · React · Inertia.js · PostgreSQL · Redis · Queue Workers
 ## Documentation
 
 The documentation ships in this repository.
-**[docs-site/](docs-site/)** is the developer guide (a VitePress site you can build locally),
-and **[docs/](docs/)** holds the installation and operations references.
+**[docs-site/](docs-site/)** is the developer guide's source (VitePress), and
+**[docs/](docs/)** holds the installation and operations references. The docs site's own
+build is not part of CI or of release qualification: its lockfile does not install with a
+strict `npm ci`, and its toolchain (VitePress 1.6.4, Vite 5) carries Vite advisories that
+have no fix in a VitePress 1.x release.
 
 - [Quick Start](docs-site/guide/quick-start.md) · [Getting Started](docs/GETTING_STARTED.md)
 - [API Reference](docs-site/api/index.md)
