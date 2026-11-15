@@ -3,10 +3,13 @@
 A first run of the open-source Core, from a clean machine to a working Dashboard, an app,
 a collection, records, an app user and a JavaScript client.
 
-Everything below is meant to run verbatim against a fresh PostgreSQL 16. **No CI job runs
-this guide yet.** An earlier version of this page named a `DOCS-DX-01 acceptance` job, but
-no such workflow exists in this repository. If an instruction here stops working, please
-report it.
+Everything below is meant to run verbatim against a fresh PostgreSQL 16. **Only part of it
+is exercised by CI, and not automatically:** the release candidate's manual CircleCI gate G6
+(`scripts/qualification/g6-fresh-install.sh`) runs the `bash quickstart` blocks of §8–§15,
+in order, on a production-shaped install without Docker, on PHP 8.2 and 8.4 — substituting
+its own URL and `php artisan` for `docker exec mozia-app php artisan`. It passed at the 1.0
+release candidate. The Docker steps (§2–§7) and the JavaScript client (§16) are not run by
+any CI job. If an instruction here stops working, please report it.
 
 Core runs **without** the private `mozia-cloud` package. Nothing in this guide installs
 it, and the resulting deployment has no billing or quota enforcement.
@@ -416,19 +419,8 @@ echo "File uploaded, and an unauthenticated request for it is refused (401)."
 
 `npm install @mozia/js` therefore installs **0.2.0**, which is **not** the version this
 guide was verified with. Use it knowing that; the examples below were checked against
-0.3.0 built from source.
-
-Mozia maintainers with repository access can use the exact verified source:
-
-```bash
-git clone --branch phase-0/sdk-stabilization https://github.com/Mozia-Platform/mozia-js.git
-cd mozia-js && npm install && npm run build && npm pack
-# then, in your project:
-npm install /path/to/mozia-js/mozia-js-0.3.0.tgz
-```
-
-That is an **internal** procedure for a private repository — it is not public
-installation, and it publishes nothing.
+0.3.0 built from source. That source is not publicly available yet: the SDK repositories
+are private, so there is no way to install 0.3.0 today.
 
 > **Publication blockers.** `@mozia/js`, `@mozia/react-native` and `mozia-cli` each have a
 > `package-lock.json` that disagrees with its `package.json` on version — and for the

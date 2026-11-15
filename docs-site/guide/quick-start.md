@@ -13,9 +13,10 @@ registries in the versions documented here. `docker pull` will not work; the ima
 built from source below. See [SDK status](/sdks/) and [Supported features](/guide/features).
 :::
 
-The steps follow the repository's `docs/GETTING_STARTED.md`, which was executed end to end
-during release-candidate verification, on **PostgreSQL 16** with PHP 8.2 and 8.4 — see
-[Compatibility](/guide/compatibility).
+The steps follow the repository's `docs/GETTING_STARTED.md`. Its §8–§15 (deployment check
+to file upload) were executed during release-candidate verification, on **PostgreSQL 16**
+with PHP 8.2 and 8.4, on an install without Docker; the Docker steps and the JavaScript
+client were not — see [Compatibility](/guide/compatibility).
 
 ## 1. Build the image
 

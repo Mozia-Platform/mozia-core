@@ -19,14 +19,13 @@ The API is `async`/`await` throughout.
 
 ## Install
 
-Once a version is tagged:
+Once the repository is public and a version is tagged:
 
 ```swift
 .package(url: "https://github.com/Mozia-Platform/mozia-ios", from: "<tagged version>")
 ```
 
-No tag exists today, so this will fail to resolve. Do not point SwiftPM at
-a branch of a private repository as a substitute.
+The repository is not public and has no tag today, so this will fail to resolve.
 
 ## Initialize
 
