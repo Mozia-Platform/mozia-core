@@ -3,10 +3,13 @@
 A first run of the open-source Core, from a clean machine to a working Dashboard, an app,
 a collection, records, an app user and a JavaScript client.
 
-Everything below is meant to run verbatim against a fresh PostgreSQL 16. **No CI job runs
-this guide yet.** An earlier version of this page named a `DOCS-DX-01 acceptance` job, but
-no such workflow exists in this repository. If an instruction here stops working, please
-report it.
+Everything below is meant to run verbatim against a fresh PostgreSQL 16. **Only part of it
+is exercised by CI, and not automatically:** the release candidate's manual CircleCI gate G6
+(`scripts/qualification/g6-fresh-install.sh`) runs the `bash quickstart` blocks of §8–§15,
+in order, on a production-shaped install without Docker, on PHP 8.2 and 8.4 — substituting
+its own URL and `php artisan` for `docker exec mozia-app php artisan`. It passed at the 1.0
+release candidate. The Docker steps (§2–§7) and the JavaScript client (§16) are not run by
+any CI job. If an instruction here stops working, please report it.
 
 Core runs **without** the private `mozia-cloud` package. Nothing in this guide installs
 it, and the resulting deployment has no billing or quota enforcement.

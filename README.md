@@ -20,9 +20,9 @@
 
 <p align="center">
   <a href="docs-site/">📚 Documentation</a> ·
-  <a href="#-quick-start">Quick Start</a> ·
-  <a href="#-features">Features</a> ·
-  <a href="#-license">License</a>
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#license">License</a>
 </p>
 
 <p align="center">
@@ -43,7 +43,9 @@ instructions, so they are kept apart here.
 Use this to run Mozia as software. Full guide:
 **[docs/GETTING_STARTED.md](docs/GETTING_STARTED.md)** — it covers PostgreSQL 16, Redis,
 object storage, `APP_KEY`, migrations, bucket provisioning, your first app and API key,
-and a JavaScript client, and it is executed end to end by CI.
+and a JavaScript client. Sections 8–15 (deployment check to file upload) ran unchanged in
+the release candidate's manual CircleCI gate G6, on PHP 8.2 and 8.4 against PostgreSQL 16;
+no CI job runs the Docker steps (2–7) or the JavaScript client (16).
 
 **There is no published Mozia image.** Nothing exists on Docker Hub or GHCR, so the
 image is built from source:
@@ -61,8 +63,9 @@ Then follow [the guide](docs/GETTING_STARTED.md) from step 3.
 Use this to develop Mozia. It runs the application from your working tree with Laravel
 Sail, and it is **not** how a release is deployed.
 
-**Requirements:** Docker, plus PHP 8.2+ and Composer on the host — `composer install` runs
-before the containers exist.
+**Requirements:** Docker, plus PHP 8.2+, Composer, Node.js and npm on the host —
+`composer install` runs before the containers exist, and the Dashboard assets are built on
+the host.
 
 ```bash
 git clone https://github.com/Mozia-Platform/mozia-core.git
@@ -98,10 +101,12 @@ it does can be done through the REST API shown in
 <details>
 <summary>Install without Docker</summary>
 
-Requires PHP 8.2+, Node.js, PostgreSQL 16, Redis. Set `DB_HOST=127.0.0.1`,
-`REDIS_HOST=127.0.0.1` in `.env`.
+Requires PHP 8.2+, Node.js, PostgreSQL 16, Redis. Create `.env` first (`key:generate`
+writes into it), then set `DB_HOST=127.0.0.1`, `REDIS_HOST=127.0.0.1` and the `DB_*`
+credentials in it.
 
 ```bash
+cp .env.example .env
 composer install && php artisan key:generate && php artisan migrate
 npm install && npm run build
 php artisan serve
@@ -142,18 +147,20 @@ GET /api/apps/{app}/collections/posts/records?where={"likes":{"$gt":100}}&order=
 
 Laravel · React · Inertia.js · PostgreSQL · Redis · Queue Workers
 
-**PostgreSQL 16 is the only supported engine**: the Core 1.0 target, and the engine release-candidate testing runs on. That is not a certification; see the release notes for what was qualified. MySQL and MariaDB are exercised in CI so that a divergence in record query semantics is caught rather than discovered later — that is regression coverage, not production support. [docs/operations/QUERY_SEMANTICS_CONTRACT.md](docs/operations/QUERY_SEMANTICS_CONTRACT.md) records which clauses are implemented and enforced on every engine and which remain proposals.
+**PostgreSQL 16 is the only supported engine**: the Core 1.0 target, and the engine release-candidate testing runs on. That is not a certification; see [Compatibility](docs-site/guide/compatibility.md) for what was qualified. MySQL and MariaDB are exercised in CI so that a divergence in record query semantics is caught rather than discovered later — that is regression coverage, not production support. [docs/operations/QUERY_SEMANTICS_CONTRACT.md](docs/operations/QUERY_SEMANTICS_CONTRACT.md) records which clauses are implemented and enforced on every engine and which remain proposals.
 
 ---
 
 ## Documentation
 
-Full documentation: **[mozia-platform.github.io/mozia-docs](https://mozia-platform.github.io/mozia-docs/)**
+The documentation ships in this repository.
+**[docs-site/](docs-site/)** is the developer guide (a VitePress site you can build locally),
+and **[docs/](docs/)** holds the installation and operations references.
 
-- [Getting Started](https://mozia-platform.github.io/mozia-docs/getting-started/quick-start)
-- [API Reference](https://mozia-platform.github.io/mozia-docs/api/authentication)
-- [Query Engine](https://mozia-platform.github.io/mozia-docs/architecture/query-engine)
-- [Authentication](https://mozia-platform.github.io/mozia-docs/sdk/authentication)
+- [Quick Start](docs-site/guide/quick-start.md) · [Getting Started](docs/GETTING_STARTED.md)
+- [API Reference](docs-site/api/index.md)
+- [Query semantics](docs/operations/QUERY_SEMANTICS_CONTRACT.md)
+- [Authentication](docs-site/guide/authentication.md)
 
 ---
 
@@ -163,8 +170,10 @@ Full documentation: **[mozia-platform.github.io/mozia-docs](https://mozia-platfo
 # With Sail (Docker)
 ./vendor/bin/sail test
 
-# Without Docker — ensure PostgreSQL `testing` database exists:
+# Without Docker — the PostgreSQL `testing` database must exist, and the suite renders
+# Dashboard pages, so the Vite assets must be built first:
 createdb testing  # or: psql -c "CREATE DATABASE testing;"
+npm run build
 php artisan test
 ```
 

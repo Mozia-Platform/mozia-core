@@ -6,7 +6,7 @@ Thank you for your interest in contributing to Mozia! This document provides gui
 
 1. **Fork** the repository and clone your fork
 2. **Create a branch** for your work: `git checkout -b feature/your-feature-name`
-3. **Set up** the development environment (see [README Quick Start](README.md#-quick-start))
+3. **Set up** the development environment (see [README Quick Start](README.md#quick-start))
 
 ## Development
 
