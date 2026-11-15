@@ -11,6 +11,12 @@
         "mozia"
     ],
     "license": "Apache-2.0",
+    "authors": [
+        {
+            "name": "Mokhlas Hussein",
+            "role": "Creator and maintainer"
+        }
+    ],
     "require": {
         "php": "^8.2",
         "dedoc/scramble": "^0.13.14",
