@@ -180,8 +180,10 @@ Report vulnerabilities to **moziaplatform@gmail.com**
 
 ## License
 
-Copyright 2026 Mokhlas Hussein
+Mozia Platform is the project name, created and owned by **Mokhlas Hussein**.
 
-Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE) for the full text.
+Copyright © 2026 Mokhlas Hussein.
+
+Mozia Core is licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE) for the full text and [NOTICE](NOTICE) for the project's attribution notice.
 
 Third-party components retain their own copyright notices and licences.
