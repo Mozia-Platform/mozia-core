@@ -172,7 +172,7 @@ export default defineConfig({
 
     footer: {
       message: 'Your Backend. Your Database. Your Hosting.',
-      copyright: 'Mozia Core is licensed under the Apache License, Version 2.0.',
+      copyright: '© 2026 Mokhlas Hussein. Mozia Core is licensed under the Apache License, Version 2.0.',
     },
 
     docFooter: { prev: 'Previous', next: 'Next' },
