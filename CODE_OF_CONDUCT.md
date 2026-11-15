@@ -39,7 +39,7 @@ Examples of unacceptable behavior include:
 ## Enforcement
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
-reported to **moziaplatform@gmail.com**. All complaints will be reviewed and
+reported to **contact@imokhles.com**. All complaints will be reviewed and
 investigated promptly and fairly.
 
 ## Attribution

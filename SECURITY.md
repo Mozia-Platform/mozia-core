@@ -6,7 +6,7 @@ If you discover a security vulnerability in Mozia, please report it responsibly.
 
 **Do not** open a public GitHub issue for security vulnerabilities.
 
-Instead, please email **moziaplatform@gmail.com** with:
+Instead, please email **contact@imokhles.com** with:
 
 - A description of the vulnerability
 - Steps to reproduce

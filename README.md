@@ -188,7 +188,7 @@ php artisan test
 
 ## Security
 
-Report vulnerabilities to **moziaplatform@gmail.com**
+Report vulnerabilities to **contact@imokhles.com**
 
 ## License
 
