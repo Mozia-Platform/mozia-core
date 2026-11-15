@@ -262,13 +262,22 @@ jobs:
           at: .
       - composer-install:
           php: << parameters.php >>
+      # One file per `php -l`: before PHP 8.3 it lints only the first file it is given.
       - run:
           name: PHP << parameters.php >> syntax check
           command: |
             set -euo pipefail
-            find app Modules plugins config database routes bootstrap tests -name '*.php' -print0 \
-              | xargs -0 -n 200 -P 2 php -l > /tmp/php-lint.txt
-            echo "$(grep -c 'No syntax errors' /tmp/php-lint.txt) files: no syntax errors"
+            dirs=(app Modules plugins config database routes bootstrap tests)
+            files=$(find "${dirs[@]}" -name '*.php' -print0 | tr -dc '\0' | wc -c | tr -d ' ')
+            [ "$files" -gt 0 ] || { echo "no PHP files found"; exit 1; }
+            : > /tmp/php-lint.txt
+            failed=0
+            while IFS= read -r -d '' f; do
+              php -l "$f" >> /tmp/php-lint.txt 2>&1 || { failed=$((failed + 1)); echo "does not parse: $f"; }
+            done < <(find "${dirs[@]}" -name '*.php' -print0 | sort -z)
+            ok=$(grep -c '^No syntax errors detected in ' /tmp/php-lint.txt || true)
+            echo "$ok of $files files: no syntax errors on $(php -r 'echo PHP_VERSION;')"
+            [ "$failed" -eq 0 ] && [ "$ok" -eq "$files" ]
       - run:
           name: Prepare the application
           command: |
