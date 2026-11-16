@@ -1,11 +1,11 @@
 # Known limitations
 
-Limits of the Core 1.0 release candidate that you should plan around. Excluded features
+Limits of Core 1.0.0 that you should plan around. Excluded features
 are listed under [Supported features](/guide/features#excluded-from-core-1-0).
 
 ## Platform
 
-- **PostgreSQL 16 is the only supported engine.** The release candidate was qualified on
+- **PostgreSQL 16 is the only supported engine.** Core 1.0.0 was qualified on
   PostgreSQL 16 with PHP 8.2 and 8.4. Other PostgreSQL majors work but are not qualified;
   `mozia:deployment-check` warns on them. PHP 8.3 (the Docker image's version) is not
   separately tested.

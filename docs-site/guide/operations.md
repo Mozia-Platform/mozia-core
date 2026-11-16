@@ -63,8 +63,8 @@ holds records of deleted collections, that migration **refuses** and changes not
 what happens to them, and run `migrate` again. Adding the keys locks the records table
 against writes while it scans, so run it in a maintenance window on a large table.
 
-Builds before the release candidate wrote **two** record-version rows for every record
-write (a listener was registered twice). The release candidate writes one. Existing
+Builds before the 1.0.0 release candidate wrote **two** record-version rows for every record
+write (a listener was registered twice). Core 1.0.0 writes one. Existing
 duplicate rows are kept: Core does not delete version history.
 
 After an upgrade, public dashboard registration is **off**; set

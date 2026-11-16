@@ -50,8 +50,8 @@ Delivery (REL-09B):
 - **No buffering.** Events written during an outage are not delivered later.
 
 Realtime is **Beta**. A two-client run against a local Reverb passed (REL-09, REL-09B; PHP
-8.4, PostgreSQL 18). It has not yet been run on PostgreSQL 16 or the release-candidate
-build.
+8.4, PostgreSQL 18). The same two-client run passed in the Core 1.0.0 qualification on
+PostgreSQL 16 with PHP 8.2 and 8.4 (gate G13, 19/19 checks).
 
 ### DevTools (conditional)
 

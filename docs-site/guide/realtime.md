@@ -76,9 +76,9 @@ record writes queue no realtime work at all.
 
 | Verified | Where |
 | --- | --- |
-| Two clients against a running Reverb: authorised delivery, refused subscription, per-recipient record ACL and field redaction, revocation between events, no delivery to a third socket | Local, release candidate, PHP 8.4 and PostgreSQL 18 (19/19 checks) |
-| Transport down, transport absent, realtime queue refusing jobs: writes succeed, no failed jobs | Local, release candidate |
-| The same on PostgreSQL 16 | Release candidate, PHP 8.4 and PostgreSQL 16, in CI (19/19 checks) |
+| Two clients against a running Reverb: authorised delivery, refused subscription, per-recipient record ACL and field redaction, revocation between events, no delivery to a third socket | Local, 1.0.0 release candidate, PHP 8.4 and PostgreSQL 18 (19/19 checks) |
+| Transport down, transport absent, realtime queue refusing jobs: writes succeed, no failed jobs | Local, 1.0.0 release candidate |
+| The same on PostgreSQL 16 | Core 1.0.0 qualification, PHP 8.2 and 8.4 with PostgreSQL 16, in CI (19/19 checks) |
 
 - The **Flutter** SDK surfaces realtime failures as a transport exception rather than the
   REST `503` contract, because it dials the socket directly instead of asking Core.

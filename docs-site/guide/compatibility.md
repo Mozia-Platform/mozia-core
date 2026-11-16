@@ -6,14 +6,14 @@ What Core 1.0 targets, what has actually been verified, and what is not implemen
 
 | Engine | Status |
 | --- | --- |
-| **PostgreSQL 16** | **The Core 1.0 target.** The release candidate was qualified here on PHP 8.2 and 8.4: the full test suite, a fresh installation, the foreign-key upgrade, backup and restore, queue and scheduler, live integration, the full browser suite, two-client realtime and the nginx upload limit. |
-| PostgreSQL 18 | Release-candidate testing also ran here (full suite, backup and restore, realtime). Not qualified; `mozia:deployment-check` warns. |
+| **PostgreSQL 16** | **The Core 1.0 target.** Core 1.0.0 was qualified here on PHP 8.2 and 8.4: the full test suite, a fresh installation, the foreign-key upgrade, backup and restore, queue and scheduler, live integration, the full browser suite, two-client realtime and the nginx upload limit. |
+| PostgreSQL 18 | Testing of the 1.0.0 release candidate also ran here (full suite, backup and restore, realtime). Not qualified; `mozia:deployment-check` warns. |
 | MySQL 8.4 | Compatibility test coverage. **Not supported in production.** |
 | MariaDB 10.11 / 11.4 | Compatibility test coverage. **Not supported in production.** |
 
 ## PHP
 
-PHP **8.2 or newer** is required. The Docker image ships 8.3; the release candidate's test
+PHP **8.2 or newer** is required. The Docker image ships 8.3; the Core 1.0.0 test
 suite passes on 8.2 and 8.4. 8.3 is not separately tested.
 
 MySQL and MariaDB are exercised in CI so that a divergence in query semantics is caught
@@ -56,6 +56,7 @@ is **off** unless `MOZIA_PAYMENTS_ENABLED=true`, and it is not supported in Core
 
 ## Release status
 
-Mozia has had **no public release**. There are no release tags and no published container
-image. Two older SDK versions are on npm (see [SDK status](/sdks/)); nothing else is
-published. This documentation describes the Core 1.0 **release candidate**.
+This documentation describes Mozia Core **1.0.0**, the first stable release. There is no
+published container image: build it from source as in the [Quick Start](/guide/quick-start).
+Two older SDK versions are on npm (see [SDK status](/sdks/)); no SDK is published in the
+version these pages document.

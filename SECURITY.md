@@ -19,7 +19,8 @@ We will acknowledge receipt within 48 hours and provide an update on our progres
 
 | Version | Supported          |
 | ------- | ------------------ |
-| Latest  | :white_check_mark: |
+| 1.0.x   | :white_check_mark: |
+| < 1.0   | :x:                |
 
 ## Security Updates
 
