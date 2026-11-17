@@ -31,7 +31,7 @@
 
 ---
 
-> Status: OSS alpha. Mozia is self-hostable and actively evolving.
+> Status: Mozia Core **1.0.0**, the first stable release. It is self-hostable; [Supported features](docs-site/guide/features.md) lists what it includes and excludes.
 
 ## Quick Start
 
@@ -44,7 +44,7 @@ Use this to run Mozia as software. Full guide:
 **[docs/GETTING_STARTED.md](docs/GETTING_STARTED.md)** — it covers PostgreSQL 16, Redis,
 object storage, `APP_KEY`, migrations, bucket provisioning, your first app and API key,
 and a JavaScript client. Sections 8–15 (deployment check to file upload) ran unchanged in
-the release candidate's manual CircleCI gate G6, on PHP 8.2 and 8.4 against PostgreSQL 16;
+the manual CircleCI gate G6 of the Core 1.0.0 qualification, on PHP 8.2 and 8.4 against PostgreSQL 16;
 no CI job runs the Docker steps (2–7) or the JavaScript client (16).
 
 **There is no published Mozia image.** Nothing exists on Docker Hub or GHCR, so the
@@ -147,7 +147,7 @@ GET /api/apps/{app}/collections/posts/records?where={"likes":{"$gt":100}}&order=
 
 Laravel · React · Inertia.js · PostgreSQL · Redis · Queue Workers
 
-**PostgreSQL 16 is the only supported engine**: the Core 1.0 target, and the engine release-candidate testing runs on. That is not a certification; see [Compatibility](docs-site/guide/compatibility.md) for what was qualified. MySQL and MariaDB are exercised in CI so that a divergence in record query semantics is caught rather than discovered later — that is regression coverage, not production support. [docs/operations/QUERY_SEMANTICS_CONTRACT.md](docs/operations/QUERY_SEMANTICS_CONTRACT.md) records which clauses are implemented and enforced on every engine and which remain proposals.
+**PostgreSQL 16 is the only supported engine**: the Core 1.0 target, and the engine Core 1.0.0 was qualified on. That is not a certification; see [Compatibility](docs-site/guide/compatibility.md) for what was qualified. A GitHub Actions workflow (`db-compat-02`) runs the record-query regression suite on MySQL 8.4 and MariaDB 10.11 and 11.4 so that a divergence in query semantics is caught rather than discovered later. It last passed on 2026-11-06, before the 1.0.0 release candidate, and was not part of the 1.0.0 qualification. That is regression coverage, not production support. [docs/operations/QUERY_SEMANTICS_CONTRACT.md](docs/operations/QUERY_SEMANTICS_CONTRACT.md) records which clauses are implemented and enforced on every engine and which remain proposals.
 
 ---
 

@@ -50,7 +50,7 @@ string `"true"`, and a query for the number `9` does not match `"9"`.
 
 This is implemented and covered by the query regression suite. It was measured on
 PostgreSQL 16, MySQL 8.4 and MariaDB 10.11 and 11.4 during the database-compatibility
-work, and re-run for the release candidate on PostgreSQL 18 and on PostgreSQL 16 (PHP 8.2
+work, and re-run for the 1.0.0 release candidate on PostgreSQL 18 and on PostgreSQL 16 (PHP 8.2
 and 8.4). Only PostgreSQL is supported in production. See
 [Compatibility](/guide/compatibility).
 

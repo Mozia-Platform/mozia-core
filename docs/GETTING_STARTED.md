@@ -1,14 +1,14 @@
-# Getting started with Mozia Core v0.1.0-rc.2
+# Getting started with Mozia Core 1.0.0
 
 A first run of the open-source Core, from a clean machine to a working Dashboard, an app,
 a collection, records, an app user and a JavaScript client.
 
 Everything below is meant to run verbatim against a fresh PostgreSQL 16. **Only part of it
-is exercised by CI, and not automatically:** the release candidate's manual CircleCI gate G6
+is exercised by CI, and not automatically:** the manual CircleCI release gate G6
 (`scripts/qualification/g6-fresh-install.sh`) runs the `bash quickstart` blocks of §8–§15,
 in order, on a production-shaped install without Docker, on PHP 8.2 and 8.4 — substituting
-its own URL and `php artisan` for `docker exec mozia-app php artisan`. It passed at the 1.0
-release candidate. The Docker steps (§2–§7) and the JavaScript client (§16) are not run by
+its own URL and `php artisan` for `docker exec mozia-app php artisan`. It passed in the
+Core 1.0.0 qualification. The Docker steps (§2–§7) and the JavaScript client (§16) are not run by
 any CI job. If an instruction here stops working, please report it.
 
 Core runs **without** the private `mozia-cloud` package. Nothing in this guide installs
@@ -25,7 +25,7 @@ You also need, reachable from the container:
 
 | Service | Version | Why |
 | --- | --- | --- |
-| PostgreSQL | **16** | The only supported engine: the Core 1.0 target, which release-candidate testing runs on. Not MySQL or MariaDB. |
+| PostgreSQL | **16** | The only supported engine: the Core 1.0 target, on which Core 1.0.0 was qualified. Not MySQL or MariaDB. |
 | Redis | 7 | Cache. Optional — a file cache works, more slowly. |
 | S3-compatible object storage | any | Only if you set `FILESYSTEM_DISK=s3`. `local` needs nothing. |
 

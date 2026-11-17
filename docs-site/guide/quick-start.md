@@ -6,15 +6,14 @@ uploaded file and a deployment check.
 You need **Docker**, **git**, `curl` and `python3`. PHP, Composer and Node run inside the
 image build, so you do not install them.
 
-::: info Release candidate, not a release
-This documentation describes the **Mozia Core 1.0 release candidate**. Nothing has been
-released: there is no published image and no release tag, and the SDKs are not on their
-registries in the versions documented here. `docker pull` will not work; the image is
-built from source below. See [SDK status](/sdks/) and [Supported features](/guide/features).
+::: info Core 1.0.0
+This documentation describes **Mozia Core 1.0.0**. There is no published image, and the
+SDKs are not on their registries in the versions documented here. `docker pull` will not
+work; the image is built from source below. See [SDK status](/sdks/) and [Supported features](/guide/features).
 :::
 
 The steps follow the repository's `docs/GETTING_STARTED.md`. Its §8–§15 (deployment check
-to file upload) were executed during release-candidate verification, on **PostgreSQL 16**
+to file upload) were executed in the Core 1.0.0 qualification, on **PostgreSQL 16**
 with PHP 8.2 and 8.4, on an install without Docker; the Docker steps and the JavaScript
 client were not — see [Compatibility](/guide/compatibility).
 
@@ -33,7 +32,7 @@ one queue worker per queue (`default`, `realtime`) and the scheduler.
 
 ## 2. Start PostgreSQL 16
 
-PostgreSQL 16 is the engine Core 1.0 targets and the one release-candidate testing runs on.
+PostgreSQL 16 is the engine Core 1.0 targets and the one Core 1.0.0 was qualified on.
 
 ```bash
 docker network create mozia-net

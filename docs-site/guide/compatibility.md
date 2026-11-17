@@ -6,18 +6,20 @@ What Core 1.0 targets, what has actually been verified, and what is not implemen
 
 | Engine | Status |
 | --- | --- |
-| **PostgreSQL 16** | **The Core 1.0 target.** The release candidate was qualified here on PHP 8.2 and 8.4: the full test suite, a fresh installation, the foreign-key upgrade, backup and restore, queue and scheduler, live integration, the full browser suite, two-client realtime and the nginx upload limit. |
-| PostgreSQL 18 | Release-candidate testing also ran here (full suite, backup and restore, realtime). Not qualified; `mozia:deployment-check` warns. |
-| MySQL 8.4 | Compatibility test coverage. **Not supported in production.** |
-| MariaDB 10.11 / 11.4 | Compatibility test coverage. **Not supported in production.** |
+| **PostgreSQL 16** | **The Core 1.0 target.** Core 1.0.0 was qualified here on PHP 8.2 and 8.4: the full test suite, a fresh installation, the foreign-key upgrade, backup and restore, queue and scheduler, live integration, the full browser suite, two-client realtime and the nginx upload limit. |
+| PostgreSQL 18 | Testing of the 1.0.0 release candidate also ran here (full suite, backup and restore, realtime). Not qualified; `mozia:deployment-check` warns. |
+| MySQL 8.4 | Regression coverage only, last run 2026-11-06; not part of the 1.0.0 qualification. **Not supported in production.** |
+| MariaDB 10.11 / 11.4 | Regression coverage only, last run 2026-11-06; not part of the 1.0.0 qualification. **Not supported in production.** |
 
 ## PHP
 
-PHP **8.2 or newer** is required. The Docker image ships 8.3; the release candidate's test
+PHP **8.2 or newer** is required. The Docker image ships 8.3; the Core 1.0.0 test
 suite passes on 8.2 and 8.4. 8.3 is not separately tested.
 
-MySQL and MariaDB are exercised in CI so that a divergence in query semantics is caught
-early. That is regression coverage, **not** production support. Running Mozia on them is
+The `db-compat-02` GitHub Actions workflow runs the regression suite on MySQL 8.4 and
+MariaDB 10.11 and 11.4 so that a divergence in query semantics is caught early. It last
+passed on 2026-11-06, before the 1.0.0 release candidate, and did not run for the 1.0.0
+qualification. That is regression coverage, **not** production support. Running Mozia on them is
 not a supported configuration.
 
 ## Query semantics
@@ -35,9 +37,9 @@ proposed. It is the authority; this page summarises it.
 | C7.2 / C7.3 — `$regex` | **Implemented** on PostgreSQL: data fields only, 256 characters, no backreferences, 2 s limit. Dialects differ between engines; not portable. |
 | Numeric domains, ordering, nested paths and others | See the contract — several remain proposals |
 
-Implemented does not mean certified. The clauses above are enforced by tests on MySQL and
-MariaDB so divergence is caught, which is not the same as supporting those engines in
-production.
+Implemented does not mean certified. The clauses above are pinned by tests that also run on
+MySQL and MariaDB when the `db-compat-02` workflow runs (last on 2026-11-06), which is not
+the same as supporting those engines in production.
 
 ## Realtime
 
@@ -56,6 +58,7 @@ is **off** unless `MOZIA_PAYMENTS_ENABLED=true`, and it is not supported in Core
 
 ## Release status
 
-Mozia has had **no public release**. There are no release tags and no published container
-image. Two older SDK versions are on npm (see [SDK status](/sdks/)); nothing else is
-published. This documentation describes the Core 1.0 **release candidate**.
+This documentation describes Mozia Core **1.0.0**, the first stable release. There is no
+published container image: build it from source as in the [Quick Start](/guide/quick-start).
+Two older SDK versions are on npm (see [SDK status](/sdks/)); no SDK is published in the
+version these pages document.
