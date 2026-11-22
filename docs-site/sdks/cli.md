@@ -42,6 +42,6 @@ reach push and cloud functions — and reports Core 1.0's refusals as they are:
 ## Known limitations
 
 - 0.2.0 unpublished; the registry copy is 0.1.0.
-- The `package.json` and `package-lock.json` versions agree (0.2.0). The published
-  0.1.0 declares MIT in its metadata; the licence is Apache-2.0, and the 0.2.0 candidate
-  declares it consistently.
+- The `package.json` and `package-lock.json` versions agree (0.2.0).
+- Licence metadata: the published 0.1.0 and the manifest on `main` say MIT, while the
+  licence is Apache-2.0. The manifest must say Apache-2.0 before 0.2.0 is published.
