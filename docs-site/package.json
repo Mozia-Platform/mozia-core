@@ -7,7 +7,8 @@
   "scripts": {
     "dev": "vitepress dev",
     "build": "vitepress build",
-    "preview": "vitepress preview"
+    "preview": "vitepress preview",
+    "check-claims": "bash scripts/check-claims.sh"
   },
   "devDependencies": {
     "vitepress": "^1.5.0"
