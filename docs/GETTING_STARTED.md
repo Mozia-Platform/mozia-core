@@ -415,24 +415,32 @@ echo "File uploaded, and an unauthenticated request for it is refused (401)."
 | Package | On npm | Verified against this release |
 | --- | --- | --- |
 | `@mozia/js` | **0.2.0** (latest; 0.1.0 also present, both 2026-03-14) | **0.3.0**, which is *not* published |
-| `mozia-cli` | **0.1.0** | 0.2.0 is *not* published, and the CLI has **no runtime verification** |
+| `mozia-cli` | **0.1.0** | 0.2.0 is *not* published; its 89 automated tests pass, and live verification against this release is pending |
 
 `npm install @mozia/js` therefore installs **0.2.0**, which is **not** the version this
 guide was verified with. Use it knowing that; the examples below were checked against
 0.3.0 built from source. That source is not publicly available yet: the SDK repositories
 are private, so there is no way to install 0.3.0 today.
 
-> **Publication blockers.** `@mozia/js`, `@mozia/react-native` and `mozia-cli` each have a
-> `package-lock.json` that disagrees with its `package.json` on version — and for the
-> first two on **licence** as well (`package.json` says Apache-2.0, the lockfile and the
-> published package say MIT). These must be reconciled before anything is published.
+> **Publication status.** `@mozia/js` 0.3.0 and `mozia-cli` 0.2.0 have lockfiles whose
+> version agrees with `package.json`. The versions already on npm (`@mozia/js` 0.1.0 and
+> 0.2.0, `mozia-cli` 0.1.0) declare MIT in their metadata; the licence is Apache-2.0.
+> `@mozia/react-native` 0.2.0 depends on `@mozia/js` 0.3.0, so it can only be published
+> after it.
 >
-> The Flutter, iOS and Android SDKs have **no runtime verification** against a server;
-> their suites are serialization tests only.
+> **Client SDKs do not offer push or cloud functions.** Core 1.0 serves those only to a
+> server key (`X-Mozia-Api-Key`), which must never ship in a client. In the 0.3.0 / 0.2.0
+> candidates, the client SDKs' `push` and `functions` methods fail locally with code
+> `CLIENT_UNSUPPORTED`, without sending a request.
+>
+> Live verification of every SDK against Core 1.0.0 on PostgreSQL 16 is pending
+> (MOZIA-SDK-REMEDIATION-01); see `docs-site/sdks/index.md`.
 
 ### Example
 
-Verified against `@mozia/js` 0.3.0 and this release:
+Run against this release on PostgreSQL 16 with `@mozia/js` 0.3.0 built from source
+(signup, login, create, query; 2026-11-22). `COLLECTION_ID` is the numeric id from
+step 12, not the collection's name:
 
 ```js
 import { Mozia } from '@mozia/js';

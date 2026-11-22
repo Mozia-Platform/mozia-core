@@ -10,17 +10,15 @@ client than this page describes.
 
 ## Verified
 
-- **Live against Core**: `login`, `apps create`, `apps list`, `collections create`,
-  `collections list`, `keys list`, `records query` all succeed; an unknown command and a
-  cross-tenant access attempt each exit **1**.
+- **Automated tests**: `npm test` runs **89** tests. They run the packaged `mozia`
+  entry point against a local stub server and assert output, request contracts
+  (including `collections permissions`) and exit codes; 89 pass on the 0.2.0 source.
 - Installed from a generated tarball: the `mozia` bin link resolves and reports its
   version correctly.
-
-::: danger No test suite
-This package has **no test script and no test directory**. Its green CI means it
-typechecks and builds — not that it works. The verification above was performed
-separately.
-:::
+- Live against **Core 1.0.0 on PostgreSQL 16**: **pending — MOZIA-SDK-REMEDIATION-01**.
+  Earlier live runs (`login`, `apps`, `collections`, `keys list`, `records query`, exit
+  `1` on an unknown command and on cross-tenant access) used a pre-1.0 Core and are not
+  counted.
 
 ## Usage (unpublished draft)
 
@@ -37,8 +35,13 @@ elsewhere.
 
 Successful commands exit `0`; failures exit `1`.
 
+The CLI is a developer tool that runs with dashboard or server credentials, so it can
+reach push and cloud functions — and reports Core 1.0's refusals as they are:
+`501 PUSH_UNAVAILABLE` and `503 CLOUD_CODE_DISABLED`.
+
 ## Known limitations
 
 - 0.2.0 unpublished; the registry copy is 0.1.0.
-- No automated test suite.
-- Licence metadata in the manifest disagrees with the bundled licence file — unresolved.
+- The `package.json` and `package-lock.json` versions agree (0.2.0). The published
+  0.1.0 declares MIT in its metadata; the licence is Apache-2.0, and the 0.2.0 candidate
+  declares it consistently.
