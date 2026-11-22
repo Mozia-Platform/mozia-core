@@ -107,9 +107,11 @@ HTTP status.
 
 - **Realtime (Beta) requires a Reverb-compatible broadcaster.** The Flutter client
   opens the socket **before** it registers the subscription with Core. So when no
-  transport is running, the failure arrives as a socket (transport) error on the
-  stream, not as Core's `503 REALTIME_UNAVAILABLE`; the `503` is only seen when a socket
-  connects but Core itself has no transport configured. See
+  transport is running, the failure is a transport error — in the 0.2.0 candidate a
+  `MoziaError` with status 0 and code `REALTIME_TRANSPORT_UNAVAILABLE` — not Core's
+  `503 REALTIME_UNAVAILABLE`; the `503` is only seen when a socket connects but Core
+  itself has no transport configured. Missing Reverb settings fail locally with
+  `REALTIME_NOT_CONFIGURED`. See
   [Realtime](../guide/realtime#what-happens-without-a-transport).
 - Live verification against Core 1.0.0 on PostgreSQL 16, and any device run:
   **pending — MOZIA-SDK-REMEDIATION-01**.

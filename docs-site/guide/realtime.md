@@ -81,8 +81,8 @@ record writes queue no realtime work at all.
 | The same on PostgreSQL 16 | Core 1.0.0 qualification, PHP 8.2 and 8.4 with PostgreSQL 16, in CI (19/19 checks) |
 
 - The **Flutter** SDK opens the socket before it registers the subscription with Core,
-  so with no transport running it reports a transport (socket) error rather than the
-  REST `503`. It still registers and authorises every channel through Core.
+  so with no transport running it reports a transport error (in the 0.2.0 candidate,
+  code `REALTIME_TRANSPORT_UNAVAILABLE`, status 0) rather than the REST `503`. It still registers and authorises every channel through Core.
 - The **iOS** and **Android** socket clients are implemented in the 0.2.0 candidates,
   not yet released; their live verification against Core 1.0.0 is pending.
 - SDK realtime against Core 1.0.0 on PostgreSQL 16 is being re-verified in
