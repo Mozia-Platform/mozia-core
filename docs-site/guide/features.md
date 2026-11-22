@@ -30,7 +30,7 @@ the API and still be excluded here; this page, not the route table, is the contr
 
 | Feature | What the API does |
 | --- | --- |
-| Push notifications | `push/send` answers `501 PUSH_UNAVAILABLE`; nothing is queued. Device installations still register. |
+| Push notifications | `push/send` answers `501 PUSH_UNAVAILABLE`; nothing is queued. Device installations still register, with a server key. |
 | Cloud Code (functions, hooks) | Creating, activating or invoking answers `503 CLOUD_CODE_DISABLED`. Listing, deleting and deactivating still work. |
 | Payments (Stripe plugin) | Off unless `MOZIA_PAYMENTS_ENABLED=true`. Not supported in 1.0 even when enabled. |
 | Billing, quotas, hosted mode | Not part of Core; inert unless a hosted deployment enables them |
@@ -38,6 +38,12 @@ the API and still be excluded here; this page, not the route table, is the contr
 | Adding another dashboard account to an app (team membership) | Not available; an app is operated by its owner and platform administrators |
 | MySQL, MariaDB, SQLite | Not supported in production ([Compatibility](/guide/compatibility)) |
 | Upgrades from pre-1.0 builds | Possible but not certified ([Operations](/guide/operations#upgrades)) |
+
+Push, cloud functions, hooks and device installations are served only to a server key
+(`X-Mozia-Api-Key`) or a dashboard session. A request carrying only an app key
+(`X-Mozia-App-Key`) is refused with `401 UNAUTHENTICATED` before the `501`/`503` above
+is reached. The client SDKs therefore do not offer these features: their `push` and
+`functions` methods fail locally with `CLIENT_UNSUPPORTED` ([SDK status](/sdks/)).
 
 ## Platform support
 
