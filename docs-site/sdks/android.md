@@ -2,10 +2,10 @@
 
 ## Status
 
-**No published artifact.** The library is not on Maven Central or any other
-repository, and the Gradle build declares **no `group` and no `version`**, so it
-cannot be published as it stands. The source compiles, lints and its unit tests
-pass in CI.
+**No published artifact.** The candidate source is **0.2.0**. The library is not on
+Maven Central or any other repository. The Maven coordinates (`io.mozia` /
+`mozia-android`) are **provisional** until the owner decides the group. The source
+compiles, lints and its unit tests pass.
 
 ## Runtime and platform
 
@@ -97,18 +97,36 @@ try {
 `MoziaError` is an `Exception` carrying `status`, optional `code` and optional field
 `errors`.
 
+## Realtime (Beta)
+
+A Pusher-protocol socket client for live queries is **implemented in the 0.2.0
+candidate, not yet released**. It registers the subscription with Core, connects to
+your Reverb server and authorises the private channel Core returns. Pass the Reverb
+app key, host, port and TLS flag of your deployment explicitly. A deployment without a
+transport refuses the subscription with `503 REALTIME_UNAVAILABLE`. See
+[Realtime](../guide/realtime) for the delivery guarantees.
+
+## Push and functions
+
+Not available to a client app. Core 1.0 serves them only to a server key, and the SDK
+must never hold one. In the 0.2.0 candidate, `push` and `functions` are deprecated and
+fail **locally, without a request**, with `MoziaError` code `CLIENT_UNSUPPORTED` and no
+HTTP status.
+
 ## Known limitations
 
-- **No published artifact, no `group`, no `version`.**
-- Verified on an **emulator** only. **Physical-device behaviour is not verified.**
-  An emulator reaches a host machine's server at `10.0.2.2`, not `localhost`.
-- Realtime needs a broadcaster; without one, subscribe fails with
-  `REALTIME_UNAVAILABLE`.
+- **No published artifact**; the Maven group is a pending owner decision.
+- Live verification against Core 1.0.0 on PostgreSQL 16, and emulator verification of
+  the 0.2.0 candidate: **pending — MOZIA-SDK-REMEDIATION-01**. Earlier emulator runs
+  used a pre-1.0 Core on PostgreSQL 18 and are not counted. **Physical-device
+  behaviour is not verified.** An emulator reaches a host machine's server at
+  `10.0.2.2`, not `localhost`.
 - Paginated responses decode into their element type — a fix for a generic-erasure
   bug that previously produced `LinkedTreeMap` and crashed consumers. Make sure you
   are past that change before relying on typed iteration.
 
 ## Full API
 
-See the [API reference](../api/). `Mozia` exposes `auth`, `records`, `files`,
-`push`, `functions` and `livequery`. Core 1.0 refuses `push` and `functions` (`501`/`503`).
+See the [API reference](../api/). `Mozia` exposes `auth`, `records`, `files` and
+`livequery`. `push` and `functions` remain only for source compatibility and fail
+locally with `CLIENT_UNSUPPORTED` (see [Push and functions](#push-and-functions)).
