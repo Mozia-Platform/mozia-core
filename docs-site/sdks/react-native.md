@@ -113,6 +113,11 @@ const { records, error, status } = useLiveQueryState(APP_ID, 'notes', {
   support as untested.
 - **Realtime needs a broadcaster.** Without one, `realtime/subscribe` answers
   `503 REALTIME_UNAVAILABLE` and `useLiveQueryState` surfaces that through `error`.
+- **Push and functions** come from `@mozia/js` and fail locally with
+  `CLIENT_UNSUPPORTED` — Core 1.0 serves them only to a server key, which an app must
+  never hold.
+- Live verification against Core 1.0.0 on PostgreSQL 16: **pending —
+  MOZIA-SDK-REMEDIATION-01**.
 - The package is not installable — see below.
 
 ## Packaging status

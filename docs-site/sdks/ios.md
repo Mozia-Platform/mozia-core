@@ -2,9 +2,10 @@
 
 ## Status
 
-**No released version.** The repository carries **zero git tags**, and Swift Package
-Manager resolves by tag — so there is no version for `.package(url:from:)` to find.
-The source builds and its unit tests pass; distribution does not exist yet.
+**No released version.** The candidate source is **0.2.0**, but the repository
+carries **zero git tags**, and Swift Package Manager resolves by tag — so there is no
+version for `.package(url:from:)` to find. The source builds and its unit tests pass;
+distribution does not exist yet.
 
 ## Runtime and platform
 
@@ -92,16 +93,33 @@ do {
 `MoziaError` carries `message`, `status`, optional `code` and optional field
 `errors`.
 
+## Realtime (Beta)
+
+A Pusher-protocol socket client for live queries is **implemented in the 0.2.0
+candidate, not yet released**. It registers the subscription with Core, connects to
+your Reverb server and authorises the private channel Core returns. Pass the Reverb
+app key, host, port and TLS flag of your deployment explicitly. A deployment without a
+transport refuses the subscription with `503 REALTIME_UNAVAILABLE`. See
+[Realtime](../guide/realtime) for the delivery guarantees.
+
+## Push and functions
+
+Not available to a client app. Core 1.0 serves them only to a server key, and the SDK
+must never hold one. In the 0.2.0 candidate, `push` and `functions` are deprecated and
+fail **locally, without a request**, with `MoziaError` code `CLIENT_UNSUPPORTED` and no
+HTTP status.
+
 ## Known limitations
 
 - **No tags, so no SwiftPM installation.**
-- Verified in the **iOS Simulator** only. **Physical-device behaviour is not
-  verified**, nor is background execution or push delivery.
-- Realtime needs a broadcaster; without one, subscribe fails with
-  `REALTIME_UNAVAILABLE`.
+- Live verification against Core 1.0.0 on PostgreSQL 16, and simulator verification of
+  the 0.2.0 candidate: **pending — MOZIA-SDK-REMEDIATION-01**. Earlier simulator runs
+  used a pre-1.0 Core on PostgreSQL 18 and are not counted. **Physical-device behaviour
+  is not verified**, nor is background execution.
 - No Objective-C bridging header; this is a Swift-only package.
 
 ## Full API
 
-See the [API reference](../api/). `Mozia` exposes `auth`, `records`, `files`,
-`push`, `functions`, plus `livequerySubscribe(appId:collection:query:callbacks:)`. Core 1.0 refuses `push` and `functions` (`501`/`503`).
+See the [API reference](../api/). `Mozia` exposes `auth`, `records`, `files` and
+live queries. `push` and `functions` remain only for source compatibility and fail
+locally with `CLIENT_UNSUPPORTED` (see [Push and functions](#push-and-functions)).

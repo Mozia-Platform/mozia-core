@@ -66,13 +66,17 @@ available in Core 1.0** even though the route exists — see
 
 | Route | Core 1.0 status |
 | --- | --- |
-| `push/send` | **Excluded.** Answers `501 PUSH_UNAVAILABLE`; nothing is queued. Device installations still register. |
+| `push/send` | **Excluded.** Answers `501 PUSH_UNAVAILABLE`; nothing is queued. Device installations still register, with a server key. |
 | `functions`, `hooks` (create, activate, invoke) | **Excluded.** Answers `503 CLOUD_CODE_DISABLED`. Listing, deleting and deactivating still work. |
 | `payments` (config, create-intent) | **Excluded.** Off unless `MOZIA_PAYMENTS_ENABLED=true`; otherwise `404`. Not supported in 1.0. |
 | `devtools` (api-logs, query explain, record versions, replay) | Off unless `MOZIA_DEVTOOLS_ENABLED=true` |
 | `realtime/*`, `broadcasting/auth` | **Beta** — see [Realtime](/guide/realtime) |
 | `search` | **Beta** — substring match over record data, not full-text |
 | `analytics`, `installations`, `plugins`, `rate-limit/config`, `roles`, `sessions`, collection `migrations` | Routable; not covered by this reference |
+
+`push`, `functions`, `hooks`, `installations`, `keys`, `roles` and `sessions` accept a
+server key (`X-Mozia-Api-Key`) or a dashboard session only; an app key
+(`X-Mozia-App-Key`) is refused with `401`. Never put a server key in a client app.
 
 Platform-level: `GET /api/user`, `GET /api/plugins`, `POST /api/cli/token` (email and
 password, plus a two-factor `code` or `recovery_code` when the account has 2FA → a `mozia-cli`

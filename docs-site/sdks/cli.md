@@ -10,17 +10,12 @@ client than this page describes.
 
 ## Verified
 
-- **Live against Core**: `login`, `apps create`, `apps list`, `collections create`,
-  `collections list`, `keys list`, `records query` all succeed; an unknown command and a
-  cross-tenant access attempt each exit **1**.
-- Installed from a generated tarball: the `mozia` bin link resolves and reports its
-  version correctly.
-
-::: danger No test suite
-This package has **no test script and no test directory**. Its green CI means it
-typechecks and builds — not that it works. The verification above was performed
-separately.
-:::
+- **Automated tests**: CircleCI exercises the packaged CLI on Linux (Node 20, 22 and 24)
+  and Windows (Node 22), including authentication, command contracts and exit codes.
+- **Live against the Core 1.0.0 candidate on PostgreSQL 16**: 18 command tests and
+  eight 2FA checks pass against the qualified Core security changes.
+- **Package installation**: the generated tarball installs cleanly and its `mozia`
+  entry point reports the expected version.
 
 ## Usage (unpublished draft)
 
@@ -93,5 +88,6 @@ Successful commands exit `0`; failures exit `1`.
 ## Known limitations
 
 - 0.2.0 unpublished; the registry copy is 0.1.0.
-- No automated test suite.
-- Licence metadata in the manifest disagrees with the bundled licence file — unresolved.
+- The 0.2.0 candidate declares Apache-2.0; the previously published 0.1.0 was labelled MIT.
+- CLI tokens currently have wildcard API abilities; see [Token abilities](/guide/security#token-abilities).
+- Windows interactive prompts were not independently exercised; Windows command and token tests pass.

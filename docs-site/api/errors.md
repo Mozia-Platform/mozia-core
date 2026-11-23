@@ -30,7 +30,7 @@ These are the codes the application emits.
 | `503` | `CLOUD_CODE_DISABLED` | Cloud Code is not available in Core 1.0 |
 | `503` | `REALTIME_UNAVAILABLE` | No realtime transport configured |
 | `503` | `SERVICE_UNAVAILABLE` | A dependency is unavailable |
-| `403` | `DEVTOOLS_DISABLED` | Developer tooling is off in this environment |
+| `404` | `DEVTOOLS_DISABLED` | Developer tooling is off in this environment |
 
 ### Query errors (`422`, under `errors`)
 
