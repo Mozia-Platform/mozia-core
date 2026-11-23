@@ -74,4 +74,6 @@ available in Core 1.0** even though the route exists — see
 | `search` | **Beta** — substring match over record data, not full-text |
 | `analytics`, `installations`, `plugins`, `rate-limit/config`, `roles`, `sessions`, collection `migrations` | Routable; not covered by this reference |
 
-Platform-level: `GET /api/user`, `GET /api/plugins`, `POST /api/cli/token`.
+Platform-level: `GET /api/user`, `GET /api/plugins`, `POST /api/cli/token` (email and
+password → a `mozia-cli` token; a new login deletes the earlier ones), `DELETE /api/cli/token`
+(revokes the bearer `mozia-cli` token it is sent with).
