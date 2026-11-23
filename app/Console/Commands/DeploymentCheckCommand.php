@@ -6,6 +6,7 @@ use App\Models\CloudHook;
 use App\Models\User;
 use App\Support\Realtime\RealtimeAvailability;
 use App\Support\Retention\RetentionPruner;
+use App\Support\Security\CliTokens;
 use App\Support\Security\EncryptedDataProbe;
 use Illuminate\Console\Command;
 use Illuminate\Console\Scheduling\Schedule;
@@ -66,6 +67,7 @@ class DeploymentCheckCommand extends Command
             $this->checkRetention(),
             $this->checkStorage(),
             $this->checkRegistration(),
+            $this->checkCliTokens(),
             $this->checkSampleAccounts($databaseUp),
             $this->checkRealtime($realtime),
             $this->checkPush(),
@@ -294,6 +296,20 @@ class DeploymentCheckCommand extends Command
             $configured !== [] => $this->check('retention', 'INFO', 'Periods set ('.implode(', ', $configured).') but not scheduled: nothing is pruned unless `mozia:prune` is run.'),
             default => $this->check('retention', 'INFO', 'No retention policy: request logs and expired sessions and tokens are kept indefinitely. See docs/operations/RETENTION.md.'),
         };
+    }
+
+    /**
+     * CLOSURE-03: a CLI token lifetime the endpoint would refuse is reported before a user hits it.
+     */
+    protected function checkCliTokens(): array
+    {
+        try {
+            $days = CliTokens::ttlDays();
+        } catch (\InvalidArgumentException $e) {
+            return $this->check('cli_tokens', 'FAIL', $e->getMessage().' CLI login (POST /api/cli/token) answers 503 until it is fixed.');
+        }
+
+        return $this->check('cli_tokens', 'OK', "mozia-cli tokens expire {$days} day(s) after login and are revoked on password change or reset.");
     }
 
     protected function checkRegistration(): array

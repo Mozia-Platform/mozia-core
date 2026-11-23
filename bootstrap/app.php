@@ -159,13 +159,15 @@ return Application::configure(basePath: dirname(__DIR__))
             }
         });
 
+        // The throttle middleware puts Retry-After and X-RateLimit-* on the exception. A
+        // fresh JSON response would drop them, and a client could not tell when to retry.
         $exceptions->render(function (\Illuminate\Http\Exceptions\ThrottleRequestsException $e, Request $request) {
             if ($request->expectsJson()) {
                 return response()->json([
                     'success' => false,
                     'message' => 'Rate limit exceeded',
                     'code' => 'RATE_LIMIT',
-                ], 429);
+                ], 429, $e->getHeaders());
             }
         });
     })->create();

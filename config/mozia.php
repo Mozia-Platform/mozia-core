@@ -174,6 +174,14 @@ return [
         'pg_bin_dir' => env('MOZIA_PG_BIN_DIR', ''),
     ],
 
+    /*
+     * Lifetime, in whole days (at least 1), of a token minted by `POST /api/cli/token`
+     * for mozia-cli. It is set per token as `expires_at`, so the global
+     * `sanctum.expiration` stays null and other Sanctum tokens are unaffected. Read
+     * through App\Support\Security\CliTokens::ttlDays(), which refuses an invalid value.
+     */
+    'cli_token_ttl_days' => env('MOZIA_CLI_TOKEN_TTL_DAYS', 30),
+
     'rate_limit' => [
         'sdk_requests_per_minute' => (int) env('MOZIA_RATE_LIMIT_SDK_REQUESTS', 120),
         'key_prefix' => 'mozia:rate',

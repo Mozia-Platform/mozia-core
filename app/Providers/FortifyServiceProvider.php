@@ -2,16 +2,21 @@
 
 namespace App\Providers;
 
+use App\Actions\Fortify\ConfirmTwoFactorAuthentication;
 use App\Actions\Fortify\CreateNewUser;
 use App\Actions\Fortify\ResetUserPassword;
+use App\Http\Controllers\Api\CliAuthController;
+use App\Http\Controllers\Auth\TwoFactorAuthenticatedSessionController;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
+use Laravel\Fortify\Actions\ConfirmTwoFactorAuthentication as FortifyConfirmTwoFactorAuthentication;
 use Laravel\Fortify\Features;
 use Laravel\Fortify\Fortify;
+use Laravel\Fortify\Http\Controllers\TwoFactorAuthenticatedSessionController as FortifyTwoFactorAuthenticatedSessionController;
 
 class FortifyServiceProvider extends ServiceProvider
 {
@@ -20,7 +25,16 @@ class FortifyServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        // Fortify resolves its controllers and actions through the container, so binding
+        // a subclass is enough; Fortify's routes, names and middleware stay as they are.
         //
+        // The Dashboard 2FA challenge spends recovery codes under the user's row lock,
+        // through the same RecoveryCodes service as CLI login.
+        $this->app->bind(FortifyTwoFactorAuthenticatedSessionController::class, TwoFactorAuthenticatedSessionController::class);
+
+        // Confirming 2FA deletes the account's password-only CLI tokens, atomically and
+        // under the same row lock CLI login takes.
+        $this->app->bind(FortifyConfirmTwoFactorAuthentication::class, ConfirmTwoFactorAuthentication::class);
     }
 
     /**
@@ -91,6 +105,23 @@ class FortifyServiceProvider extends ServiceProvider
             $throttleKey = Str::transliterate(Str::lower($request->input(Fortify::username())).'|'.$request->ip());
 
             return Limit::perMinute(5)->by($throttleKey);
+        });
+
+        // mozia-cli login (POST /api/cli/token): the 5/min per address it always had, plus
+        // 5 WRONG second factors per minute per account, whatever the address -- the CLI
+        // counterpart of the 'two-factor' limiter above. Only a caller that already has the
+        // password reaches the second factor, so only that caller can use up the account's
+        // budget; a wrong password is counted by the address limit alone. The address
+        // limit is listed last so its headers are the ones a normal response carries.
+        RateLimiter::for('cli-token', function (Request $request) {
+            $account = Str::transliterate(Str::lower((string) $request->input('email')));
+
+            return [
+                Limit::perMinute(5)
+                    ->by('second-factor|'.$account)
+                    ->after(fn () => $request->attributes->get(CliAuthController::SECOND_FACTOR_FAILED) === true),
+                Limit::perMinute(5)->by($this->ipBucket($request)),
+            ];
         });
 
         // The app-* limiters below each return TWO limits, and Laravel enforces both.
