@@ -29,6 +29,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
 
@@ -47,6 +48,37 @@ class AppServiceProvider extends ServiceProvider
         }
         if (! $this->app->bound(QuotaUsageTrackerInterface::class)) {
             $this->app->singleton(QuotaUsageTrackerInterface::class, NullQuotaUsageTracker::class);
+        }
+
+        $this->configureRouteParameterPatterns();
+    }
+
+    /**
+     * Route parameters bound to models by their bigint primary key.
+     *
+     * Implicit binding runs `where id = ?` with whatever the URL held. PostgreSQL rejects
+     * a non-numeric string for a bigint column (22P02) and a number outside bigint (22003),
+     * and both escaped as a code-less 500. Constrained here, such a segment matches no
+     * route and gets the same 404 NOT_FOUND as an id that does not exist. Apps are not
+     * addressed by slug: binding resolved `{app}` by id before any middleware could.
+     *
+     * 18 digits stay below the bigint maximum (9223372036854775807); an id sequence
+     * never reaches 19 digits. `{name}` (cloud functions) and `{pluginId}` are strings
+     * and are deliberately not listed.
+     *
+     * This runs in register() because module route providers load their routes while
+     * they boot, before this provider's boot(); a pattern only applies to routes
+     * registered after it is set.
+     */
+    protected function configureRouteParameterPatterns(): void
+    {
+        $parameters = [
+            'app', 'collection', 'record', 'file', 'role',
+            'appKey', 'appSession', 'installation', 'hook',
+        ];
+
+        foreach ($parameters as $parameter) {
+            Route::pattern($parameter, '[0-9]{1,18}');
         }
     }
 
