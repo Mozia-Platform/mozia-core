@@ -5,6 +5,7 @@ namespace App\Providers;
 use App\Actions\Fortify\CreateNewUser;
 use App\Actions\Fortify\ResetUserPassword;
 use App\Http\Controllers\Api\CliAuthController;
+use App\Http\Controllers\Auth\TwoFactorAuthenticatedSessionController;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
@@ -13,6 +14,7 @@ use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Laravel\Fortify\Features;
 use Laravel\Fortify\Fortify;
+use Laravel\Fortify\Http\Controllers\TwoFactorAuthenticatedSessionController as FortifyTwoFactorAuthenticatedSessionController;
 
 class FortifyServiceProvider extends ServiceProvider
 {
@@ -21,7 +23,12 @@ class FortifyServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        // Fortify resolves its controllers and actions through the container, so binding
+        // a subclass is enough; Fortify's routes, names and middleware stay as they are.
         //
+        // The Dashboard 2FA challenge spends recovery codes under the user's row lock,
+        // through the same RecoveryCodes service as CLI login.
+        $this->app->bind(FortifyTwoFactorAuthenticatedSessionController::class, TwoFactorAuthenticatedSessionController::class);
     }
 
     /**

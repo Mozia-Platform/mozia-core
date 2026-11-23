@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Traits\ApiResponse;
 use App\Models\User;
 use App\Support\Security\CliTokens;
+use App\Support\Security\RecoveryCodes;
 use Illuminate\Auth\Events\Failed;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -89,8 +90,9 @@ class CliAuthController extends Controller
         $recoveryCode = $validated['recovery_code'] ?? null;
 
         // One transaction holds the user's row lock from the second-factor check to the new
-        // token. Concurrent requests for the same account queue on it: a recovery code is
-        // read and replaced by exactly one of them, and a TOTP code is recorded as used
+        // token. Concurrent requests for the same account (CLI logins, the Dashboard's
+        // challenge, 2FA confirmation) queue on it: a recovery code is read and replaced
+        // by exactly one of them, and a TOTP code is recorded as used
         // (Fortify's replay cache) before the next request checks it. The 2FA state is read
         // from the locked row, so a change made meanwhile is honoured.
         $issued = DB::transaction(function () use ($user, $code, $recoveryCode, $ttlDays) {
@@ -181,24 +183,13 @@ class CliAuthController extends Controller
     }
 
     /**
-     * Use up one recovery code, as Fortify's challenge does, on the row-locked user.
+     * Use up one recovery code through the consumption the Dashboard challenge also uses
+     * (RecoveryCodes), so a code is spent once across both paths.
      *
      * @return string|null the failing field, or null when the code was valid and is now spent
      */
     private function consumeRecoveryCode(User $user, string $recoveryCode): ?string
     {
-        // No stored codes (never generated) is a wrong code, not a decryption error.
-        $stored = $user->two_factor_recovery_codes === null ? [] : ($user->recoveryCodes() ?? []);
-
-        $match = collect($stored)
-            ->first(fn ($candidate) => is_string($candidate) && hash_equals($candidate, $recoveryCode));
-
-        if ($match === null) {
-            return 'recovery_code';
-        }
-
-        $user->replaceRecoveryCode($match);
-
-        return null;
+        return RecoveryCodes::consume($user, $recoveryCode) ? null : 'recovery_code';
     }
 }
