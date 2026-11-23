@@ -8,11 +8,12 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
+use Laravel\Sanctum\PersonalAccessToken;
 
 /**
  * CLI token authentication.
  *
- * Returns a Sanctum API token for use with mozia-cli and CI/CD.
+ * Returns a Sanctum API token for use with mozia-cli and CI/CD, and revokes it.
  */
 class CliAuthController extends Controller
 {
@@ -51,5 +52,27 @@ class CliAuthController extends Controller
                 'email' => $user->email,
             ],
         ]);
+    }
+
+    /**
+     * Revoke the mozia-cli token this request authenticated with.
+     *
+     * DELETE /api/cli/token (Authorization: Bearer <token>)
+     *
+     * Only the presented token is deleted; other sessions and app keys are untouched.
+     * A request authenticated any other way (a dashboard session cookie) has no CLI
+     * token to revoke and is refused rather than guessing which token was meant.
+     */
+    public function revoke(Request $request): JsonResponse
+    {
+        $token = $request->user()?->currentAccessToken();
+
+        if (! $token instanceof PersonalAccessToken || $token->name !== 'mozia-cli') {
+            return $this->forbiddenResponse('Only a mozia-cli token can be revoked here; send it as the bearer token.');
+        }
+
+        $token->delete();
+
+        return $this->deletedResponse('CLI token revoked.');
     }
 }
