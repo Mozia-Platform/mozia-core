@@ -2,7 +2,7 @@
 #
 # G7 -- REL-07A foreign-key upgrade, rehearsed on disposable databases (REL-08 Phase 5).
 #
-#   1. Migrate, roll back the REL-07A migration: the pre-upgrade schema.
+#   1. Migrate, roll back REL-07A and every later migration: the pre-upgrade schema.
 #   2. Synthetic data: 2 apps, 3 collections, MOZQ_FK_RECORDS records (default 600,000).
 #   3. Backup, then upgrade (timed): 3 foreign keys, cross-app and missing-collection
 #      inserts refused, collection deletion removes its records and keeps version history.
@@ -24,7 +24,11 @@ fk_err() { psqlq $DB "$1" 2>&1 | grep -o 'violates foreign key constraint "[a-z_
 
 section "1. Pre-REL-07A schema"
 env_run $DB "$W/st" "$W/key" php artisan migrate --force >/dev/null 2>&1
-rolled=$(env_run $DB "$W/st" "$W/key" php artisan migrate:rollback --step=1 --force 2>&1 | grep -o '2026_11_09_000001[a-z_]*' | head -1)
+# Roll back REL-07A and every migration after it (they all ran in one batch), so the
+# schema is the one an installation had before REL-07A, whatever later releases added.
+REL07A=2026_11_09_000001_restore_records_foreign_keys_after_partitioning
+steps=$(psqlq $DB "select count(*) from migrations where migration >= '$REL07A'")
+rolled=$(env_run $DB "$W/st" "$W/key" php artisan migrate:rollback --step="$steps" --force 2>&1 | grep -o '2026_11_09_000001[a-z_]*' | head -1)
 expect "rolled back the REL-07A migration" "$rolled" "2026_11_09_000001_restore_records_foreign_keys_after_partitioning"
 expect "records foreign keys before the upgrade" "$(fks $DB)" "0"
 
