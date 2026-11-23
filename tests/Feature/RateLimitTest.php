@@ -59,6 +59,26 @@ test('sdk rate limit 429 keeps Retry-After and X-RateLimit headers', function ()
     expect((int) $retryAfter)->toBeGreaterThan(0)->toBeLessThanOrEqual(60);
 });
 
+// A browser SDK on another origin can read only the headers CORS exposes; the N1 headers
+// must be among them or a cross-origin page still cannot tell when to retry.
+test('a cross-origin 429 exposes Retry-After and X-RateLimit headers to the browser', function () {
+    Config::set('mozia.rate_limit.sdk_requests_per_minute', 1);
+
+    $app = App::factory()->create();
+    $collection = Collection::factory()->create(['app_id' => $app->id]);
+    $appKey = AppKey::factory()->ofType(AppKeyType::Read)->create(['app_id' => $app->id]);
+    $url = "/api/apps/{$app->id}/collections/{$collection->id}/records?limit=1";
+    $headers = ['Origin' => 'https://customer-app.example', 'X-Mozia-Api-Key' => $appKey->key_value];
+
+    $this->withHeaders($headers)->getJson($url)->assertOk();
+
+    $response = $this->withHeaders($headers)->getJson($url);
+
+    $response->assertStatus(429)->assertHeader('Retry-After');
+    $exposed = array_map('trim', explode(',', strtolower((string) $response->headers->get('Access-Control-Expose-Headers'))));
+    expect($exposed)->toContain('retry-after', 'x-ratelimit-limit', 'x-ratelimit-remaining', 'x-ratelimit-reset');
+});
+
 test('fixed throttle 429 on POST /api/cli/token keeps Retry-After', function () {
     $credentials = ['email' => 'nobody@example.com', 'password' => 'wrong-password'];
 
