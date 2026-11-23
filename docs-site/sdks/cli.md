@@ -44,7 +44,9 @@ and the client sends the request again with one of these:
 - `code`: the current 6-digit code from the authenticator app. Each code is accepted only
   once.
 - `recovery_code`: one of the account's recovery codes. A recovery code works once and is
-  then replaced, as in the Dashboard.
+  then replaced, as in the Dashboard. A code is spent once across the CLI and the
+  Dashboard together: if both present the same code at the same moment, only one succeeds
+  ([Security](/guide/security#guarantees)).
 
 | Request | Answer |
 | --- | --- |
@@ -74,8 +76,14 @@ token: a new login replaces the earlier one.
 - `DELETE /api/cli/token` is called with the token. This is what `mozia logout` calls.
 - The account's password is changed in the Dashboard settings.
 - The account's password is reset.
+- The account confirms two-factor authentication in the Dashboard. A token obtained with the
+  password alone does not survive the switch to 2FA. Log in again with a code.
 - An operator runs `php artisan mozia:cli-tokens:expire --days=0`
   ([Operations](/guide/operations#upgrades)).
+
+A CLI token carries its user's full API access (Sanctum ability `*`). See
+[Token abilities](/guide/security#token-abilities) for what that covers and the planned
+narrowing.
 
 Credentials are stored in `~/.mozia/config.json`. Set `MOZIA_CONFIG_DIR` to put them
 elsewhere.
