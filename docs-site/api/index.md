@@ -78,4 +78,7 @@ available in Core 1.0** even though the route exists — see
 server key (`X-Mozia-Api-Key`) or a dashboard session only; an app key
 (`X-Mozia-App-Key`) is refused with `401`. Never put a server key in a client app.
 
-Platform-level: `GET /api/user`, `GET /api/plugins`, `POST /api/cli/token`.
+Platform-level: `GET /api/user`, `GET /api/plugins`, `POST /api/cli/token` (email and
+password, plus a two-factor `code` or `recovery_code` when the account has 2FA → a `mozia-cli`
+token that expires; a new login deletes the earlier ones), `DELETE /api/cli/token`
+(revokes the bearer `mozia-cli` token it is sent with). See [CLI](/sdks/cli#login-and-tokens).

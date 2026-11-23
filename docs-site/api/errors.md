@@ -45,6 +45,19 @@ These are the codes the application emits.
 | `where` | Invalid regex pattern for *field*. | Syntax the engine does not accept |
 | `where` | $regex is not supported on *column*. … | `$regex` on `id`, `created_at`, `updated_at` |
 
+## Identifiers in the path
+
+App, collection, record, file, role, key, session, installation and hook ids in a URL
+are numeric. A segment that is not a number — a slug or a name — gets
+**`404 NOT_FOUND`**, the same answer as an id that does not exist. Apps are not
+addressed by slug.
+
+## `429` and `Retry-After`
+
+A `429 RATE_LIMIT` carries `Retry-After` (seconds until the window resets) and
+`X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`. Wait at least
+`Retry-After` seconds before retrying.
+
 ## Why `404` and not `403`
 
 A principal with no grant on a collection receives **`404`**. This is deliberate: a `403`

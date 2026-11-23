@@ -11,12 +11,104 @@ Defaults Core 1.0 ships with, and the checks that stay your responsibility.
 - **Collections closed.** A new collection grants nothing to app users or public keys, and
   a refused request answers `404` so the collection's existence is not disclosed.
 - **Public keys are read-only,** and only where a collection grants public read.
+- **CLI login is held to the Dashboard's rules.** An account with two-factor authentication
+  must also give a code or a recovery code. CLI tokens expire (`MOZIA_CLI_TOKEN_TTL_DAYS`,
+  default 30 days) and are revoked when the password changes or is reset, and when
+  two-factor authentication is confirmed ([CLI tokens](#cli-tokens)).
 - **Credentials never cross origins.** CORS never allows credentials; set
   `MOZIA_CORS_ALLOWED_ORIGINS` to restrict which browser origins may read responses.
 - **Bounded queries.** `$regex` is length-limited, refuses backreferences and runs under a
   time limit. No error response contains SQL.
 - **Unsupported features refuse.** Push, Cloud Code and Payments answer with explicit codes
   rather than half-working.
+
+## CLI tokens
+
+### Guarantees
+
+**A recovery code is spent once, whichever way it is presented.** The Dashboard's
+two-factor challenge and `mozia login` spend recovery codes through the same code path. It
+locks the account's database row, reads the codes from the locked row, and replaces the
+matched code before the lock is released. When the same code reaches both at the same
+moment (two browser tabs, two CLI logins, or one of each), exactly one request succeeds.
+The other is refused as an invalid recovery code: the browser stays on the challenge page,
+signed out, and the CLI gets `422` with no token. Two different codes used at the same moment
+both work, and each is replaced. If the database fails while a code is being spent, nothing
+changes: the code stays valid and nobody is signed in.
+
+**Confirming two-factor authentication ends password-only CLI sessions.** A `mozia-cli` token
+issued before 2FA was confirmed was obtained with the password alone. When the account
+confirms 2FA, every `mozia-cli` token of that account is deleted in the same database
+transaction as the confirmation. A CLI login running at the same moment either finishes
+first, in which case its token is deleted by the confirmation, or waits and must then give a
+code. Generating the secret, a failed confirmation and a repeat confirmation of an account
+already using 2FA revoke nothing. Other tokens, Dashboard sessions, the password and the
+recovery codes are not touched. If the confirmation fails part-way, it is rolled back whole:
+2FA stays unconfirmed and the tokens stay valid.
+
+### Token abilities
+
+A `mozia-cli` token is a Sanctum token with the ability `*`, and no route checks abilities.
+It can do anything its Dashboard user can do through the API, in every app the user belongs
+to, or in every app if the user is a super administrator. The `mozia` CLI uses only part of
+that power. A copied token, for example from a CI log or a shared machine, gets all of it
+until it expires (30 days by default) or is revoked. This section describes that exposure
+and a possible narrower design. Core 1.0 does not implement it.
+
+Routes the CLI calls:
+
+| Command | Route | Effect |
+| --- | --- | --- |
+| `login` / `logout` | `POST` / `DELETE /api/cli/token` | Obtain or revoke the token itself |
+| `apps list` | `GET /api/apps` | Read |
+| `apps create` | `POST /api/apps`, then `POST /api/apps/{app}/collections` for each template collection | Create an app |
+| `collections list` | `GET /api/apps/{app}/collections` | Read |
+| `collections create` | `POST /api/apps/{app}/collections` | Change the schema |
+| `collections permissions` | `GET`, then `PUT /api/apps/{app}/collections/{collection}` | **Change who can read or write data** |
+| `records query` / `records create` | `GET` / `POST /api/apps/{app}/collections/{collection}/records` | Read / write data |
+| `keys list` | `GET /api/apps/{app}/keys` | Read key metadata |
+| `keys create` | `POST /api/apps/{app}/keys` | **Mint an app key of any type, including server-side keys** |
+| `functions deploy` | `GET`, `POST`, `PUT /api/apps/{app}/functions` | Deploy code (Core 1.0 answers `503 CLOUD_CODE_DISABLED`) |
+| `push send` | `POST /api/apps/{app}/push/send` | Send (Core 1.0 answers `501 PUSH_UNAVAILABLE`) |
+
+The token also reaches routes the CLI never calls. These include deleting or renaming an
+app, regenerating and revoking keys, managing roles, sessions, hooks, plugins and
+installations, deleting collections, rolling back collection migrations, updating and
+deleting records, files, and the devtools routes (query explain, replay, API logs). The two
+routes the CLI does call that matter most are `keys create` and `collections permissions`.
+A stolen token can use them to mint a long-lived server-side key, or to open a collection,
+and both outlive the token itself.
+
+**Recommended design (not implemented).** Issue CLI tokens with explicit abilities instead
+of `*`, and check them with Sanctum's `CheckAbilities` / `CheckForAnyAbility` middleware on
+the Dashboard-user path of the API:
+
+- `apps:read`, `collections:read`, `records:read`, `keys:read`: granted by default.
+- `apps:write`, `collections:write`, `records:write`: granted by default. These are what
+  `apps create`, `collections create` and `records create` need.
+- `collections:permissions` and `keys:create`: privileged. Granted only when the login asks
+  for them, for example `mozia login --allow keys,permissions`, and shown at login. Better
+  still, give such a token a shorter lifetime.
+- `functions:deploy` and `push:send`: privileged, for when those features exist.
+- Everything else (deleting apps, rotating or revoking keys, roles, sessions, hooks,
+  plugins, devtools): no CLI ability. These stay Dashboard-only until a command needs them.
+
+`DELETE /api/cli/token` needs no ability: any CLI token may revoke itself.
+
+**Backward compatibility.** Sanctum's `*` satisfies every ability check, so adding ability
+checks alone changes nothing for tokens already issued. Each one keeps full access until it
+expires, which takes at most the configured lifetime (30 days by default). Narrowing would
+therefore roll out in three steps:
+
+1. New logins get the narrow abilities.
+2. Existing `*` tokens are allowed to run out, or an operator ends them at upgrade with
+   `mozia:cli-tokens:expire --days=0`. That logs every CLI user out once.
+3. After that, a `mozia-cli` token carrying `*` is refused outright.
+
+A CLI version that does not ask for privileged abilities gets the default set. With it,
+`keys create` and `collections permissions` answer `403` until the user logs in again
+with those abilities. CI jobs that use a CLI token to mint keys would need the same
+change. App keys, app-user tokens and other Sanctum tokens are not affected.
 
 ## Checklist
 

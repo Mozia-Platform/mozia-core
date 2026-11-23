@@ -41,7 +41,9 @@ return [
 
     'allowed_headers' => ['*'],
 
-    'exposed_headers' => [],
+    // Browser SDKs read these on a 429 to know when to retry; without exposing them a
+    // cross-origin page sees the status but not the headers (N1).
+    'exposed_headers' => ['Retry-After', 'X-RateLimit-Limit', 'X-RateLimit-Remaining', 'X-RateLimit-Reset'],
 
     'max_age' => (int) env('MOZIA_CORS_MAX_AGE', 600),
 

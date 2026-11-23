@@ -70,6 +70,20 @@ duplicate rows are kept: Core does not delete version history.
 After an upgrade, public dashboard registration is **off**; set
 `MOZIA_REGISTRATION_ENABLED=true` to keep it.
 
+**CLI tokens.** Earlier builds issued `mozia-cli` tokens that never expired, and did not ask
+accounts with two-factor authentication for a code. The upgrade migration gives each
+existing CLI token an expiry of `MOZIA_CLI_TOKEN_TTL_DAYS` days (default `30`), counted from
+the upgrade. CLI users stay logged in on upgrade day and must log in again, with their
+second factor, once the token expires. Other API tokens are not changed.
+
+Core refuses any CLI token that has no expiry. Run the migration as part of the deploy:
+between deploying the code and migrating, existing CLI tokens are refused.
+
+To end the older CLI sessions sooner, run
+`php artisan mozia:cli-tokens:expire --days=N`. Every CLI token then expires within `N` days;
+`--days=0` expires them all immediately. You might do this because those tokens could have
+been obtained with a password alone.
+
 ## Dashboard accounts
 
 - **More platform administrators:** `php artisan mozia:make-super-admin` (shell access
@@ -79,6 +93,9 @@ After an upgrade, public dashboard registration is **off**; set
   long as you need it, then turn it off. Registration never grants administrator. A
   registered account sees only the apps it owns.
 - **Adding an existing account to an app** is not available in Core 1.0.
+- **CLI tokens** follow the account. When its password is changed or reset, its `mozia-cli`
+  tokens are revoked. When it has two-factor authentication, CLI login asks for a code too
+  ([CLI](/sdks/cli#login-and-tokens)).
 
 ## Partitioning
 
