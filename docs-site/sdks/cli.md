@@ -32,11 +32,6 @@ mozia records query --app 1 --collection 1
 mozia keys list --app 1
 ```
 
-Credentials are stored in `~/.mozia/config.json`. Set `MOZIA_CONFIG_DIR` to put them
-elsewhere.
-
-Successful commands exit `0`; failures exit `1`.
-
 ## Login and tokens
 
 `mozia login` exchanges a Dashboard account's email and password for a `mozia-cli` token
@@ -81,6 +76,11 @@ token: a new login replaces the earlier one.
 - The account's password is reset.
 - An operator runs `php artisan mozia:cli-tokens:expire --days=0`
   ([Operations](/guide/operations#upgrades)).
+
+Credentials are stored in `~/.mozia/config.json`. Set `MOZIA_CONFIG_DIR` to put them
+elsewhere.
+
+Successful commands exit `0`; failures exit `1`.
 
 ## Known limitations
 
