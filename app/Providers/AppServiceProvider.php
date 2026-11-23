@@ -20,6 +20,7 @@ use App\Services\NullQuotaUsageTracker;
 use App\Support\Plugins\PluginManager;
 use App\Support\PrincipalDTO;
 use App\Support\Security\AppKeyCapabilityRegistry;
+use App\Support\Security\CliTokens;
 use App\Support\Security\HostedDistributionGuard;
 use Carbon\CarbonImmutable;
 use Illuminate\Cache\RateLimiting\Limit;
@@ -32,6 +33,8 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
+use Laravel\Sanctum\PersonalAccessToken;
+use Laravel\Sanctum\Sanctum;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -92,6 +95,11 @@ class AppServiceProvider extends ServiceProvider
         $this->configureRateLimiting();
         $this->configureEvents();
         $this->configurePlugins();
+
+        // A mozia-cli token without an expiry is never accepted (CliTokens::acceptable).
+        Sanctum::authenticateAccessTokensUsing(
+            fn (PersonalAccessToken $token, bool $isValid): bool => $isValid && CliTokens::acceptable($token)
+        );
 
         // Hosted builds must not fall back to the OSS no-op quota services.
         app(HostedDistributionGuard::class)->enforce($this->app);

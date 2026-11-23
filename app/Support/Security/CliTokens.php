@@ -6,6 +6,7 @@ use App\Models\User;
 use Illuminate\Support\Carbon;
 use InvalidArgumentException;
 use Laravel\Sanctum\NewAccessToken;
+use Laravel\Sanctum\PersonalAccessToken;
 
 /**
  * The lifecycle of the Sanctum tokens that mozia-cli logs in with.
@@ -53,5 +54,36 @@ final class CliTokens
     public static function revokeAll(User $user): int
     {
         return $user->tokens()->where('name', self::NAME)->delete();
+    }
+
+    /**
+     * Bring every CLI token's expiry to at most `$days` from now (0: expire them now).
+     *
+     * Tokens without an expiry (issued before CLI tokens expired) get one; tokens that
+     * would live longer are shortened; tokens already expiring sooner are left alone.
+     * Used by the upgrade migration and by `mozia:cli-tokens:expire`.
+     *
+     * @return int the number of tokens changed
+     */
+    public static function capExpiry(int $days): int
+    {
+        $cap = Carbon::now()->addDays(max(0, $days));
+
+        return PersonalAccessToken::query()
+            ->where('name', self::NAME)
+            ->where(fn ($query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', $cap))
+            ->update(['expires_at' => $cap]);
+    }
+
+    /**
+     * Whether Sanctum may accept this token at all (wired in AppServiceProvider).
+     *
+     * Every supported path gives a CLI token an expiry: login sets one and the upgrade
+     * migration gave one to each older token. A CLI token without one was created some
+     * other way (or the migration has not run yet) and is refused, not trusted forever.
+     */
+    public static function acceptable(PersonalAccessToken $token): bool
+    {
+        return $token->name !== self::NAME || $token->expires_at !== null;
     }
 }

@@ -95,9 +95,9 @@ test('cli token can revoke itself', function () {
 test('cli token revoke deletes only the presented token', function () {
     $user = User::factory()->create();
     $other = User::factory()->create();
-    $presented = $user->createToken('mozia-cli')->plainTextToken;
-    $user->createToken('mozia-cli');
-    $other->createToken('mozia-cli');
+    $presented = $user->createToken('mozia-cli', ['*'], now()->addDay())->plainTextToken;
+    $user->createToken('mozia-cli', ['*'], now()->addDay());
+    $other->createToken('mozia-cli', ['*'], now()->addDay());
 
     $this->withToken($presented)->deleteJson('/api/cli/token')->assertOk();
 
@@ -113,7 +113,7 @@ test('cli token revoke requires authentication', function () {
 
 test('cli token revoke refuses a request without a cli token', function () {
     $user = User::factory()->create();
-    $user->createToken('mozia-cli');
+    $user->createToken('mozia-cli', ['*'], now()->addDay());
     $otherToken = $user->createToken('some-integration')->plainTextToken;
 
     $this->withToken($otherToken)->deleteJson('/api/cli/token')
