@@ -187,7 +187,10 @@ class CliAuthController extends Controller
      */
     private function consumeRecoveryCode(User $user, string $recoveryCode): ?string
     {
-        $match = collect($user->recoveryCodes() ?? [])
+        // No stored codes (never generated) is a wrong code, not a decryption error.
+        $stored = $user->two_factor_recovery_codes === null ? [] : ($user->recoveryCodes() ?? []);
+
+        $match = collect($stored)
             ->first(fn ($candidate) => is_string($candidate) && hash_equals($candidate, $recoveryCode));
 
         if ($match === null) {

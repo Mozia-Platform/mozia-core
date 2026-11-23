@@ -188,6 +188,17 @@ test('an unknown recovery code is refused with errors.recovery_code', function (
     expect($user->fresh()->recoveryCodes())->toBe($codes);
 });
 
+test('a recovery code is refused, not an error, when the account has none stored', function () {
+    [$user] = cliTwoFactorUser();
+    $user->forceFill(['two_factor_recovery_codes' => null])->save();
+
+    cliLogin($this, ['recovery_code' => 'aaaaaaaaaa-bbbbbbbbbb'])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['recovery_code']);
+
+    assertNothingIssued($this);
+});
+
 test('a code and a recovery code together are refused', function () {
     [, $secret, $codes] = cliTwoFactorUser();
 
