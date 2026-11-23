@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Actions\Fortify\CreateNewUser;
 use App\Actions\Fortify\ResetUserPassword;
+use App\Http\Controllers\Api\CliAuthController;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
@@ -91,6 +92,23 @@ class FortifyServiceProvider extends ServiceProvider
             $throttleKey = Str::transliterate(Str::lower($request->input(Fortify::username())).'|'.$request->ip());
 
             return Limit::perMinute(5)->by($throttleKey);
+        });
+
+        // mozia-cli login (POST /api/cli/token): the 5/min per address it always had, plus
+        // 5 WRONG second factors per minute per account, whatever the address -- the CLI
+        // counterpart of the 'two-factor' limiter above. Only a caller that already has the
+        // password reaches the second factor, so only that caller can use up the account's
+        // budget; a wrong password is counted by the address limit alone. The address
+        // limit is listed last so its headers are the ones a normal response carries.
+        RateLimiter::for('cli-token', function (Request $request) {
+            $account = Str::transliterate(Str::lower((string) $request->input('email')));
+
+            return [
+                Limit::perMinute(5)
+                    ->by('second-factor|'.$account)
+                    ->after(fn () => $request->attributes->get(CliAuthController::SECOND_FACTOR_FAILED) === true),
+                Limit::perMinute(5)->by($this->ipBucket($request)),
+            ];
         });
 
         // The app-* limiters below each return TWO limits, and Laravel enforces both.

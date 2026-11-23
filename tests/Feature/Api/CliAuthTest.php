@@ -71,9 +71,8 @@ test('cli token can revoke itself', function () {
         ->assertOk()
         ->json('data.token');
 
-    // The login above also signed the user into the web guard of this test's session.
-    // A CLI request carries no session cookie, so drop it: only the bearer token counts.
-    $this->flushSession();
+    // CLI login validates the credentials without signing in: no web session exists.
+    expect($this->app['auth']->guard('web')->check())->toBeFalse();
     $this->app['auth']->forgetGuards();
 
     $this->withToken($token)->getJson('/api/apps')->assertOk();
