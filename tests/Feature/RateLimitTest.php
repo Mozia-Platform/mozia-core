@@ -32,3 +32,47 @@ test('sdk rate limit returns 429 with RATE_LIMIT code', function () {
             'code' => 'RATE_LIMIT',
         ]);
 });
+
+// N1: the JSON 429 is built by the exception renderer in bootstrap/app.php. It used to
+// replace the throttle response with a fresh one and lose the headers the middleware sets.
+test('sdk rate limit 429 keeps Retry-After and X-RateLimit headers', function () {
+    Config::set('mozia.rate_limit.sdk_requests_per_minute', 1);
+
+    $app = App::factory()->create();
+    $collection = Collection::factory()->create(['app_id' => $app->id]);
+    $appKey = AppKey::factory()->ofType(AppKeyType::Read)->create(['app_id' => $app->id]);
+    $url = "/api/apps/{$app->id}/collections/{$collection->id}/records?limit=1";
+
+    $this->withHeader('X-Mozia-Api-Key', $appKey->key_value)->getJson($url)->assertOk();
+
+    $response = $this->withHeader('X-Mozia-Api-Key', $appKey->key_value)->getJson($url);
+
+    $response->assertStatus(429)
+        ->assertJsonPath('code', 'RATE_LIMIT')
+        ->assertHeader('Retry-After')
+        ->assertHeader('X-RateLimit-Limit', '1')
+        ->assertHeader('X-RateLimit-Remaining', '0')
+        ->assertHeader('X-RateLimit-Reset');
+
+    $retryAfter = $response->headers->get('Retry-After');
+    expect($retryAfter)->toMatch('/^\d+$/');
+    expect((int) $retryAfter)->toBeGreaterThan(0)->toBeLessThanOrEqual(60);
+});
+
+test('fixed throttle 429 on POST /api/cli/token keeps Retry-After', function () {
+    $credentials = ['email' => 'nobody@example.com', 'password' => 'wrong-password'];
+
+    foreach (range(1, 5) as $attempt) {
+        $this->postJson('/api/cli/token', $credentials)->assertUnprocessable();
+    }
+
+    $response = $this->postJson('/api/cli/token', $credentials);
+
+    $response->assertStatus(429)
+        ->assertJsonPath('success', false)
+        ->assertJsonPath('code', 'RATE_LIMIT')
+        ->assertHeader('X-RateLimit-Limit', '5')
+        ->assertHeader('X-RateLimit-Remaining', '0');
+
+    expect((int) $response->headers->get('Retry-After'))->toBeGreaterThan(0)->toBeLessThanOrEqual(60);
+});
