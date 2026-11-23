@@ -1,11 +1,14 @@
 <?php
 
 use App\Models\User;
+use Illuminate\Auth\Notifications\ResetPassword;
+use Illuminate\Support\Facades\Notification;
 use Laravel\Sanctum\PersonalAccessToken;
 
 /*
  * Lifetime of mozia-cli tokens: a finite expiry from MOZIA_CLI_TOKEN_TTL_DAYS, refusal once
- * expired, and no effect on other Sanctum tokens (sanctum.expiration stays null).
+ * expired, no effect on other Sanctum tokens (sanctum.expiration stays null), and
+ * revocation when the password changes.
  */
 
 function mintCliToken($test, string $email = 'life@example.com', string $password = 'secret123'): string
@@ -107,4 +110,80 @@ test('a new cli login still replaces the earlier cli token and leaves other toke
     $this->withToken($first)->getJson('/api/apps')->assertUnauthorized();
     app('auth')->forgetGuards();
     $this->withToken($second)->getJson('/api/apps')->assertOk();
+});
+
+test('changing the password in settings revokes the user cli tokens and nothing else', function () {
+    $user = User::factory()->create(['email' => 'life@example.com', 'password' => 'secret123']);
+    $other = User::factory()->create();
+    $otherCli = $other->createToken('mozia-cli', ['*'], now()->addDay());
+    $integration = $user->createToken('some-integration')->plainTextToken;
+    $cli = mintCliToken($this);
+
+    $this->actingAs($user)
+        ->from(route('user-password.edit'))
+        ->put(route('user-password.update'), [
+            'current_password' => 'secret123',
+            'password' => 'new-password-123',
+            'password_confirmation' => 'new-password-123',
+        ])
+        ->assertSessionHasNoErrors();
+
+    expect($user->tokens()->where('name', 'mozia-cli')->count())->toBe(0)
+        ->and($user->tokens()->where('name', 'some-integration')->count())->toBe(1)
+        ->and(PersonalAccessToken::find($otherCli->accessToken->id))->not->toBeNull();
+
+    app('auth')->forgetGuards();
+    $this->flushSession();
+    $this->withToken($cli)->getJson('/api/apps')->assertUnauthorized()->assertJsonPath('code', 'UNAUTHENTICATED');
+    app('auth')->forgetGuards();
+    $this->withToken($integration)->getJson('/api/apps')->assertOk();
+});
+
+test('resetting a forgotten password revokes the user cli tokens', function () {
+    Notification::fake();
+    $user = User::factory()->create(['email' => 'life@example.com', 'password' => 'secret123']);
+    $user->createToken('some-integration');
+    $cli = mintCliToken($this);
+
+    $this->post(route('password.email'), ['email' => $user->email]);
+
+    Notification::assertSentTo($user, ResetPassword::class, function ($notification) use ($user) {
+        $this->post(route('password.update'), [
+            'token' => $notification->token,
+            'email' => $user->email,
+            'password' => 'new-password-123',
+            'password_confirmation' => 'new-password-123',
+        ])->assertSessionHasNoErrors();
+
+        return true;
+    });
+
+    expect($user->tokens()->where('name', 'mozia-cli')->count())->toBe(0)
+        ->and($user->tokens()->where('name', 'some-integration')->count())->toBe(1);
+
+    app('auth')->forgetGuards();
+    $this->withToken($cli)->getJson('/api/apps')->assertUnauthorized();
+});
+
+test('a failed password change or reset keeps the cli token', function () {
+    $user = User::factory()->create(['email' => 'life@example.com', 'password' => 'secret123']);
+    mintCliToken($this);
+
+    $this->post(route('password.update'), [
+        'token' => 'invalid-token',
+        'email' => $user->email,
+        'password' => 'new-password-123',
+        'password_confirmation' => 'new-password-123',
+    ])->assertSessionHasErrors('email');
+
+    $this->actingAs($user)
+        ->from(route('user-password.edit'))
+        ->put(route('user-password.update'), [
+            'current_password' => 'wrong-password',
+            'password' => 'new-password-123',
+            'password_confirmation' => 'new-password-123',
+        ])
+        ->assertSessionHasErrors('current_password');
+
+    expect($user->tokens()->where('name', 'mozia-cli')->count())->toBe(1);
 });
