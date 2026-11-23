@@ -64,6 +64,7 @@ Never run `key:generate` again on an installation that has data.
 | `BROADCAST_CONNECTION` | `log` means **no realtime transport** |
 | `FILESYSTEM_DISK` | `local` needs nothing; `s3` needs the `AWS_*` set |
 | `MOZIA_REGISTRATION_ENABLED` | `false`: public dashboard sign-up at `/register` is off (`404`) |
+| `MOZIA_CLI_TOKEN_TTL_DAYS` | `30`: days a `mozia-cli` login token lives. Whole days, at least `1`; any other value makes CLI login answer `503` ([CLI](/sdks/cli#login-and-tokens)) |
 | `MOZIA_CORS_ALLOWED_ORIGINS` | `*`; browser origins that may read app-API responses. Credentials are never allowed cross-origin. |
 | `SESSION_SECURE_COOKIE` | Set `true` behind HTTPS |
 | `MOZIA_QUERY_REGEX_MAX_LENGTH`, `MOZIA_QUERY_REGEX_TIMEOUT_MS` | `256`, `2000`: `$regex` bounds ([Data](/guide/data#regular-expressions)) |
@@ -82,6 +83,7 @@ severity. The command exits non-zero on a **critical** finding:
 - a missing `APP_KEY`, or stored secrets that do not decrypt with it (`encryption`);
 - unwritable directories;
 - PostgreSQL older than 16;
+- an invalid `MOZIA_CLI_TOKEN_TTL_DAYS` (`cli_tokens`);
 - a feature the deployment claims but cannot serve.
 
 A deployment with `queue=sync` and `broadcast=log` reports `DEGRADED` and `UNAVAILABLE`

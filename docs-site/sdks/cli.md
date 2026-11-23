@@ -37,6 +37,51 @@ elsewhere.
 
 Successful commands exit `0`; failures exit `1`.
 
+## Login and tokens
+
+`mozia login` exchanges a Dashboard account's email and password for a `mozia-cli` token
+at `POST /api/cli/token`. The server never opens a Dashboard session for it.
+
+**Two-factor authentication.** If the account has confirmed 2FA in the Dashboard, the
+password alone is not enough. The server answers `401` with code `TWO_FACTOR_REQUIRED`,
+and the client sends the request again with one of these:
+
+- `code`: the current 6-digit code from the authenticator app. Each code is accepted only
+  once.
+- `recovery_code`: one of the account's recovery codes. A recovery code works once and is
+  then replaced, as in the Dashboard.
+
+| Request | Answer |
+| --- | --- |
+| Wrong email or password | `422 VALIDATION_ERROR`, `errors.email` |
+| Correct password, 2FA account, no code | `401 TWO_FACTOR_REQUIRED` |
+| Wrong or reused code | `422 VALIDATION_ERROR`, `errors.code` |
+| Unknown or already used recovery code | `422 VALIDATION_ERROR`, `errors.recovery_code` |
+| Too many attempts | `429 RATE_LIMIT` with `Retry-After` |
+| Success | `200`, `data`: `token`, `token_type` (`Bearer`), `expires_at` (ISO 8601, UTC), `user` |
+
+Send `code` or `recovery_code`, never both. On an account without 2FA, a `code` is ignored.
+
+Login is limited to 5 attempts a minute per address. In addition, 5 wrong second factors
+in a minute lock the account out of CLI login for the rest of that minute, from any
+address. Nothing is issued on a failed attempt.
+
+A client built before this check existed cannot log in to an account with 2FA. It receives
+`401 TWO_FACTOR_REQUIRED` and has no way to send a code.
+
+**Token lifetime.** A `mozia-cli` token expires `MOZIA_CLI_TOKEN_TTL_DAYS` days after login
+(default `30`, set by the server operator). After that, every request with the token answers
+`401 UNAUTHENTICATED`, and the user runs `mozia login` again. Each user has at most one CLI
+token: a new login replaces the earlier one.
+
+**Revocation.** A CLI token stops working when any of these happens:
+
+- `DELETE /api/cli/token` is called with the token. This is what `mozia logout` calls.
+- The account's password is changed in the Dashboard settings.
+- The account's password is reset.
+- An operator runs `php artisan mozia:cli-tokens:expire --days=0`
+  ([Operations](/guide/operations#upgrades)).
+
 ## Known limitations
 
 - 0.2.0 unpublished; the registry copy is 0.1.0.

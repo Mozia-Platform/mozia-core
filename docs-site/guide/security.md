@@ -11,6 +11,9 @@ Defaults Core 1.0 ships with, and the checks that stay your responsibility.
 - **Collections closed.** A new collection grants nothing to app users or public keys, and
   a refused request answers `404` so the collection's existence is not disclosed.
 - **Public keys are read-only,** and only where a collection grants public read.
+- **CLI login is held to the Dashboard's rules.** An account with two-factor authentication
+  must also give a code or a recovery code. CLI tokens expire (`MOZIA_CLI_TOKEN_TTL_DAYS`,
+  default 30 days) and are revoked when the password changes or is reset.
 - **Credentials never cross origins.** CORS never allows credentials; set
   `MOZIA_CORS_ALLOWED_ORIGINS` to restrict which browser origins may read responses.
 - **Bounded queries.** `$regex` is length-limited, refuses backreferences and runs under a
