@@ -21,6 +21,15 @@ export default defineConfig({
     ['meta', { name: 'theme-color', content: '#0157FB' }],
     ['meta', { name: 'viewport', content: 'width=device-width, initial-scale=1' }],
 
+    // Brand typefaces (Manrope for UI and prose, JetBrains Mono for code), both
+    // SIL OFL, from Bunny Fonts: no npm dependency and no Google request. The
+    // theme's system stacks take over if this never loads (see theme/brand.css).
+    ['link', { rel: 'preconnect', href: 'https://fonts.bunny.net', crossorigin: '' }],
+    ['link', {
+      rel: 'stylesheet',
+      href: 'https://fonts.bunny.net/css?family=manrope:400,500,600,700,800|jetbrains-mono:400,500&display=swap',
+    }],
+
     // The approved brand assets, from the owner's Design folder. `base` is prepended
     // by hand: these are raw strings, not asset references, so VitePress does not
     // rewrite them for a project-path build.

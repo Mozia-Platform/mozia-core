@@ -1,5 +1,4 @@
 import { Head } from '@inertiajs/react';
-import { Bell } from 'lucide-react';
 import FeatureUnavailable from '@/components/feature-unavailable';
 import { usePlatformFeatures } from '@/hooks/use-platform-features';
 import AppLayout from '@/layouts/app-layout';
@@ -26,19 +25,11 @@ export default function PushPage({ app, installations }: Props) {
 
     return (
         <AppLayout breadcrumbs={breadcrumbs}>
-            <Head title={`${appData.name} - Push Notifications`} />
-            <div className="flex h-full flex-1 flex-col gap-6 p-6">
+            <Head title={`${appData.name} - Push notifications`} />
+            <div className="flex h-full min-w-0 flex-1 flex-col gap-6 p-4 sm:p-6 lg:p-8">
                 <SectionHeader
-                    title="Push Notifications"
-                    description={`${installations.length} registered devices`}
-                    actions={
-                        <div className="flex items-center gap-2">
-                            <Bell className="size-4 text-muted-foreground" />
-                            <span className="text-sm text-muted-foreground">
-                                {installations.length} installations
-                            </span>
-                        </div>
-                    }
+                    title="Push notifications"
+                    description={`${installations.length} registered ${installations.length === 1 ? 'device' : 'devices'}`}
                 />
 
                 {/* Send Push Form -- REL-06: only where the server can deliver */}
@@ -46,7 +37,7 @@ export default function PushPage({ app, installations }: Props) {
                     <Card>
                         <CardHeader>
                             <CardTitle className="text-base">
-                                Send Push Notification
+                                Send a push notification
                             </CardTitle>
                         </CardHeader>
                         <CardContent>
@@ -63,8 +54,8 @@ export default function PushPage({ app, installations }: Props) {
 
                 {/* Installations */}
                 <div>
-                    <h2 className="mb-3 text-lg font-semibold">
-                        Registered Installations
+                    <h2 className="mb-3 text-base font-bold tracking-[-0.01em]">
+                        Registered installations
                     </h2>
                     <InstallationTable installations={installations} />
                 </div>

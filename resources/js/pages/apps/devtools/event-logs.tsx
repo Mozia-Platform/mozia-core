@@ -29,7 +29,7 @@ export default function EventLogs({ app, events }: Props) {
     return (
         <AppLayout breadcrumbs={breadcrumbs}>
             <Head title={`${appData.name} - Event Logs`} />
-            <div className="flex h-full flex-1 flex-col gap-6 p-6">
+            <div className="flex h-full min-w-0 flex-1 flex-col gap-6 p-4 sm:p-6 lg:p-8">
                 <SectionHeader
                     title="Event Logs"
                     description={`${events.length} recent events`}
@@ -42,7 +42,7 @@ export default function EventLogs({ app, events }: Props) {
                         description="Events will appear here as they're dispatched."
                     />
                 ) : (
-                    <div className="overflow-x-auto rounded-lg border">
+                    <div className="overflow-x-auto rounded-xl border bg-card">
                         <table className="w-full text-sm">
                             <thead>
                                 <tr className="border-b bg-muted/50">
@@ -61,7 +61,7 @@ export default function EventLogs({ app, events }: Props) {
                                 {events.map((event) => (
                                     <tr
                                         key={event.id}
-                                        className="border-b transition-colors hover:bg-muted/25"
+                                        className="border-b transition-colors hover:bg-accent/70"
                                     >
                                         <td className="px-4 py-3 text-xs text-muted-foreground">
                                             {new Date(

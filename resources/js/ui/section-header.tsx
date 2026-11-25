@@ -10,15 +10,19 @@ export function SectionHeader({
     actions,
 }: SectionHeaderProps) {
     return (
-        <div className="flex items-center justify-between">
-            <div>
-                <h1 className="text-2xl font-bold">{title}</h1>
+        <div className="flex flex-wrap items-end justify-between gap-4">
+            <div className="min-w-0">
+                <h1 className="text-2xl leading-tight font-bold tracking-[-0.02em]">
+                    {title}
+                </h1>
                 {description && (
-                    <p className="text-muted-foreground">{description}</p>
+                    <p className="mt-1 text-muted-foreground">{description}</p>
                 )}
             </div>
             {actions && (
-                <div className="flex items-center gap-2">{actions}</div>
+                <div className="flex flex-wrap items-center gap-2">
+                    {actions}
+                </div>
             )}
         </div>
     );

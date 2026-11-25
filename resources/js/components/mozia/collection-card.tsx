@@ -1,8 +1,7 @@
 import { Link } from '@inertiajs/react';
-import { Database, FileText } from 'lucide-react';
+import { Database } from 'lucide-react';
 import type { Collection } from '@/types';
 import { Badge } from '@/ui/badge';
-import { Card, CardContent, CardHeader, CardTitle } from '@/ui/card';
 
 export function CollectionCard({
     collection,
@@ -14,47 +13,46 @@ export function CollectionCard({
     return (
         <Link
             href={`/apps/${appId}/collections/${collection.id}/records`}
-            className="block"
+            className="flex h-full flex-col gap-3 rounded-xl border bg-card p-5 transition-colors duration-150 ease-out hover:border-input hover:bg-accent"
         >
-            <Card className="transition-shadow hover:shadow-md">
-                <CardHeader>
-                    <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                            <Database className="size-5 text-primary" />
-                            <CardTitle className="text-base">
-                                {collection.name}
-                            </CardTitle>
-                        </div>
-                        {collection.records_count !== undefined && (
-                            <Badge variant="outline">
-                                <FileText className="size-3" />
-                                {collection.records_count} record
-                                {collection.records_count !== 1 ? 's' : ''}
-                            </Badge>
-                        )}
-                    </div>
-                </CardHeader>
-                <CardContent>
-                    {collection.schema?.fields &&
-                    collection.schema.fields.length > 0 ? (
-                        <div className="flex flex-wrap gap-1">
-                            {collection.schema.fields.map((field) => (
-                                <Badge
-                                    key={field.name}
-                                    variant="secondary"
-                                    className="text-xs"
-                                >
-                                    {field.name}: {field.type}
-                                </Badge>
-                            ))}
-                        </div>
-                    ) : (
-                        <p className="text-sm text-muted-foreground">
-                            No schema defined
-                        </p>
-                    )}
-                </CardContent>
-            </Card>
+            <div className="flex items-start justify-between gap-3">
+                <span className="flex min-w-0 items-center gap-2">
+                    <Database
+                        className="size-4 shrink-0 text-link"
+                        aria-hidden
+                    />
+                    <span className="truncate font-mono text-[0.9375rem] font-semibold">
+                        {collection.name}
+                    </span>
+                </span>
+                {collection.records_count !== undefined && (
+                    <span className="shrink-0 text-sm text-muted-foreground tabular-nums">
+                        {collection.records_count}{' '}
+                        {collection.records_count === 1 ? 'record' : 'records'}
+                    </span>
+                )}
+            </div>
+            {collection.schema?.fields &&
+            collection.schema.fields.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                    {collection.schema.fields.map((field) => (
+                        <Badge
+                            key={field.name}
+                            variant="neutral"
+                            className="font-mono font-medium"
+                        >
+                            {field.name}
+                            <span className="text-muted-foreground/80">
+                                {field.type}
+                            </span>
+                        </Badge>
+                    ))}
+                </div>
+            ) : (
+                <p className="text-sm text-muted-foreground">
+                    No schema: records accept any JSON.
+                </p>
+            )}
         </Link>
     );
 }

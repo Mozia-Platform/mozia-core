@@ -11,7 +11,7 @@ import {
 
 export function NavMain({
     items = [],
-    label = 'Platform',
+    label = 'Server',
 }: {
     items: NavItem[];
     label?: string;

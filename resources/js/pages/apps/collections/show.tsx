@@ -1,12 +1,11 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { Check, Pencil, Plus, Trash2 } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 import AppLayout from '@/layouts/app-layout';
 import { collectionsApi } from '@/services/api';
 import type { BreadcrumbItem, Collection, MoziaApp } from '@/types';
 import { Badge } from '@/ui/badge';
 import { Button } from '@/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/ui/card';
 import { Checkbox } from '@/ui/checkbox';
 import { Input } from '@/ui/input';
 import { Label } from '@/ui/label';
@@ -117,133 +116,141 @@ export default function CollectionShow({
     return (
         <AppLayout breadcrumbs={breadcrumbs}>
             <Head title={`${collectionData.name} - ${appData.name}`} />
-            <div className="flex h-full flex-1 flex-col gap-6 p-6">
+            <div className="flex h-full min-w-0 flex-1 flex-col gap-6 p-4 sm:p-6 lg:p-8">
                 <SectionHeader
                     title={collectionData.name}
-                    description={`${collectionData.records_count ?? 0} records`}
+                    description={`${collectionData.records_count ?? 0} ${(collectionData.records_count ?? 0) === 1 ? 'record' : 'records'}`}
                     actions={
-                        <Link
-                            href={`/apps/${appData.id}/collections/${collectionData.id}/records`}
-                        >
-                            <Button>View Records</Button>
-                        </Link>
+                        <Button asChild>
+                            <Link
+                                href={`/apps/${appData.id}/collections/${collectionData.id}/records`}
+                            >
+                                View records
+                            </Link>
+                        </Button>
                     }
                 />
 
-                <Card>
-                    <CardHeader>
-                        <div className="flex items-center justify-between">
-                            <CardTitle>Schema</CardTitle>
-                            <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() => setIsEditing(true)}
+                <section aria-labelledby="schema-heading" className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                            <h2
+                                id="schema-heading"
+                                className="text-base font-bold tracking-[-0.01em]"
                             >
-                                <Pencil className="size-4" />
-                                Edit Schema
-                            </Button>
-                        </div>
-                    </CardHeader>
-                    <CardContent>
-                        {collectionData.schema?.fields &&
-                        collectionData.schema.fields.length > 0 ? (
-                            <div className="overflow-x-auto rounded-lg border">
-                                <table className="w-full text-sm">
-                                    <thead>
-                                        <tr className="border-b bg-muted/50">
-                                            <th className="px-4 py-2 text-left font-medium">
-                                                Field
-                                            </th>
-                                            <th className="px-4 py-2 text-left font-medium">
-                                                Type
-                                            </th>
-                                            <th className="px-4 py-2 text-left font-medium">
-                                                Relation
-                                            </th>
-                                            <th className="px-4 py-2 text-left font-medium">
-                                                Required
-                                            </th>
-                                            <th className="px-4 py-2 text-left font-medium">
-                                                Indexed
-                                            </th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {collectionData.schema.fields.map(
-                                            (field) => (
-                                                <tr
-                                                    key={field.name}
-                                                    className="border-b"
-                                                >
-                                                    <td className="px-4 py-2 font-mono">
-                                                        {field.name}
-                                                    </td>
-                                                    <td className="px-4 py-2">
-                                                        <Badge variant="outline">
-                                                            {field.type}
-                                                        </Badge>
-                                                    </td>
-                                                    <td className="px-4 py-2">
-                                                        {field.type ===
-                                                        'relation' ? (
-                                                            <div className="flex flex-wrap gap-2">
-                                                                <Badge variant="secondary">
-                                                                    {field.mode ===
-                                                                    'many'
-                                                                        ? 'many'
-                                                                        : 'one'}
-                                                                </Badge>
-                                                                <Badge variant="outline">
-                                                                    {
-                                                                        field.target_collection
-                                                                    }
-                                                                </Badge>
-                                                            </div>
-                                                        ) : (
-                                                            <span className="text-xs text-muted-foreground">
-                                                                -
-                                                            </span>
-                                                        )}
-                                                    </td>
-                                                    <td className="px-4 py-2">
-                                                        <Badge
-                                                            variant={
-                                                                field.required
-                                                                    ? 'default'
-                                                                    : 'secondary'
-                                                            }
-                                                        >
-                                                            {field.required
-                                                                ? 'Yes'
-                                                                : 'No'}
-                                                        </Badge>
-                                                    </td>
-                                                    <td className="px-4 py-2">
-                                                        <Badge
-                                                            variant={
-                                                                field.indexed
-                                                                    ? 'default'
-                                                                    : 'secondary'
-                                                            }
-                                                        >
-                                                            {field.indexed
-                                                                ? 'Yes'
-                                                                : 'No'}
-                                                        </Badge>
-                                                    </td>
-                                                </tr>
-                                            ),
-                                        )}
-                                    </tbody>
-                                </table>
-                            </div>
-                        ) : (
-                            <p className="text-muted-foreground">
-                                No schema defined. Records accept any JSON data.
+                                Schema
+                            </h2>
+                            <p className="text-sm text-muted-foreground">
+                                Fields every record in this collection is
+                                checked against.
                             </p>
-                        )}
-                    </CardContent>
-                </Card>
+                        </div>
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setIsEditing(true)}
+                        >
+                            <Pencil className="size-4" />
+                            Edit schema
+                        </Button>
+                    </div>
+                    {collectionData.schema?.fields &&
+                    collectionData.schema.fields.length > 0 ? (
+                        <div className="overflow-x-auto rounded-xl border bg-card">
+                            <table className="w-full text-sm">
+                                <thead>
+                                    <tr className="border-b bg-muted/60">
+                                        <th className="h-11 px-4 text-left font-semibold">
+                                            Field
+                                        </th>
+                                        <th className="h-11 px-4 text-left font-semibold">
+                                            Type
+                                        </th>
+                                        <th className="h-11 px-4 text-left font-semibold">
+                                            Relation
+                                        </th>
+                                        <th className="h-11 px-4 text-left font-semibold">
+                                            Required
+                                        </th>
+                                        <th className="h-11 px-4 text-left font-semibold">
+                                            Indexed
+                                        </th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {collectionData.schema.fields.map(
+                                        (field) => (
+                                            <tr
+                                                key={field.name}
+                                                className="border-b last:border-b-0"
+                                            >
+                                                <td className="h-11 px-4 font-mono text-[0.8125rem]">
+                                                    {field.name}
+                                                </td>
+                                                <td className="h-11 px-4">
+                                                    <Badge
+                                                        variant="neutral"
+                                                        className="font-mono font-medium"
+                                                    >
+                                                        {field.type}
+                                                    </Badge>
+                                                </td>
+                                                <td className="h-11 px-4">
+                                                    {field.type ===
+                                                    'relation' ? (
+                                                        <div className="flex flex-wrap gap-2">
+                                                            <Badge variant="info">
+                                                                {field.mode ===
+                                                                'many'
+                                                                    ? 'many'
+                                                                    : 'one'}
+                                                            </Badge>
+                                                            <Badge
+                                                                variant="neutral"
+                                                                className="font-mono font-medium"
+                                                            >
+                                                                {
+                                                                    field.target_collection
+                                                                }
+                                                            </Badge>
+                                                        </div>
+                                                    ) : (
+                                                        <span className="text-muted-foreground">
+                                                            <span aria-hidden>
+                                                                —
+                                                            </span>
+                                                            <span className="sr-only">
+                                                                None
+                                                            </span>
+                                                        </span>
+                                                    )}
+                                                </td>
+                                                <td className="h-11 px-4">
+                                                    <YesNo
+                                                        value={!!field.required}
+                                                    />
+                                                </td>
+                                                <td className="h-11 px-4">
+                                                    <YesNo
+                                                        value={!!field.indexed}
+                                                    />
+                                                </td>
+                                            </tr>
+                                        ),
+                                    )}
+                                </tbody>
+                            </table>
+                        </div>
+                    ) : (
+                        <div className="rounded-xl border border-dashed bg-card px-6 py-8 text-center">
+                            <p className="font-semibold">No schema yet</p>
+                            <p className="mt-1 text-sm text-muted-foreground">
+                                Records accept any JSON data. Add fields with
+                                Edit schema to validate them.
+                            </p>
+                        </div>
+                    )}
+                </section>
 
                 {/* Schema Editor Modal */}
                 <Modal
@@ -286,7 +293,7 @@ export default function CollectionShow({
                                                     e.target.value,
                                                 )
                                             }
-                                            className="w-full rounded-md border border-input bg-background px-2 py-2 text-sm"
+                                            className="w-full rounded-md border border-input bg-card px-2 py-2 text-sm"
                                         >
                                             {FIELD_TYPES.map((t) => (
                                                 <option key={t} value={t}>
@@ -314,7 +321,7 @@ export default function CollectionShow({
                                                                 e.target.value,
                                                             )
                                                         }
-                                                        className="w-full rounded-md border border-input bg-background px-2 py-2 text-sm"
+                                                        className="w-full rounded-md border border-input bg-card px-2 py-2 text-sm"
                                                     >
                                                         <option value="">
                                                             Select a collection
@@ -361,7 +368,7 @@ export default function CollectionShow({
                                                                 e.target.value,
                                                             )
                                                         }
-                                                        className="w-full rounded-md border border-input bg-background px-2 py-2 text-sm"
+                                                        className="w-full rounded-md border border-input bg-card px-2 py-2 text-sm"
                                                     >
                                                         <option value="one">
                                                             one
@@ -393,7 +400,7 @@ export default function CollectionShow({
                                                                 e.target.value,
                                                             )
                                                         }
-                                                        className="w-full rounded-md border border-input bg-background px-2 py-2 text-sm"
+                                                        className="w-full rounded-md border border-input bg-card px-2 py-2 text-sm"
                                                     >
                                                         <option value="restrict">
                                                             restrict
@@ -447,6 +454,8 @@ export default function CollectionShow({
                                         variant="ghost"
                                         size="icon"
                                         onClick={() => removeField(i)}
+                                        aria-label="Remove field"
+                                        title="Remove field"
                                     >
                                         <Trash2 className="size-4 text-destructive" />
                                     </Button>
@@ -459,7 +468,7 @@ export default function CollectionShow({
                             onClick={addField}
                         >
                             <Plus className="size-4" />
-                            Add Field
+                            Add field
                         </Button>
                         <div className="flex justify-end gap-2">
                             <Button
@@ -470,13 +479,24 @@ export default function CollectionShow({
                                 Cancel
                             </Button>
                             <Button type="submit" disabled={saving}>
-                                {saving ? 'Saving…' : 'Save Schema'}
+                                {saving ? 'Saving…' : 'Save schema'}
                             </Button>
                         </div>
                     </form>
                 </Modal>
             </div>
         </AppLayout>
+    );
+}
+
+function YesNo({ value }: { value: boolean }) {
+    return value ? (
+        <span className="inline-flex items-center gap-1.5 font-semibold">
+            <Check className="size-4 text-link" aria-hidden />
+            Yes
+        </span>
+    ) : (
+        <span className="text-muted-foreground">No</span>
     );
 }
 

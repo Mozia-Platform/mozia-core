@@ -5,6 +5,8 @@ import AppLayout from '@/layouts/app-layout';
 import type { BreadcrumbItem, MoziaApp, MoziaFile } from '@/types';
 import { Badge } from '@/ui/badge';
 import { Button } from '@/ui/button';
+import { EmptyState } from '@/ui/empty-state';
+import { SectionHeader } from '@/ui/section-header';
 
 export default function FilesIndex({
     app,
@@ -35,7 +37,7 @@ export default function FilesIndex({
     }
 
     function handleDelete(fileId: number) {
-        if (!confirm('Are you sure you want to delete this file?')) {
+        if (!confirm('Delete this file? This cannot be undone.')) {
             return;
         }
 
@@ -54,15 +56,11 @@ export default function FilesIndex({
     return (
         <AppLayout breadcrumbs={breadcrumbs}>
             <Head title={`${appData.name} - Files`} />
-            <div className="flex h-full flex-1 flex-col gap-6 p-6">
-                <div className="flex items-center justify-between">
-                    <div>
-                        <h1 className="text-2xl font-bold">Files</h1>
-                        <p className="text-muted-foreground">
-                            Manage files for {appData.name}
-                        </p>
-                    </div>
-                </div>
+            <div className="flex h-full min-w-0 flex-1 flex-col gap-6 p-4 sm:p-6 lg:p-8">
+                <SectionHeader
+                    title="Files"
+                    description={`Files stored for ${appData.name}.`}
+                />
 
                 <FileUpload
                     appId={appData.id}
@@ -70,35 +68,33 @@ export default function FilesIndex({
                 />
 
                 {files.data.length === 0 ? (
-                    <div className="flex flex-1 flex-col items-center justify-center rounded-lg border border-dashed p-12">
-                        <FileText className="mb-4 size-12 text-muted-foreground" />
-                        <h3 className="text-lg font-semibold">No files yet</h3>
-                        <p className="text-muted-foreground">
-                            Upload your first file using the form above.
-                        </p>
-                    </div>
+                    <EmptyState
+                        icon={FileText}
+                        title="No files yet"
+                        description="Upload a file above, or from your app through an SDK."
+                    />
                 ) : (
-                    <div className="overflow-x-auto rounded-lg border">
+                    <div className="overflow-x-auto rounded-xl border bg-card">
                         <table className="w-full text-sm">
                             <thead>
-                                <tr className="border-b bg-muted/50">
-                                    <th className="px-4 py-3 text-left font-medium">
+                                <tr className="border-b bg-muted/60">
+                                    <th className="h-11 px-4 text-left font-semibold">
                                         Filename
                                     </th>
-                                    <th className="px-4 py-3 text-left font-medium">
+                                    <th className="h-11 px-4 text-left font-semibold">
                                         Type
                                     </th>
-                                    <th className="px-4 py-3 text-left font-medium">
+                                    <th className="h-11 px-4 text-right font-semibold">
                                         Size
                                     </th>
-                                    <th className="px-4 py-3 text-left font-medium">
-                                        Uploaded By
+                                    <th className="h-11 px-4 text-left font-semibold">
+                                        Uploaded by
                                     </th>
-                                    <th className="px-4 py-3 text-left font-medium">
+                                    <th className="h-11 px-4 text-left font-semibold">
                                         Date
                                     </th>
-                                    <th className="px-4 py-3 text-left font-medium">
-                                        Actions
+                                    <th className="h-11 px-4 text-left font-semibold">
+                                        <span className="sr-only">Actions</span>
                                     </th>
                                 </tr>
                             </thead>
@@ -106,17 +102,20 @@ export default function FilesIndex({
                                 {files.data.map((file) => (
                                     <tr
                                         key={file.id}
-                                        className="border-b transition-colors hover:bg-muted/25"
+                                        className="border-b transition-colors last:border-b-0 hover:bg-accent/70"
                                     >
                                         <td className="px-4 py-3 font-medium">
                                             {file.filename}
                                         </td>
                                         <td className="px-4 py-3">
-                                            <Badge variant="outline">
+                                            <Badge
+                                                variant="neutral"
+                                                className="font-mono font-medium"
+                                            >
                                                 {file.mime_type}
                                             </Badge>
                                         </td>
-                                        <td className="px-4 py-3">
+                                        <td className="px-4 py-3 text-right whitespace-nowrap">
                                             {formatSize(file.size)}
                                         </td>
                                         <td className="px-4 py-3">
@@ -127,26 +126,32 @@ export default function FilesIndex({
                                                 file.created_at,
                                             ).toLocaleDateString()}
                                         </td>
-                                        <td className="flex gap-1 px-4 py-3">
-                                            <a
-                                                href={`/api/apps/${appData.id}/files/${file.id}`}
-                                                download
-                                            >
-                                                <Button
-                                                    variant="ghost"
-                                                    size="icon"
-                                                >
-                                                    <Download className="size-4" />
-                                                </Button>
-                                            </a>
+                                        <td className="flex justify-end gap-1 px-2 py-1.5">
                                             <Button
                                                 variant="ghost"
                                                 size="icon"
+                                                asChild
+                                            >
+                                                <a
+                                                    href={`/api/apps/${appData.id}/files/${file.id}`}
+                                                    download
+                                                    aria-label={`Download ${file.filename}`}
+                                                    title="Download"
+                                                >
+                                                    <Download className="size-4" />
+                                                </a>
+                                            </Button>
+                                            <Button
+                                                variant="ghost"
+                                                size="icon"
+                                                className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                                                aria-label={`Delete ${file.filename}`}
+                                                title="Delete file"
                                                 onClick={() =>
                                                     handleDelete(file.id)
                                                 }
                                             >
-                                                <Trash2 className="size-4 text-destructive" />
+                                                <Trash2 className="size-4" />
                                             </Button>
                                         </td>
                                     </tr>

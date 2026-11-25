@@ -156,24 +156,26 @@ export default function CollectionsIndex({
     return (
         <AppLayout breadcrumbs={breadcrumbs}>
             <Head title={`${appData.name} - Collections`} />
-            <div className="flex h-full flex-1 flex-col gap-6 p-6">
-                <div className="flex items-center justify-between">
+            <div className="flex h-full flex-1 flex-col gap-6 p-4 sm:p-6 lg:p-8">
+                <div className="flex flex-wrap items-end justify-between gap-4">
                     <div>
-                        <h1 className="text-2xl font-bold">Collections</h1>
-                        <p className="text-muted-foreground">
-                            Data schemas for {appData.name}
+                        <h1 className="text-2xl leading-tight font-bold tracking-[-0.02em]">
+                            Collections
+                        </h1>
+                        <p className="mt-1 text-muted-foreground">
+                            Schemas and records for {appData.name}.
                         </p>
                     </div>
                     <Dialog open={isOpen} onOpenChange={handleOpenChange}>
                         <DialogTrigger asChild>
                             <Button>
                                 <Plus className="size-4" />
-                                Create Collection
+                                Create collection
                             </Button>
                         </DialogTrigger>
                         <DialogContent className="sm:max-w-2xl">
                             <DialogHeader>
-                                <DialogTitle>Create New Collection</DialogTitle>
+                                <DialogTitle>Create collection</DialogTitle>
                                 <DialogDescription>
                                     Define a new data collection and its initial
                                     schema for your app.
@@ -202,7 +204,7 @@ export default function CollectionsIndex({
                                 <div className="space-y-3">
                                     <div className="flex items-center justify-between">
                                         <div>
-                                            <Label>Initial Schema</Label>
+                                            <Label>Initial schema</Label>
                                             <p className="text-sm text-muted-foreground">
                                                 Add the fields you want this
                                                 collection to start with.
@@ -268,7 +270,7 @@ export default function CollectionsIndex({
                                                                             .value,
                                                                     )
                                                                 }
-                                                                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                                                                className="w-full rounded-md border border-input bg-card px-3 py-2 text-sm"
                                                             >
                                                                 {fieldTypes.map(
                                                                     (type) => (
@@ -370,7 +372,7 @@ export default function CollectionsIndex({
                                                                                     .value,
                                                                             )
                                                                         }
-                                                                        className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                                                                        className="w-full rounded-md border border-input bg-card px-3 py-2 text-sm"
                                                                     >
                                                                         <option value="">
                                                                             Select
@@ -420,7 +422,7 @@ export default function CollectionsIndex({
                                                                                     .value,
                                                                             )
                                                                         }
-                                                                        className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                                                                        className="w-full rounded-md border border-input bg-card px-3 py-2 text-sm"
                                                                     >
                                                                         <option value="one">
                                                                             one
@@ -454,7 +456,7 @@ export default function CollectionsIndex({
                                                                                     .value,
                                                                             )
                                                                         }
-                                                                        className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                                                                        className="w-full rounded-md border border-input bg-card px-3 py-2 text-sm"
                                                                     >
                                                                         <option value="restrict">
                                                                             restrict
@@ -528,20 +530,21 @@ export default function CollectionsIndex({
                 </div>
 
                 {collections.data.length === 0 ? (
-                    <div className="flex flex-1 flex-col items-center justify-center rounded-lg border border-dashed p-12">
-                        <h3 className="text-lg font-semibold">
-                            No collections yet
+                    <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed bg-card px-6 py-12 text-center">
+                        <h3 className="text-lg font-bold">
+                            Create your first collection
                         </h3>
-                        <p className="mb-4 text-muted-foreground">
-                            Create your first collection to start storing data.
+                        <p className="mt-1 mb-5 max-w-md text-muted-foreground">
+                            A collection holds records of one kind, such as
+                            posts or orders. Give it a schema now or later.
                         </p>
                         <Button onClick={() => setIsOpen(true)}>
                             <Plus className="size-4" />
-                            Create Collection
+                            Create collection
                         </Button>
                     </div>
                 ) : (
-                    <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+                    <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
                         {collections.data.map((collection) => (
                             <CollectionCard
                                 key={collection.id}

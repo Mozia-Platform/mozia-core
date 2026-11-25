@@ -3,9 +3,10 @@ layout: home
 title: Mozia — Your Backend. Your Database. Your Hosting.
 titleTemplate: false
 hero:
-  name: Mozia
+  # The official tagline is the headline, on its own: three sentences of equal
+  # weight. The product name lives in the line below and in the navigation.
   text: Your Backend. Your Database. Your Hosting.
-  tagline: Build freely. Deploy on your terms. An open-source Backend-as-a-Service you run yourself.
+  tagline: Mozia is an open-source Backend-as-a-Service you run yourself. Build freely, deploy on your terms.
   image:
     src: /brand/mozia-icon-bg.png
     alt: ''

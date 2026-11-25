@@ -57,7 +57,7 @@ export default function ApiDebuggerPage({ app, logs }: Props) {
     return (
         <AppLayout breadcrumbs={breadcrumbs}>
             <Head title={`${appData.name} - API Debugger`} />
-            <div className="flex h-full flex-1 flex-col gap-6 p-6">
+            <div className="flex h-full min-w-0 flex-1 flex-col gap-6 p-4 sm:p-6 lg:p-8">
                 <SectionHeader
                     title="API Request Debugger"
                     description="Inspect and replay SDK API requests"

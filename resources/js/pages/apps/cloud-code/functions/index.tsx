@@ -26,26 +26,25 @@ export default function CloudFunctionsPage({ app, functions }: Props) {
         { title: 'Apps', href: '/apps' },
         { title: appData.name, href: `/apps/${appData.id}` },
         {
-            title: 'Cloud Functions',
+            title: 'Cloud functions',
             href: `/apps/${appData.id}/cloud-code/functions`,
         },
     ];
 
     return (
         <AppLayout breadcrumbs={breadcrumbs}>
-            <Head title={`${appData.name} - Cloud Functions`} />
-            <div className="flex h-full flex-1 flex-col gap-6 p-6">
+            <Head title={`${appData.name} - Cloud functions`} />
+            <div className="flex h-full min-w-0 flex-1 flex-col gap-6 p-4 sm:p-6 lg:p-8">
                 <SectionHeader
-                    title="Cloud Functions"
+                    title="Cloud functions"
                     description="Server-side logic executed on demand"
                     actions={
-                        <Button
-                            disabled={!features.cloudCode}
-                            onClick={() => setIsEditorOpen(true)}
-                        >
-                            <Plus className="size-4" />
-                            New Function
-                        </Button>
+                        features.cloudCode ? (
+                            <Button onClick={() => setIsEditorOpen(true)}>
+                                <Plus className="size-4" />
+                                New function
+                            </Button>
+                        ) : undefined
                     }
                 />
 
@@ -61,19 +60,22 @@ export default function CloudFunctionsPage({ app, functions }: Props) {
                     <EmptyState
                         icon={Cloud}
                         title="No cloud functions"
-                        description="Create your first cloud function to run server-side logic."
+                        description={
+                            features.cloudCode
+                                ? 'Create your first cloud function to run server-side logic.'
+                                : 'This server does not run Cloud Code, so there is nothing to create here.'
+                        }
                         action={
-                            <Button
-                                disabled={!features.cloudCode}
-                                onClick={() => setIsEditorOpen(true)}
-                            >
-                                <Plus className="size-4" />
-                                Create Function
-                            </Button>
+                            features.cloudCode ? (
+                                <Button onClick={() => setIsEditorOpen(true)}>
+                                    <Plus className="size-4" />
+                                    Create function
+                                </Button>
+                            ) : undefined
                         }
                     />
                 ) : (
-                    <div className="overflow-x-auto rounded-lg border">
+                    <div className="overflow-x-auto rounded-xl border bg-card">
                         <table className="w-full text-sm">
                             <thead>
                                 <tr className="border-b bg-muted/50">
@@ -101,7 +103,7 @@ export default function CloudFunctionsPage({ app, functions }: Props) {
                                 {functions.map((fn) => (
                                     <tr
                                         key={fn.id}
-                                        className="border-b transition-colors hover:bg-muted/25"
+                                        className="border-b transition-colors hover:bg-accent/70"
                                     >
                                         <td className="px-4 py-3 font-mono font-medium">
                                             {fn.name}

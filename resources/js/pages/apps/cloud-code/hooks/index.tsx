@@ -41,7 +41,7 @@ export default function CloudHooksPage({
         { title: 'Apps', href: '/apps' },
         { title: appData.name, href: `/apps/${appData.id}` },
         {
-            title: 'Cloud Hooks',
+            title: 'Cloud hooks',
             href: `/apps/${appData.id}/cloud-code/hooks`,
         },
     ];
@@ -69,19 +69,18 @@ export default function CloudHooksPage({
 
     return (
         <AppLayout breadcrumbs={breadcrumbs}>
-            <Head title={`${appData.name} - Cloud Hooks`} />
-            <div className="flex h-full flex-1 flex-col gap-6 p-6">
+            <Head title={`${appData.name} - Cloud hooks`} />
+            <div className="flex h-full min-w-0 flex-1 flex-col gap-6 p-4 sm:p-6 lg:p-8">
                 <SectionHeader
-                    title="Cloud Hooks"
+                    title="Cloud hooks"
                     description="Trigger functions on record lifecycle events"
                     actions={
-                        <Button
-                            disabled={!features.cloudCode}
-                            onClick={() => setIsOpen(true)}
-                        >
-                            <Plus className="size-4" />
-                            Add Hook
-                        </Button>
+                        features.cloudCode ? (
+                            <Button onClick={() => setIsOpen(true)}>
+                                <Plus className="size-4" />
+                                Add hook
+                            </Button>
+                        ) : undefined
                     }
                 />
 
@@ -103,15 +102,18 @@ export default function CloudHooksPage({
                     <EmptyState
                         icon={Webhook}
                         title="No hooks configured"
-                        description="Add hooks to trigger cloud functions on collection events."
+                        description={
+                            features.cloudCode
+                                ? 'Add hooks to trigger cloud functions on collection events.'
+                                : 'This server does not run Cloud Code, so hooks cannot be added here.'
+                        }
                         action={
-                            <Button
-                                disabled={!features.cloudCode}
-                                onClick={() => setIsOpen(true)}
-                            >
-                                <Plus className="size-4" />
-                                Add Hook
-                            </Button>
+                            features.cloudCode ? (
+                                <Button onClick={() => setIsOpen(true)}>
+                                    <Plus className="size-4" />
+                                    Add hook
+                                </Button>
+                            ) : undefined
                         }
                     />
                 ) : (
@@ -124,7 +126,7 @@ export default function CloudHooksPage({
                 <Modal
                     open={isOpen}
                     onOpenChange={setIsOpen}
-                    title="Add Cloud Hook"
+                    title="Add cloud hook"
                     description="Link a cloud function to a collection event."
                 >
                     <form onSubmit={handleCreate} className="space-y-4">

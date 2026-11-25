@@ -33,7 +33,12 @@ export function DataTable<T extends Record<string, unknown>>({
     }
 
     return (
-        <div className={cn('overflow-x-auto rounded-lg border', className)}>
+        <div
+            className={cn(
+                'overflow-x-auto rounded-xl border bg-card',
+                className,
+            )}
+        >
             <table className="w-full text-sm">
                 <thead>
                     <tr className="border-b bg-muted/50">
@@ -55,7 +60,7 @@ export function DataTable<T extends Record<string, unknown>>({
                         <tr
                             key={String(row[keyField])}
                             className={cn(
-                                'border-b transition-colors hover:bg-muted/25',
+                                'border-b transition-colors hover:bg-accent/70',
                                 onRowClick && 'cursor-pointer',
                             )}
                             onClick={() => onRowClick?.(row)}

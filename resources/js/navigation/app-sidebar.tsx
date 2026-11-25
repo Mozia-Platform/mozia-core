@@ -109,7 +109,7 @@ function getAppNavGroups(
             ],
         },
         {
-            label: 'Platform',
+            label: 'Operate',
             items: [
                 {
                     title: 'Monitoring',
@@ -127,22 +127,22 @@ function getAppNavGroups(
                     icon: Bell,
                 },
                 {
-                    title: 'Cloud Functions',
+                    title: 'Cloud functions',
                     href: `/apps/${appId}/cloud-code/functions`,
                     icon: Cloud,
                 },
                 {
-                    title: 'Cloud Hooks',
+                    title: 'Cloud hooks',
                     href: `/apps/${appId}/cloud-code/hooks`,
                     icon: Webhook,
                 },
             ],
         },
         {
-            label: 'Users & Auth',
+            label: 'Users and access',
             items: [
                 {
-                    title: 'App Users',
+                    title: 'App users',
                     href: `/apps/${appId}/users`,
                     icon: Users,
                 },
@@ -154,45 +154,45 @@ function getAppNavGroups(
             ],
         },
         {
-            label: 'Developer Tools',
+            label: 'Developer tools',
             items: [
                 {
-                    title: 'Query Playground',
+                    title: 'Query playground',
                     href: `/apps/${appId}/devtools/query-playground`,
                     icon: Terminal,
                 },
                 {
-                    title: 'Query Analyzer',
+                    title: 'Query analyzer',
                     href: `/apps/${appId}/devtools/query-analyzer`,
                     icon: Search,
                 },
                 {
-                    title: 'Realtime Tester',
+                    title: 'Realtime tester',
                     href: `/apps/${appId}/devtools/realtime-tester`,
                     icon: Code2,
                 },
                 {
-                    title: 'Event Inspector',
+                    title: 'Event inspector',
                     href: `/apps/${appId}/devtools/event-inspector`,
                     icon: Activity,
                 },
                 {
-                    title: 'API Debugger',
+                    title: 'API debugger',
                     href: `/apps/${appId}/devtools/api-debugger`,
                     icon: Bug,
                 },
                 {
-                    title: 'Time Travel',
+                    title: 'Time travel',
                     href: `/apps/${appId}/devtools/time-travel`,
                     icon: History,
                 },
                 {
-                    title: 'Sub Visualizer',
+                    title: 'Subscription visualizer',
                     href: `/apps/${appId}/devtools/subscription-visualizer`,
                     icon: Eye,
                 },
                 {
-                    title: 'Event Logs',
+                    title: 'Event logs',
                     href: `/apps/${appId}/devtools/event-logs`,
                     icon: BarChart3,
                 },
@@ -229,7 +229,7 @@ function getAppNavGroups(
 
     return groups
         .filter(
-            (group) => features.devtools || group.label !== 'Developer Tools',
+            (group) => features.devtools || group.label !== 'Developer tools',
         )
         .map((group) => ({
             ...group,
@@ -289,7 +289,7 @@ export function AppSidebar() {
                     <>
                         <SidebarSeparator />
                         <SidebarGroup className="px-2 py-0">
-                            <SidebarGroupLabel>Current App</SidebarGroupLabel>
+                            <SidebarGroupLabel>Current app</SidebarGroupLabel>
                             <SidebarMenu>
                                 <SidebarMenuItem>
                                     <DropdownMenu>
@@ -403,8 +403,8 @@ export function AppSidebar() {
                                 )}
                                 <span>
                                     {appearance === 'dark'
-                                        ? 'Light Mode'
-                                        : 'Dark Mode'}
+                                        ? 'Light mode'
+                                        : 'Dark mode'}
                                 </span>
                             </SidebarMenuButton>
                         </SidebarMenuItem>

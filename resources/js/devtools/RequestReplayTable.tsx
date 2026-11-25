@@ -115,7 +115,7 @@ export function RequestReplayTable({
             <div ref={parentRef} className="max-h-[500px] overflow-auto">
                 {logs.map((log) => (
                     <div key={log.id}>
-                        <div className="flex items-center border-b transition-colors hover:bg-muted/25">
+                        <div className="flex items-center border-b transition-colors hover:bg-accent/70">
                             <div className="w-[140px] px-4 py-3 text-xs text-muted-foreground">
                                 {new Date(log.created_at).toLocaleTimeString()}
                             </div>
