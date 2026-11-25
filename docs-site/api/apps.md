@@ -9,14 +9,15 @@
 | `DELETE` | `/api/apps/{app}` |
 
 App management is performed with a dashboard session or a dashboard user's API token (the
-`Bearer` token `mozia login` obtains), not with a public app key. Creating an app needs a
-dashboard user: an app key, even a `master_key`, is refused with `401` or `403`.
+`Bearer` token `mozia login` obtains), not with an app key. Listing and creating apps need a
+dashboard user: no app key type holds the account-level capability, so an app key — even a
+`master_key` — is refused with `401` or `403`.
 
 ## List
 
 ```bash
 curl -s http://127.0.0.1:8080/api/apps \
-  -H "X-Mozia-Api-Key: KEY" -H 'Accept: application/json'
+  -H "Authorization: Bearer TOKEN" -H 'Accept: application/json'
 ```
 
 ```json

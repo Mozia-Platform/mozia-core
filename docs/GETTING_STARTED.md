@@ -420,19 +420,14 @@ echo "File uploaded, and an unauthenticated request for it is refused (401)."
 
 | Package | On npm | Verified against this release |
 | --- | --- | --- |
-| `@mozia/js` | **0.2.0** (latest; 0.1.0 also present, both 2026-03-14) | **0.3.0**, which is *not* published |
-| `mozia-cli` | **0.1.0** | 0.2.0 is *not* published; its 89 automated tests pass, and live verification against this release is pending |
+| `@mozia/js` | **0.3.0** (latest) | **0.3.0** |
+| `@mozia/react-native` | **0.2.0** | 0.2.0 (depends on `@mozia/js` 0.3.0) |
+| `mozia-cli` | **0.1.0** (older; no `keys`, `collections permissions` or one-time key output) | **0.2.0**, which is *not* published yet; build it from source (see the CLI docs) |
 
-`npm install @mozia/js` therefore installs **0.2.0**, which is **not** the version this
-guide was verified with. Use it knowing that; the examples below were checked against
-0.3.0 built from source. That source is not publicly available yet: the SDK repositories
-are private, so there is no way to install 0.3.0 today.
+`npm install @mozia/js` installs **0.3.0**, the version the examples below were checked against.
 
-> **Publication status.** `@mozia/js` 0.3.0 and `mozia-cli` 0.2.0 have lockfiles whose
-> version agrees with `package.json`. The versions already on npm (`@mozia/js` 0.1.0 and
-> 0.2.0, `mozia-cli` 0.1.0) declare MIT in their metadata; the licence is Apache-2.0.
-> `@mozia/react-native` 0.2.0 depends on `@mozia/js` 0.3.0, so it can only be published
-> after it.
+> **Publication status.** `mozia-cli` 0.1.0 on npm declares MIT in its metadata; the
+> licence is Apache-2.0, and 0.2.0 will be published under it.
 >
 > **Client SDKs do not offer push or cloud functions.** Core 1.0 serves those only to a
 > server key (`X-Mozia-Api-Key`), which must never ship in a client. In the 0.3.0 / 0.2.0
