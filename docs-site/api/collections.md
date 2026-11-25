@@ -28,6 +28,11 @@ Fields go **inside `schema.fields`**. A top-level `fields` key, or a bare map un
 key (`rest_api_key`, `master_key`) or a dashboard session. Field types are enforced by
 queries — see [typed equality](/guide/data#typed-equality).
 
+`schema.strict` (boolean, optional) rejects record fields that are not in
+`schema.fields` with `422`; absent or `false`, extra fields are stored. It is part of the
+schema: an update that sends `schema` replaces it, flag included, and the change is
+recorded in the collection's schema history.
+
 A collection name is unique within its app, compared exactly (case-sensitive: `Notes` and
 `notes` are different collections). Creating, or renaming to, a name the app already uses
 answers `422 VALIDATION_ERROR` with `errors.name` ("A collection with this name already
