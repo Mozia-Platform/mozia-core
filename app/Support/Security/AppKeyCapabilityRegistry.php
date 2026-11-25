@@ -47,6 +47,7 @@ class AppKeyCapabilityRegistry
         'api.app-sessions.index' => ['GET' => 'sessions.read'],
         'api.app-sessions.store' => ['POST' => 'sessions.revoke'],
         'api.app-sessions.revoke' => ['POST' => 'sessions.revoke'],
+        'api.app-users.sessions.revoke' => ['POST' => 'sessions.revoke'],
         'api.installations.index' => ['GET' => 'installations.read'],
         'api.installations.store' => ['POST' => 'installations.write'],
         'api.installations.destroy' => ['DELETE' => 'installations.delete'],
