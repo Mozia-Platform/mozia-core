@@ -12,6 +12,10 @@ Keys**) or with a `master_key` sent as **`X-Mozia-Api-Key`**. These routes do no
 `X-Mozia-App-Key`: a request carrying only that header answers `401 UNAUTHENTICATED`, and
 a key type without the `keys.manage` capability (anything but `master_key`) is refused.
 
+All four routes, the listing included, require the **`keys.manage`** permission for a
+dashboard user: the app owner and the Admin role have it. Other members get `403` and do
+not see key names or hints.
+
 ## Generate
 
 ```bash
