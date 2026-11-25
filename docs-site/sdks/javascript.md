@@ -2,26 +2,24 @@
 
 `@mozia/js` — browser and Node, ESM, with TypeScript declarations.
 
-::: warning Published version is behind the source
-`@mozia/js` **is on npm** — versions **0.1.0** and **0.2.0**, both published 2026-03-14.
-The documented and verified source is **0.3.0**, which is **not** published.
-`npm install @mozia/js` therefore succeeds and installs **0.2.0**, an older client than
-this page describes.
+::: tip Published
+`@mozia/js` **0.3.0** is on npm (`latest`, published 2026-11-25), the version this page
+describes. `npm install @mozia/js` installs it. Versions 0.1.0 and 0.2.0 (2026-03-14)
+are older clients.
 :::
 
 ## Verified
 
 - Automated tests for request contracts and error mapping.
-- Installed from a generated tarball into a clean project: ESM import resolves and
-  TypeScript declarations typecheck under `nodenext` with `strict`.
-- Live HTTP against **Core 1.0.0 on PostgreSQL 16**: **pending —
-  MOZIA-SDK-REMEDIATION-01**. Earlier live runs (signup, default-deny refusal, records
-  CRUD, `404`, `401`, file upload and download, realtime refused with `503`) used a
-  pre-1.0 Core on PostgreSQL 18 and are not counted.
+- The published 0.3.0 package installed into a clean project: ESM import resolves and
+  TypeScript declarations typecheck under `nodenext` and `bundler` with `strict`;
+  Node 18, 20, 22 and 24.
+- Live HTTP against **Core 1.0.0 (`v1.0.0`) on PostgreSQL 16**: the live suite (48
+  tests), realtime through Reverb (55 passed, 2 skipped by design), the SDK in headless
+  Chromium against the live server (23) and the rate-limit check (1) pass.
+- Browser smoke tests (26) pass.
 
-Not verified: browser runtime.
-
-## Usage (0.3.0 — unpublished draft)
+## Usage (0.3.0)
 
 ```ts
 import { Mozia } from '@mozia/js';
@@ -66,7 +64,5 @@ status.
 
 ## Known limitations
 
-- 0.3.0 is unpublished; the registry copy is 0.2.0.
-- The published package declares no `author` or `repository`, so its provenance cannot be
-  traced from npm.
-- Licence metadata on the published versions is unresolved — see the repository.
+- The older 0.1.0 and 0.2.0 on npm declare no `author` or `repository` and are labelled
+  MIT; 0.3.0 is Apache-2.0 and declares both.

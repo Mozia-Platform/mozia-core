@@ -44,7 +44,7 @@ ACL shown on every row.
 | **React** | [Guide](/frameworks/react) | <span class="mz-ok">Executed</span> — rendered in a browser |
 | **Next.js** | [Guide](/frameworks/nextjs) | <span class="mz-ok">Executed</span> — server-rendered |
 | **Vue** | [Guide](/frameworks/vue) | <span class="mz-ok">Executed</span> — rendered in a browser |
-| **React Native** | [Guide](/sdks/react-native) | <span class="mz-warn">Compiles</span> · <span class="mz-no">not published</span> |
+| **React Native** | [Guide](/sdks/react-native) | <span class="mz-warn">Compiles</span> · <span class="mz-ok">npm 0.2.0</span> |
 | **Flutter** | [Guide](/sdks/flutter) | <span class="mz-warn">Analyses</span> · <span class="mz-no">not published</span> |
 | **Swift / iOS** | [Guide](/sdks/ios) | <span class="mz-warn">Compiles</span> · <span class="mz-no">no release tag</span> |
 | **Kotlin / Android** | [Guide](/sdks/android) | <span class="mz-warn">Compiles</span> · <span class="mz-no">not published</span> |
@@ -53,8 +53,8 @@ ACL shown on every row.
 </div>
 
 **Executed** means the page's own example was run against a running Mozia Core.
-**Compiles** means it was type-checked or built against the real SDK but could not be
-executed, because that package is not installable from a registry yet. Full detail on
+**Compiles** means the page's example was type-checked or built against the real SDK but
+not executed by that page. Full detail, including which packages are installable, on
 [SDK status](/sdks/).
 
 ## How it works
@@ -110,9 +110,9 @@ the next and previous page; see [Data](/guide/data#pagination).
 ::: warning Current status
 These pages describe **Mozia Core 1.0.0**, the first stable release, qualified on
 PostgreSQL 16 with PHP 8.2 and 8.4. The REST API is usable
-with any HTTP client. Most SDKs are not installable yet, and `@mozia/js` publishes at
-**0.2.0** while these guides document and test **0.3.0** — see [SDK status](/sdks/)
-before you install.
+with any HTTP client. `@mozia/js` **0.3.0** and `@mozia/react-native` **0.2.0** are on
+npm; the CLI, Flutter, iOS and Android SDKs are not published yet — see
+[SDK status](/sdks/) before you install.
 :::
 
 ## Scope

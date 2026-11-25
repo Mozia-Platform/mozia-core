@@ -6,8 +6,8 @@ and run against a live Mozia Core, not a list of frameworks we expect to work.
 
 ## What was verified
 
-Each row below was installed from a locally packed `@mozia/js` tarball into a clean
-project, type-checked, built for production, and — for the browser targets — loaded
+Each row below was installed from a locally packed `@mozia/js` 0.3.0 tarball (the
+version now on npm) into a clean project, type-checked, built for production, and — for the browser targets — loaded
 in headless Chromium and checked for rendered rows and console errors.
 
 | Target | Install | Types | Prod build | Live data | Console errors |

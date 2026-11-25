@@ -131,10 +131,10 @@ unavailable. Start there rather than guessing which variable is wrong.
 
 ## SDK setup
 
-`npm install @mozia/js` and `npm install -g mozia-cli` work, but install **older**
-versions than this documentation describes. React Native, Flutter, iOS and Android have no
-published package: `flutter pub add`, Swift Package Manager and Gradle coordinates will not
-resolve. See [SDK status](/sdks/). The REST API works today with any HTTP client.
+`npm install @mozia/js` and `npm install @mozia/react-native` install the versions this
+documentation describes. `npm install -g mozia-cli` works but installs the **older** 0.1.0.
+Flutter, iOS and Android have no published package: `flutter pub add`, Swift Package
+Manager and Gradle coordinates will not resolve. See [SDK status](/sdks/). The REST API works today with any HTTP client.
 
 A React Native app additionally needs `@react-native-community/netinfo` installed, or
 Metro fails to bundle.
