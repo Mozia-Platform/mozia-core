@@ -421,7 +421,7 @@ echo "File uploaded, and an unauthenticated request for it is refused (401)."
 | Package | On npm | Verified against this release |
 | --- | --- | --- |
 | `@mozia/js` | **0.3.0** (latest) | **0.3.0** |
-| `@mozia/react-native` | **0.2.0** | 0.2.0 (depends on `@mozia/js` 0.3.0) |
+| `@mozia/react-native` | **0.2.0** | verified against Core 1.0.0; not yet re-run against this release |
 | `mozia-cli` | **0.1.0** (older; no `keys`, `collections permissions` or one-time key output) | **0.2.0**, which is *not* published yet; build it from source (see the CLI docs) |
 
 `npm install @mozia/js` installs **0.3.0**, the version the examples below were checked against.
