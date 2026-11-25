@@ -89,3 +89,12 @@ revoked or rotated answers `409` and creates nothing. Revoking disables the key.
 Revoking or rotating a key stops the requests and realtime subscriptions authenticated
 **by that key**. It does not sign app users out: sessions are independent of keys
 ([Sessions and keys](/guide/security#sessions-and-keys)).
+
+## Keys created before Core 1.1.0
+
+Keys issued by Core 1.0.x keep working after the upgrade, with their ids, types, scopes,
+expiry and revocation unchanged. Each one gets a fingerprint, and the listing reports
+`hash_only: false` for it: the database still holds a plaintext copy of its value until the
+operator removes those copies ([Legacy key values](/guide/operations#legacy-key-values)).
+Core 1.0.x also created a set of eight keys with every new app; they stay until you revoke
+them.

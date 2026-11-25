@@ -56,6 +56,22 @@ What each type may do is listed under [Keys](/api/keys#types).
 - **Key values stay out of logs.** Request logs redact the `X-Mozia-App-Key` header, the
   `raw_key` field and every `mz_…` value.
 
+### Credentials from before 1.1.0
+
+An installation that ran Core 1.0.x keeps two kinds of old credential data until you
+remove it:
+
+- **Plaintext copies of its keys.** Keys created before 1.1.0 keep working, and the
+  database keeps a copy of each value until you run `mozia:keys:purge-plaintext`
+  ([Legacy key values](/guide/operations#legacy-key-values)). Every backup taken before
+  then contains those values.
+- **Key values in request logs.** Old API request-log rows can hold the values of public,
+  `file_key` and `webhook_key` keys sent in `X-Mozia-App-Key`
+  ([Request logs from before 1.1.0](/guide/operations#request-logs-from-before-1-1-0)).
+
+Treat old backups as secret, rotate any secret key that may have been exposed, and revoke
+keys you do not use; Core 1.0.x created eight with every app.
+
 ## Sessions and keys
 
 - **App keys identify the app.** A public key is built into every client and can be read
@@ -185,7 +201,10 @@ change. App keys, app-user tokens and other Sanctum tokens are not affected.
       `SESSION_SECURE_COOKIE=true`.
 - [ ] Upload body limits set in every layer in front of Mozia ([Files](/guide/files#size-limit)).
 - [ ] Backups scheduled, verified, copied off-device encrypted, and a restore actually
-      rehearsed ([Backup and restore](/guide/backup-restore)).
+      rehearsed ([Backup and restore](/guide/backup-restore)). Backups hold all your
+      application data; store them like the database itself.
+- [ ] Upgraded from 1.0.x? Plaintext key copies purged and old request logs pruned
+      ([Credentials from before 1.1.0](#credentials-from-before-1-1-0)).
 - [ ] Retention periods chosen deliberately ([Operations](/guide/operations#retention)).
 
 ## Reporting a vulnerability

@@ -51,6 +51,13 @@ The migration restores the keys PostgreSQL lost when `records` was partitioned:
 - After the upgrade, deleting a collection deletes its records in the database (`ON DELETE
   CASCADE`, as originally declared). Record version history is kept.
 
+### `2026_11_26_000001` — app keys stored as a hash (1.1.0)
+
+Additive: adds the key fingerprint, makes the plaintext column nullable, and keeps every
+existing key working. Rollback refuses once a hash-only key exists. Keys created before the
+upgrade keep a plaintext copy until the owner runs `mozia:keys:purge-plaintext`. Procedure,
+cleanup and old request logs: [API_KEYS_MIGRATION.md](API_KEYS_MIGRATION.md).
+
 ### Partitioning
 
 `records` is LIST-partitioned by collection. In 1.0 every record is in `records_default`:

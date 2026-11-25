@@ -12,6 +12,15 @@ A Mozia installation is three things, and a backup needs all three:
 non-secret settings with your infrastructure configuration, and the secrets in the secrets
 backup.
 
+**A backup is sensitive.** The database dump holds all application data: records and their
+version history, file metadata, app users and their data, sessions, request logs.
+The file archives hold every uploaded file. On an installation that ran Core 1.0.x, the dump
+also holds the **plaintext values of every app key created before 1.1.0**, until
+`mozia:keys:purge-plaintext` has run, and request-log rows that can hold app-key values
+([API_KEYS_MIGRATION.md](API_KEYS_MIGRATION.md)). A backup taken before the purge keeps those
+values for as long as it exists. Never treat a backup as free of credentials: encrypt it,
+restrict who can read it, and keep it no longer than your retention policy allows.
+
 ## Back up
 
 ```bash
