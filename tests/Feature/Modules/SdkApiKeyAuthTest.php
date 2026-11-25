@@ -29,7 +29,7 @@ test('can authenticate with api key to list collections', function () {
     ]);
 
     $response = $this->getJson("/api/apps/{$app->id}/collections", [
-        'X-Mozia-Api-Key' => $appKey->key_value,
+        'X-Mozia-Api-Key' => $appKey->rawKey,
     ]);
 
     $response->assertOk()
@@ -52,7 +52,7 @@ test('can authenticate with api key to list records', function () {
     ]);
 
     $response = $this->getJson("/api/apps/{$app->id}/collections/{$collection->id}/records", [
-        'X-Mozia-Api-Key' => $appKey->key_value,
+        'X-Mozia-Api-Key' => $appKey->rawKey,
     ]);
 
     $response->assertOk()
@@ -73,7 +73,7 @@ test('read-only api key cannot create a record', function () {
     $response = $this->postJson("/api/apps/{$app->id}/collections/{$collection->id}/records", [
         'data' => ['title' => 'Test'],
     ], [
-        'X-Mozia-Api-Key' => $appKey->key_value,
+        'X-Mozia-Api-Key' => $appKey->rawKey,
     ]);
 
     $response->assertForbidden()
@@ -94,7 +94,7 @@ test('write api key can create a record', function () {
     $response = $this->postJson("/api/apps/{$app->id}/collections/{$collection->id}/records", [
         'data' => ['title' => 'SDK Created'],
     ], [
-        'X-Mozia-Api-Key' => $appKey->key_value,
+        'X-Mozia-Api-Key' => $appKey->rawKey,
     ]);
 
     $response->assertCreated()
@@ -114,7 +114,7 @@ test('admin api key can manage app keys', function () {
     $response = $this->postJson("/api/apps/{$app->id}/keys", [
         'key_type' => AppKeyType::Read->value,
     ], [
-        'X-Mozia-Api-Key' => $adminKey->key_value,
+        'X-Mozia-Api-Key' => $adminKey->rawKey,
     ]);
 
     $response->assertCreated()
@@ -143,7 +143,7 @@ test('expired api key returns 401', function () {
     ]);
 
     $response = $this->getJson("/api/apps/{$app->id}/collections", [
-        'X-Mozia-Api-Key' => $appKey->key_value,
+        'X-Mozia-Api-Key' => $appKey->rawKey,
     ]);
 
     $response->assertUnauthorized()
@@ -160,7 +160,7 @@ test('api key scoped to wrong app returns 403', function () {
     ]);
 
     $response = $this->getJson("/api/apps/{$app2->id}/collections", [
-        'X-Mozia-Api-Key' => $appKey->key_value,
+        'X-Mozia-Api-Key' => $appKey->rawKey,
     ]);
 
     $response->assertForbidden()
@@ -183,7 +183,7 @@ test('sanctum token and api key both work as auth methods', function () {
     ]);
 
     $apiKeyResponse = $this->getJson("/api/apps/{$app->id}/collections", [
-        'X-Mozia-Api-Key' => $appKey->key_value,
+        'X-Mozia-Api-Key' => $appKey->rawKey,
     ]);
     $apiKeyResponse->assertOk();
 });
@@ -204,7 +204,7 @@ test('write api key can upload a file', function () {
     $response = $this->postJson("/api/apps/{$app->id}/files", [
         'file' => $file,
     ], [
-        'X-Mozia-Api-Key' => $appKey->key_value,
+        'X-Mozia-Api-Key' => $appKey->rawKey,
     ]);
 
     $response->assertCreated()
@@ -224,7 +224,7 @@ test('write api key can track analytics event', function () {
         'event' => 'sdk_init',
         'payload' => ['sdk_version' => '1.0.0'],
     ], [
-        'X-Mozia-Api-Key' => $appKey->key_value,
+        'X-Mozia-Api-Key' => $appKey->rawKey,
     ]);
 
     $response->assertCreated()
@@ -244,7 +244,7 @@ test('read api key can view analytics', function () {
     \Modules\Analytics\app\Models\Analytic::factory()->count(2)->create(['app_id' => $app->id]);
 
     $response = $this->getJson("/api/apps/{$app->id}/analytics", [
-        'X-Mozia-Api-Key' => $appKey->key_value,
+        'X-Mozia-Api-Key' => $appKey->rawKey,
     ]);
 
     $response->assertOk()

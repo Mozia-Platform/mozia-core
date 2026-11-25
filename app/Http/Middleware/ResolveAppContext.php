@@ -88,7 +88,7 @@ class ResolveAppContext
             );
         }
 
-        $appKey->touchLastUsed();
+        $appKey->markUsed();
 
         $principal = new PrincipalDTO(
             type: 'key',

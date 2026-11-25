@@ -5,6 +5,8 @@ namespace Modules\Apps\app\Services;
 use App\Enums\AppKeyType;
 use App\Realtime\RealtimeCredentialReference;
 use App\Realtime\RealtimeSubscriptionManager;
+use Illuminate\Support\Facades\DB;
+use Modules\Apps\app\Exceptions\AppKeyStateException;
 use Modules\Apps\app\Models\App;
 use Modules\Apps\app\Models\AppKey;
 
@@ -45,6 +47,7 @@ class AppKeyService
                 WHEN 'read' THEN 11
                 ELSE 12
             END")
+            ->orderBy('id')
             ->skip($skip)
             ->take($limit)
             ->get();
@@ -63,54 +66,99 @@ class AppKeyService
      */
     public function generate(App $app, AppKeyType $type, array $data = []): array
     {
-        $rawKey = AppKey::generateKeyValue($type);
+        $key = $this->issue($app, $type, $data);
 
-        $key = AppKey::query()->create([
-            'app_id' => $app->id,
-            'name' => $data['name'] ?? $type->label(),
-            'key_type' => $type,
-            'key_value' => $rawKey,
-            'key_hash' => AppKey::hashKeyValue($rawKey),
-            'scopes' => $data['scopes'] ?? null,
-            'expires_at' => $data['expires_at'] ?? null,
-        ]);
-
-        return ['key' => $key, 'raw_key' => $rawKey];
+        return ['key' => $key, 'raw_key' => (string) $key->rawKey];
     }
 
     /**
      * Revoke an app key (soft-revoke).
+     *
+     * @throws AppKeyStateException for the application id, which is not a credential
      */
     public function revoke(AppKey $key): bool
     {
-        $revoked = $key->revoke();
+        if ($key->isIdentifier()) {
+            throw AppKeyStateException::identifier();
+        }
+
+        $revoked = DB::transaction(function () use ($key): bool {
+            $locked = AppKey::query()->whereKey($key->id)->lockForUpdate()->first();
+
+            if ($locked === null || $locked->is_revoked) {
+                return false;
+            }
+
+            return $locked->revoke();
+        });
 
         if ($revoked) {
-            $this->subscriptionManager->removeByCredential(
-                new RealtimeCredentialReference(RealtimeCredentialReference::APP_KEY, $key->id),
-            );
+            $key->refresh();
+            $this->dropRealtimeSubscriptions($key);
         }
 
         return $revoked;
     }
 
     /**
-     * Regenerate a key (revoke old, create new of same type).
+     * Rotate a key: revoke it and issue a replacement of the same type, name, scopes and
+     * expiry, atomically.
+     *
+     * The old row is locked for the whole operation. If the replacement cannot be
+     * created, the transaction rolls back and the old key stays valid. A second rotation
+     * of the same key waits for the first, then finds it revoked and is refused, so two
+     * concurrent rotations never leave two replacements.
      *
      * @return array{key: AppKey, raw_key: string}
+     *
+     * @throws AppKeyStateException when the key is the application id or already revoked
      */
     public function regenerate(AppKey $key): array
     {
-        $this->revoke($key);
+        if ($key->isIdentifier()) {
+            throw AppKeyStateException::identifier();
+        }
 
-        return $this->generate(
-            $key->app,
-            $key->key_type,
-            [
-                'name' => $key->name,
-                'scopes' => $key->scopes,
-                'expires_at' => $key->expires_at?->toDateTimeString(),
-            ],
+        $replacement = DB::transaction(function () use ($key): AppKey {
+            $locked = AppKey::query()->whereKey($key->id)->lockForUpdate()->first();
+
+            if ($locked === null || $locked->is_revoked) {
+                throw AppKeyStateException::alreadyRevoked();
+            }
+
+            $locked->revoke();
+
+            return $this->issue($locked->app, $locked->key_type, [
+                'name' => $locked->name,
+                'scopes' => $locked->scopes,
+                'expires_at' => $locked->expires_at?->toDateTimeString(),
+            ]);
+        });
+
+        $key->refresh();
+        $this->dropRealtimeSubscriptions($key);
+
+        return ['key' => $replacement, 'raw_key' => (string) $replacement->rawKey];
+    }
+
+    /**
+     * Issue a key whose raw value is available once, on $rawKey.
+     *
+     * @param  array{name?: string|null, scopes?: array<string>|null, expires_at?: string|null}  $data
+     */
+    protected function issue(App $app, AppKeyType $type, array $data = []): AppKey
+    {
+        return AppKey::issue($app, $type, $data);
+    }
+
+    /**
+     * Realtime subscriptions authorised by a key end when the key does. Runs after the
+     * revoking transaction has committed.
+     */
+    protected function dropRealtimeSubscriptions(AppKey $key): void
+    {
+        $this->subscriptionManager->removeByCredential(
+            new RealtimeCredentialReference(RealtimeCredentialReference::APP_KEY, $key->id),
         );
     }
 

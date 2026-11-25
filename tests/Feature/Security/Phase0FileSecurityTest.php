@@ -31,7 +31,7 @@ test('public SDK keys cannot list app files', function (): void {
     ]);
 
     $this->getJson("/api/apps/{$app->id}/files", [
-        'X-Mozia-App-Key' => $publicKey->key_value,
+        'X-Mozia-App-Key' => $publicKey->rawKey,
     ])->assertForbidden();
 });
 
@@ -83,7 +83,7 @@ test('uploads use the configured default storage disk', function (): void {
     $response = $this->postJson("/api/apps/{$app->id}/files", [
         'file' => UploadedFile::fake()->create('object.txt', 2, 'text/plain'),
     ], [
-        'X-Mozia-App-Key' => $serverKey->key_value,
+        'X-Mozia-App-Key' => $serverKey->rawKey,
     ])->assertCreated();
 
     $storedFile = File::query()->findOrFail($response->json('data.id'));
@@ -233,7 +233,7 @@ test('trusted file and master keys retain app wide file access', function (AppKe
         'app_user_id' => $appUser->id,
     ]);
     Storage::disk('local')->put($file->path, 'server readable');
-    $headers = ['X-Mozia-App-Key' => $key->key_value];
+    $headers = ['X-Mozia-App-Key' => $key->rawKey];
 
     $this->getJson("/api/apps/{$app->id}/files", $headers)
         ->assertOk()
@@ -315,7 +315,7 @@ test('cross app file identifiers are not reachable', function (): void {
     Storage::disk('local')->put($foreignFile->path, 'other tenant');
 
     $key = AppKey::factory()->ofType(AppKeyType::MasterKey)->create(['app_id' => $app->id]);
-    $headers = ['X-Mozia-App-Key' => $key->key_value];
+    $headers = ['X-Mozia-App-Key' => $key->rawKey];
 
     $this->get("/api/apps/{$app->id}/files/{$foreignFile->id}", $headers)->assertNotFound();
     $this->deleteJson("/api/apps/{$app->id}/files/{$foreignFile->id}", [], $headers)->assertNotFound();

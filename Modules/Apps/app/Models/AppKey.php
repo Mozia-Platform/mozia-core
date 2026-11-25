@@ -18,6 +18,7 @@ class AppKey extends Model
         'key_type',
         'key_value',
         'key_hash',
+        'key_hint',
         'scopes',
         'expires_at',
         'is_revoked',
@@ -29,6 +30,15 @@ class AppKey extends Model
         'key_value',
         'key_hash',
     ];
+
+    /**
+     * The raw value of a key issued in this request, kept in memory only so it can be
+     * returned to the caller once. Never persisted: new keys are stored as a hash.
+     */
+    public ?string $rawKey = null;
+
+    /** How often last_used_at may be written for one key. */
+    public const LAST_USED_RESOLUTION_SECONDS = 300;
 
     protected static function newFactory(): \Modules\Apps\database\factories\AppKeyFactory
     {
@@ -72,15 +82,32 @@ class AppKey extends Model
         return $this->key_type === AppKeyType::MasterKey;
     }
 
-    public function getMaskedValueAttribute(): string
+    /**
+     * The application id identifies an app; it is not a credential.
+     */
+    public function isIdentifier(): bool
     {
-        $value = $this->key_value ?? '';
+        return $this->key_type === AppKeyType::ApplicationId;
+    }
 
-        if (strlen($value) <= 12) {
-            return str_repeat('•', max(strlen($value), 8));
-        }
+    /**
+     * Whether only the hash of this key is stored (keys issued before P0 also keep a
+     * plaintext copy until the owner runs mozia:keys:purge-plaintext).
+     */
+    public function isHashOnly(): bool
+    {
+        return $this->key_value === null;
+    }
 
-        return substr($value, 0, 8).str_repeat('•', strlen($value) - 12).substr($value, -4);
+    /**
+     * A non-secret fingerprint for telling keys apart: the type prefix and the last four
+     * characters, e.g. `mz_rest_…9c1e`.
+     */
+    public static function hintFor(string $rawKey): string
+    {
+        $prefix = preg_match('/^(mz_[a-z]+_)/', $rawKey, $matches) === 1 ? $matches[1] : '';
+
+        return $prefix.'…'.substr($rawKey, -4);
     }
 
     public function revoke(): bool
@@ -94,6 +121,26 @@ class AppKey extends Model
     public function touchLastUsed(): bool
     {
         return $this->update(['last_used_at' => now()]);
+    }
+
+    /**
+     * Record that the key authenticated a request, writing at most once per
+     * LAST_USED_RESOLUTION_SECONDS per key so authentication does not add a write to
+     * every request. Uses the value already loaded with the key, so a fresh enough
+     * timestamp costs no query at all.
+     */
+    public function markUsed(): void
+    {
+        $now = now();
+
+        if ($this->last_used_at !== null
+            && $this->last_used_at->diffInSeconds($now, true) < self::LAST_USED_RESOLUTION_SECONDS) {
+            return;
+        }
+
+        static::query()->whereKey($this->getKey())->toBase()->update(['last_used_at' => $now]);
+        $this->last_used_at = $now;
+        $this->syncOriginalAttribute('last_used_at');
     }
 
     /**
@@ -138,24 +185,28 @@ class AppKey extends Model
     }
 
     /**
-     * Seed all default SDK keys for an app.
+     * Issue a new key: generate a value, store only its hash and hint, and keep the raw
+     * value on the returned model ($rawKey) so the caller can hand it out once.
      *
-     * @return array<AppKey>
+     * @param  array{name?: string|null, scopes?: array<int, string>|null, expires_at?: mixed}  $attributes
      */
-    public static function seedDefaults(App $app): array
+    public static function issue(App $app, AppKeyType $type, array $attributes = []): self
     {
-        $keys = [];
+        $rawKey = self::generateKeyValue($type);
 
-        foreach (AppKeyType::sdkTypes() as $type) {
-            $rawValue = self::generateKeyValue($type);
-            $keys[] = self::query()->create([
-                'app_id' => $app->id,
-                'key_type' => $type,
-                'key_value' => $rawValue,
-                'key_hash' => self::hashKeyValue($rawValue),
-            ]);
-        }
+        $key = self::query()->create([
+            'app_id' => $app->id,
+            'name' => $attributes['name'] ?? $type->label(),
+            'key_type' => $type,
+            'key_value' => null,
+            'key_hash' => self::hashKeyValue($rawKey),
+            'key_hint' => self::hintFor($rawKey),
+            'scopes' => $attributes['scopes'] ?? null,
+            'expires_at' => $attributes['expires_at'] ?? null,
+        ]);
 
-        return $keys;
+        $key->rawKey = $rawKey;
+
+        return $key;
     }
 }

@@ -72,6 +72,7 @@ trait UsesSqliteTestDatabase
             $table->string('key_type');
             $table->string('key_value', 128)->nullable();
             $table->string('key_hash', 64)->nullable();
+            $table->string('key_hint', 40)->nullable();
             $table->json('scopes')->nullable();
             $table->timestamp('expires_at')->nullable();
             $table->boolean('is_revoked')->default(false);

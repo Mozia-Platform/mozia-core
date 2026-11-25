@@ -41,7 +41,7 @@ function gsApp(): array
     $app->users()->attach($owner->id, ['role' => 'admin']);
     $key = AppKey::factory()->ofType(AppKeyType::RestApiKey)->create(['app_id' => $app->id]);
 
-    return [$app, ['X-Mozia-App-Key' => $key->key_value, 'Accept' => 'application/json']];
+    return [$app, ['X-Mozia-App-Key' => $key->rawKey, 'Accept' => 'application/json']];
 }
 
 it('declares the collection fields under schema.fields', function (): void {

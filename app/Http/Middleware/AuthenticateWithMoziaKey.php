@@ -95,7 +95,7 @@ class AuthenticateWithMoziaKey
             ], 403);
         }
 
-        $appKey->touchLastUsed();
+        $appKey->markUsed();
 
         $principal = new PrincipalDTO(
             type: 'key',

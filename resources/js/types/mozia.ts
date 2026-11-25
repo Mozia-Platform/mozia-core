@@ -135,22 +135,47 @@ export type PermissionGroup = {
     };
 };
 
+export type AppKeyStatus = 'active' | 'expired' | 'revoked';
+
+/**
+ * Key metadata as the dashboard sees it. The secret value is never part of
+ * this shape: it is returned exactly once, as `raw_key`, when a key is
+ * created or rotated (see IssuedAppKey).
+ */
 export type AppKey = {
     id: number;
     app_id: number;
+    /** Null for legacy keys created before keys could be named. */
+    name: string | null;
     key_type: string;
     key_type_label: string;
     key_type_description: string;
-    key_value: string;
+    /** Non-secret fingerprint such as "mz_rest_…9c1e"; null for very old keys. */
+    key_hint: string | null;
     is_secret: boolean;
     is_master: boolean;
+    /** True only for the application id, which is metadata, not a credential. */
+    is_identifier: boolean;
+    /** Dashboard management key (admin/read/write) rather than an SDK key. */
+    is_dashboard_key?: boolean;
+    /** False for legacy keys whose plaintext is still stored server-side. */
+    hash_only: boolean;
     scopes: string[] | null;
     expires_at: string | null;
     is_expired: boolean;
     is_revoked: boolean;
     is_active: boolean;
+    status: AppKeyStatus;
+    last_used_at: string | null;
+    revoked_at: string | null;
     created_at: string;
     updated_at: string;
+};
+
+/** A key together with its one-time raw value, as returned on create/rotate. */
+export type IssuedAppKey = {
+    key: AppKey;
+    raw_key: string;
 };
 
 export type AppSession = {

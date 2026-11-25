@@ -15,15 +15,15 @@ test('sdk rate limit returns 429 with RATE_LIMIT code', function () {
     $collection = Collection::factory()->create(['app_id' => $app->id]);
     $appKey = AppKey::factory()->ofType(AppKeyType::Read)->create(['app_id' => $app->id]);
 
-    $response1 = $this->withHeader('X-Mozia-Api-Key', $appKey->key_value)
+    $response1 = $this->withHeader('X-Mozia-Api-Key', $appKey->rawKey)
         ->getJson("/api/apps/{$app->id}/collections/{$collection->id}/records?limit=1");
     $response1->assertOk();
 
-    $response2 = $this->withHeader('X-Mozia-Api-Key', $appKey->key_value)
+    $response2 = $this->withHeader('X-Mozia-Api-Key', $appKey->rawKey)
         ->getJson("/api/apps/{$app->id}/collections/{$collection->id}/records?limit=1");
     $response2->assertOk();
 
-    $response3 = $this->withHeader('X-Mozia-Api-Key', $appKey->key_value)
+    $response3 = $this->withHeader('X-Mozia-Api-Key', $appKey->rawKey)
         ->getJson("/api/apps/{$app->id}/collections/{$collection->id}/records?limit=1");
     $response3->assertStatus(429)
         ->assertJson([
@@ -43,9 +43,9 @@ test('sdk rate limit 429 keeps Retry-After and X-RateLimit headers', function ()
     $appKey = AppKey::factory()->ofType(AppKeyType::Read)->create(['app_id' => $app->id]);
     $url = "/api/apps/{$app->id}/collections/{$collection->id}/records?limit=1";
 
-    $this->withHeader('X-Mozia-Api-Key', $appKey->key_value)->getJson($url)->assertOk();
+    $this->withHeader('X-Mozia-Api-Key', $appKey->rawKey)->getJson($url)->assertOk();
 
-    $response = $this->withHeader('X-Mozia-Api-Key', $appKey->key_value)->getJson($url);
+    $response = $this->withHeader('X-Mozia-Api-Key', $appKey->rawKey)->getJson($url);
 
     $response->assertStatus(429)
         ->assertJsonPath('code', 'RATE_LIMIT')
@@ -68,7 +68,7 @@ test('a cross-origin 429 exposes Retry-After and X-RateLimit headers to the brow
     $collection = Collection::factory()->create(['app_id' => $app->id]);
     $appKey = AppKey::factory()->ofType(AppKeyType::Read)->create(['app_id' => $app->id]);
     $url = "/api/apps/{$app->id}/collections/{$collection->id}/records?limit=1";
-    $headers = ['Origin' => 'https://customer-app.example', 'X-Mozia-Api-Key' => $appKey->key_value];
+    $headers = ['Origin' => 'https://customer-app.example', 'X-Mozia-Api-Key' => $appKey->rawKey];
 
     $this->withHeaders($headers)->getJson($url)->assertOk();
 

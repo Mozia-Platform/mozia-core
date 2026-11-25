@@ -1,11 +1,13 @@
 import { Head, Link } from '@inertiajs/react';
-import { ArrowLeft, Check, Copy, Loader2, Lock } from 'lucide-react';
-import { type FormEvent, useState } from 'react';
-import { toast } from 'sonner';
+import { ArrowLeft, Check, Loader2, TriangleAlert } from 'lucide-react';
+import { type FormEvent, useId, useRef, useState } from 'react';
+import {
+    CopyButton,
+    OneTimeKeyPanel,
+} from '@/components/mozia/one-time-key-panel';
 import AppLayout from '@/layouts/app-layout';
-import { appKeysApi, appsApi, collectionsApi } from '@/services/api';
-import type { BreadcrumbItem, MoziaApp } from '@/types';
-import { Badge } from '@/ui/badge';
+import { appsApi, collectionsApi } from '@/services/api';
+import type { AppKey, BreadcrumbItem, Collection, MoziaApp } from '@/types';
 import { Button } from '@/ui/button';
 import {
     Card,
@@ -14,6 +16,7 @@ import {
     CardHeader,
     CardTitle,
 } from '@/ui/card';
+import { Checkbox } from '@/ui/checkbox';
 import { Input } from '@/ui/input';
 import { Label } from '@/ui/label';
 
@@ -23,6 +26,62 @@ type Template = {
     description: string;
     collections: string[];
 };
+
+/** A freshly issued key; `rawKey` is null once the user confirmed storing it. */
+type IssuedKeyState = {
+    key: AppKey;
+    rawKey: string | null;
+};
+
+type CreateResult = {
+    app: MoziaApp;
+    clientKey: IssuedKeyState | null;
+    serverKey: IssuedKeyState | null;
+    collections: Collection[];
+    collectionError: string | null;
+};
+
+const CLIENT_KEY_PLACEHOLDER = 'YOUR_CLIENT_KEY';
+
+/**
+ * A runnable @mozia/js 0.3.0 example. Only the public client key may appear
+ * here; server, REST and master keys never belong in client code.
+ */
+function buildSnippet(
+    appId: number,
+    clientKey: string,
+    collection: Collection | null,
+): string {
+    const serverUrl =
+        typeof window !== 'undefined'
+            ? window.location.origin
+            : 'https://your-server.com';
+    const collectionLine = collection
+        ? `const COLLECTION_ID = ${collection.id}; // "${collection.name}"`
+        : "const COLLECTION_ID = 1; // replace with your collection's id (Collections page)";
+
+    return `import { Mozia } from '@mozia/js';
+
+// Public client key: safe to ship in browser and mobile apps.
+const mozia = new Mozia({
+  serverURL: '${serverUrl}',
+  appKey: '${clientKey}',
+});
+
+const APP_ID = ${appId};
+${collectionLine}
+
+const { data } = await mozia.auth.login(APP_ID, {
+  email: 'user@example.com',
+  password: 'their-password',
+});
+const client = mozia.withSession(data.session_token);
+
+const { data: records } = await client.records.query(APP_ID, COLLECTION_ID, {
+  limit: 10,
+});
+`;
+}
 
 const breadcrumbs: BreadcrumbItem[] = [
     { title: 'Dashboard', href: '/dashboard' },
@@ -35,13 +94,11 @@ export default function AppsCreate({ templates }: { templates: Template[] }) {
     const [name, setName] = useState('');
     const [description, setDescription] = useState('');
     const [templateId, setTemplateId] = useState<string>('blank');
+    const [withServerKey, setWithServerKey] = useState(false);
     const [error, setError] = useState<string | null>(null);
-    const [result, setResult] = useState<{
-        app: MoziaApp;
-        rawKey: string;
-        collections: string[];
-    } | null>(null);
-    const [copied, setCopied] = useState(false);
+    const [result, setResult] = useState<CreateResult | null>(null);
+    const snippetRef = useRef<HTMLElement>(null);
+    const snippetLabelId = useId();
 
     const selectedTemplate =
         templates.find((t) => t.id === templateId) ?? templates[0];
@@ -52,59 +109,89 @@ export default function AppsCreate({ templates }: { templates: Template[] }) {
         setError(null);
         setStep('creating');
 
+        let created: CreateResult;
+
         try {
-            const appRes = await appsApi.create({ name, description });
-            const app = (appRes as { data: MoziaApp }).data;
-
-            for (const collName of collections) {
-                await collectionsApi.create(app.id, { name: collName });
-            }
-
-            const keyRes = await appKeysApi.create(app.id, {
-                key_type: 'rest_api_key',
+            const appRes = await appsApi.create({
+                name,
+                description,
+                with_server_key: withServerKey,
             });
-            const keyData = keyRes.data;
+            const { initial_keys: initialKeys = [], ...app } = appRes.data;
+            const client = initialKeys.find((k) => !k.key.is_secret);
+            const server = initialKeys.find((k) => k.key.is_secret);
 
-            setResult({
+            created = {
                 app,
-                rawKey: keyData.raw_key,
-                collections,
-            });
-            setStep('success');
+                clientKey: client
+                    ? { key: client.key, rawKey: client.raw_key }
+                    : null,
+                serverKey: server
+                    ? { key: server.key, rawKey: server.raw_key }
+                    : null,
+                collections: [],
+                collectionError: null,
+            };
         } catch (err) {
             setError(
                 err instanceof Error ? err.message : 'Something went wrong',
             );
             setStep('form');
+
+            return;
         }
+
+        // The app and its keys exist now, and the key values are only in this
+        // response. A failing template collection must not send the user back
+        // to the form (and lose the keys), so it is reported on the success
+        // screen instead.
+        try {
+            for (const collName of collections) {
+                const collRes = await collectionsApi.create(created.app.id, {
+                    name: collName,
+                });
+                created.collections.push(collRes.data);
+            }
+        } catch (err) {
+            created.collectionError =
+                err instanceof Error ? err.message : 'Something went wrong';
+        }
+
+        setResult(created);
+        setStep('success');
     }
 
-    // The browser SDK takes a public key. The key returned on creation is a
-    // server key, so it is never written into this client snippet.
-    function sdkSnippet(appId: number) {
-        const serverUrl =
-            typeof window !== 'undefined'
-                ? window.location.origin
-                : 'https://your-server.com';
+    function dismissKey(which: 'clientKey' | 'serverKey') {
+        setResult((prev) => {
+            const entry = prev?.[which];
 
-        return `import { Mozia } from '@mozia/js';
-
-const mozia = new Mozia({
-  serverURL: '${serverUrl}',
-  appKey: 'YOUR_PUBLIC_CLIENT_KEY',
-});
-
-// Query records
-const { data } = await mozia.records.query(${appId}, collectionId, { limit: 10 });`;
+            return prev && entry
+                ? { ...prev, [which]: { ...entry, rawKey: null } }
+                : prev;
+        });
     }
 
-    function copySnippet() {
-        if (!result) return;
-        void navigator.clipboard.writeText(sdkSnippet(result.app.id) + '\n');
-        setCopied(true);
-        toast.success('Copied to clipboard');
-        setTimeout(() => setCopied(false), 2000);
+    function selectSnippet() {
+        const node = snippetRef.current;
+        const selection = window.getSelection();
+
+        if (!node || !selection) {
+            return;
+        }
+
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        selection.removeAllRanges();
+        selection.addRange(range);
     }
+
+    const snippet = result
+        ? buildSnippet(
+              result.app.id,
+              result.clientKey?.rawKey ?? CLIENT_KEY_PLACEHOLDER,
+              result.collections[0] ?? null,
+          )
+        : '';
 
     return (
         <AppLayout breadcrumbs={breadcrumbs}>
@@ -165,6 +252,45 @@ const { data } = await mozia.records.query(${appId}, collectionId, { limit: 10 }
                                             }
                                             placeholder="A brief description..."
                                         />
+                                    </div>
+                                </CardContent>
+                            </Card>
+
+                            <Card>
+                                <CardHeader>
+                                    <CardTitle>Keys</CardTitle>
+                                    <CardDescription>
+                                        Every app gets a public client key for
+                                        browser and mobile apps.
+                                    </CardDescription>
+                                </CardHeader>
+                                <CardContent>
+                                    <div className="flex items-start gap-3">
+                                        <Checkbox
+                                            id="with-server-key"
+                                            checked={withServerKey}
+                                            onCheckedChange={(checked) =>
+                                                setWithServerKey(
+                                                    checked === true,
+                                                )
+                                            }
+                                            aria-describedby="with-server-key-hint"
+                                            className="mt-0.5"
+                                        />
+                                        <div className="space-y-1">
+                                            <Label htmlFor="with-server-key">
+                                                Also create a server key
+                                                (secret, for your backend only)
+                                            </Label>
+                                            <p
+                                                id="with-server-key-hint"
+                                                className="text-sm text-muted-foreground"
+                                            >
+                                                You can create server keys later
+                                                in Settings → Security &amp;
+                                                Keys.
+                                            </p>
+                                        </div>
                                     </div>
                                 </CardContent>
                             </Card>
@@ -262,7 +388,7 @@ const { data } = await mozia.records.query(${appId}, collectionId, { limit: 10 }
                     >
                         <Loader2 className="size-10 animate-spin text-link" />
                         <p className="mt-4 text-muted-foreground">
-                            Creating the app, its collections and a server key…
+                            Creating the app, its keys and collections…
                         </p>
                     </div>
                 )}
@@ -271,90 +397,100 @@ const { data } = await mozia.records.query(${appId}, collectionId, { limit: 10 }
                     <>
                         <div className="flex items-start gap-4">
                             <div className="flex size-11 shrink-0 items-center justify-center rounded-full bg-success-soft">
-                                <Check className="size-5 text-success" />
+                                <Check
+                                    className="size-5 text-success"
+                                    aria-hidden
+                                />
                             </div>
-                            <div>
+                            <div className="min-w-0">
                                 <h1 className="text-2xl leading-tight font-bold tracking-[-0.02em]">
                                     App created
                                 </h1>
-                                <p className="mt-1 text-muted-foreground">
-                                    {result.app.name} is ready. Save the server
-                                    key below before you leave this page.
+                                <p className="mt-1 break-words text-muted-foreground">
+                                    {result.app.name} is ready. Store its keys
+                                    below: each value is shown only once.
                                 </p>
                             </div>
                         </div>
 
-                        <Card>
+                        {result.collectionError && (
+                            <div
+                                role="alert"
+                                className="flex gap-2 rounded-xl bg-warning-soft p-4 text-sm"
+                            >
+                                <TriangleAlert
+                                    className="mt-0.5 size-4 shrink-0 text-warning"
+                                    aria-hidden
+                                />
+                                <p>
+                                    Some template collections couldn&apos;t be
+                                    created ({result.collectionError}). Your app
+                                    and keys are fine; add the missing
+                                    collections from the Collections page.
+                                </p>
+                            </div>
+                        )}
+
+                        {result.clientKey &&
+                            (result.clientKey.rawKey ? (
+                                <OneTimeKeyPanel
+                                    appKey={result.clientKey.key}
+                                    rawKey={result.clientKey.rawKey}
+                                    title="Default client key"
+                                    onDismiss={() => dismissKey('clientKey')}
+                                />
+                            ) : (
+                                <StoredKeyNote label="Default client key" />
+                            ))}
+
+                        {result.serverKey &&
+                            (result.serverKey.rawKey ? (
+                                <OneTimeKeyPanel
+                                    appKey={result.serverKey.key}
+                                    rawKey={result.serverKey.rawKey}
+                                    title="Server key"
+                                    onDismiss={() => dismissKey('serverKey')}
+                                />
+                            ) : (
+                                <StoredKeyNote label="Server key" />
+                            ))}
+
+                        <Card className="min-w-0">
                             <CardHeader>
-                                <CardTitle className="flex flex-wrap items-center gap-2">
-                                    Server key
-                                    <Badge variant="warning">
-                                        <Lock aria-hidden />
-                                        Secret
-                                    </Badge>
+                                <CardTitle id={snippetLabelId}>
+                                    SDK example
                                 </CardTitle>
                                 <CardDescription>
-                                    A REST API key for your servers. It is shown
-                                    once: store it securely. Never put it in a
-                                    browser or mobile app.
-                                </CardDescription>
-                            </CardHeader>
-                            <CardContent>
-                                <div className="flex items-center gap-2">
-                                    <code className="min-w-0 flex-1 overflow-x-auto rounded-md border bg-muted px-3 py-2 font-mono text-sm whitespace-nowrap">
-                                        {result.rawKey}
-                                    </code>
-                                    <Button
-                                        variant="outline"
-                                        size="icon"
-                                        aria-label="Copy server key"
-                                        onClick={() => {
-                                            void navigator.clipboard.writeText(
-                                                result.rawKey,
-                                            );
-                                            toast.success('Copied');
-                                        }}
-                                    >
-                                        <Copy className="size-4" />
-                                    </Button>
-                                </div>
-                            </CardContent>
-                        </Card>
-
-                        <Card>
-                            <CardHeader>
-                                <CardTitle>SDK snippet</CardTitle>
-                                <CardDescription>
-                                    Browser and mobile apps use a public key:
-                                    create a Client key or JavaScript key in
-                                    Settings → Security &amp; Keys and put it in
-                                    place of{' '}
+                                    Sign a user in and query records with{' '}
                                     <code className="font-mono text-[0.8125rem] text-foreground">
-                                        YOUR_PUBLIC_CLIENT_KEY
+                                        @mozia/js
                                     </code>
-                                    . The server key above must never ship in a
-                                    client.
+                                    . It uses the public client key only: never
+                                    put a server key in client code.
                                 </CardDescription>
                             </CardHeader>
-                            <CardContent>
-                                <div className="relative">
-                                    <pre className="overflow-x-auto rounded-xl bg-code p-4 pr-14 font-mono text-[0.8125rem] leading-relaxed text-code-foreground">
-                                        <code>{sdkSnippet(result.app.id)}</code>
-                                    </pre>
-                                    <Button
-                                        variant="ghost"
-                                        size="icon"
-                                        aria-label="Copy SDK snippet"
-                                        className="absolute top-2 right-2 text-code-foreground hover:bg-white/10 hover:text-code-foreground"
-                                        onClick={copySnippet}
-                                    >
-                                        {copied ? (
-                                            <Check className="size-4" />
-                                        ) : (
-                                            <Copy className="size-4" />
-                                        )}
-                                    </Button>
-                                </div>
+                            <CardContent className="min-w-0 space-y-3">
+                                <pre
+                                    aria-labelledby={snippetLabelId}
+                                    tabIndex={0}
+                                    className="max-w-full overflow-x-auto rounded-xl bg-code p-4 font-mono text-[0.8125rem] leading-relaxed text-code-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none"
+                                >
+                                    <code ref={snippetRef}>{snippet}</code>
+                                </pre>
+                                {!result.clientKey?.rawKey && (
+                                    <p className="text-xs text-muted-foreground">
+                                        Replace{' '}
+                                        <code className="font-mono text-foreground">
+                                            {CLIENT_KEY_PLACEHOLDER}
+                                        </code>{' '}
+                                        with the client key you stored.
+                                    </p>
+                                )}
+                                <CopyButton
+                                    value={snippet}
+                                    label="Copy example"
+                                    onFailure={selectSnippet}
+                                />
                             </CardContent>
                         </Card>
 
@@ -377,5 +513,15 @@ const { data } = await mozia.records.query(${appId}, collectionId, { limit: 10 }
                 )}
             </div>
         </AppLayout>
+    );
+}
+
+function StoredKeyNote({ label }: { label: string }) {
+    return (
+        <p className="flex items-center gap-2 rounded-xl border bg-card p-4 text-sm text-muted-foreground">
+            <Check className="size-4 shrink-0 text-success" aria-hidden />
+            {label} stored. Its value is no longer shown; rotate it in Settings
+            if you lose it.
+        </p>
     );
 }

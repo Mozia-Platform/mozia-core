@@ -10,7 +10,9 @@ use Illuminate\Routing\Controller;
 use Modules\Apps\app\Http\Requests\StoreAppRequest;
 use Modules\Apps\app\Http\Requests\UpdateAppRequest;
 use Modules\Apps\app\Models\App;
+use Modules\Apps\app\Models\AppKey;
 use Modules\Apps\app\Services\AppService;
+use Modules\Apps\app\Transformers\AppKeyResource;
 use Modules\Apps\app\Transformers\AppResource;
 
 class AppController extends Controller
@@ -47,15 +49,26 @@ class AppController extends Controller
      * Create a new app.
      *
      * POST /api/apps
+     *
+     * The response carries the app's first keys under `initial_keys`, each with its raw
+     * value. This is the only time those values are returned; listing keys later gives
+     * metadata only.
      */
     public function store(StoreAppRequest $request): JsonResponse
     {
-        $app = $this->appService->create(
-            $request->user(),
-            $request->validated(),
-        );
+        $data = $request->validated();
+        $data['with_server_key'] = $request->boolean('with_server_key');
 
-        return $this->createdResponse(new AppResource($app));
+        $result = $this->appService->provision($request->user(), $data);
+
+        return $this->successResponse([
+            ...(new AppResource($result['app']))->resolve($request),
+            'initial_keys' => array_map(fn (AppKey $key): array => [
+                'key' => (new AppKeyResource($key))->resolve($request),
+                'raw_key' => $key->rawKey,
+            ], $result['keys']),
+            'warning' => 'Store these keys securely. They will not be shown again.',
+        ], status: 201);
     }
 
     /**

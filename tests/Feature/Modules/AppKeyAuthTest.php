@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\AppKeyType;
 use App\Models\User;
 use Modules\Apps\app\Models\App;
 use Modules\Apps\app\Models\AppKey;
@@ -22,7 +23,7 @@ test('master key can access SDK routes', function () {
     $user = User::factory()->create();
     $app = App::factory()->create(['owner_id' => $user->id]);
 
-    $masterKey = $app->appKeys()->where('key_type', 'master_key')->first();
+    $masterKey = AppKey::factory()->ofType(AppKeyType::MasterKey)->create(['app_id' => $app->id]);
 
     expect($masterKey)->not->toBeNull();
     expect($masterKey->isMasterKey())->toBeTrue();
@@ -33,7 +34,7 @@ test('client key is active after app creation', function () {
     $user = User::factory()->create();
     $app = App::factory()->create(['owner_id' => $user->id]);
 
-    $clientKey = $app->appKeys()->where('key_type', 'client_key')->first();
+    $clientKey = AppKey::factory()->ofType(AppKeyType::ClientKey)->create(['app_id' => $app->id]);
 
     expect($clientKey)->not->toBeNull();
     expect($clientKey->isActive())->toBeTrue();
@@ -44,7 +45,7 @@ test('rest api key is secret', function () {
     $user = User::factory()->create();
     $app = App::factory()->create(['owner_id' => $user->id]);
 
-    $restKey = $app->appKeys()->where('key_type', 'rest_api_key')->first();
+    $restKey = AppKey::factory()->ofType(AppKeyType::RestApiKey)->create(['app_id' => $app->id]);
 
     expect($restKey)->not->toBeNull();
     expect($restKey->isSecret())->toBeTrue();
@@ -54,7 +55,7 @@ test('revoked app key is not active', function () {
     $user = User::factory()->create();
     $app = App::factory()->create(['owner_id' => $user->id]);
 
-    $key = $app->appKeys()->where('key_type', 'client_key')->first();
+    $key = AppKey::factory()->ofType(AppKeyType::ClientKey)->create(['app_id' => $app->id]);
     $key->revoke();
 
     expect($key->fresh()->isActive())->toBeFalse();
@@ -78,58 +79,49 @@ test('master key bypasses ACL', function () {
     $user = User::factory()->create();
     $app = App::factory()->create(['owner_id' => $user->id]);
 
-    $masterKey = $app->appKeys()->where('key_type', 'master_key')->first();
+    $masterKey = AppKey::factory()->ofType(AppKeyType::MasterKey)->create(['app_id' => $app->id]);
 
     expect($masterKey->isMasterKey())->toBeTrue();
     expect($masterKey->key_type->bypassesAcl())->toBeTrue();
 });
 
-test('app key masked value hides middle characters', function () {
+test('app key hint shows only the prefix and last four characters', function () {
     $user = User::factory()->create();
     $app = App::factory()->create(['owner_id' => $user->id]);
 
-    $key = $app->appKeys()->where('key_type', 'client_key')->first();
+    $key = AppKey::factory()->ofType(AppKeyType::ClientKey)->create(['app_id' => $app->id]);
 
-    $masked = $key->masked_value;
-
-    expect(substr($masked, 0, 8))->toBe(substr($key->key_value, 0, 8));
-    expect(substr($masked, -4))->toBe(substr($key->key_value, -4));
-    expect($masked)->toContain('•');
+    expect($key->key_hint)->toBe('mz_client_…'.substr($key->rawKey, -4))
+        ->and($key->key_hint)->not->toContain(substr($key->rawKey, 10, 20));
 });
 
-test('all default SDK key types are created for a new app', function () {
+test('a model-created app gets no implicit keys', function () {
+    // API keys P0: keys are provisioned by AppService::provision(), not by a model event.
     $user = User::factory()->create();
     $app = App::factory()->create(['owner_id' => $user->id]);
 
-    $keyTypes = $app->appKeys->pluck('key_type')->map->value->toArray();
-
-    expect($keyTypes)->toContain('application_id');
-    expect($keyTypes)->toContain('client_key');
-    expect($keyTypes)->toContain('javascript_key');
-    expect($keyTypes)->toContain('dotnet_key');
-    expect($keyTypes)->toContain('rest_api_key');
-    expect($keyTypes)->toContain('webhook_key');
-    expect($keyTypes)->toContain('file_key');
-    expect($keyTypes)->toContain('master_key');
+    expect($app->appKeys()->count())->toBe(0);
 });
 
-test('seeded keys have key_hash set', function () {
+test('issued keys store only the hash of their value', function () {
     $user = User::factory()->create();
     $app = App::factory()->create(['owner_id' => $user->id]);
 
-    foreach ($app->appKeys as $key) {
-        expect($key->key_hash)->not->toBeNull()
-            ->toBe(AppKey::hashKeyValue($key->key_value));
+    foreach (AppKeyType::sdkTypes() as $type) {
+        $key = AppKey::issue($app, $type);
+
+        expect($key->key_hash)->toBe(AppKey::hashKeyValue($key->rawKey))
+            ->and($key->fresh()->key_value)->toBeNull();
     }
 });
 
-test('seeded key can be verified via verifyKeyValue', function () {
+test('issued key can be verified via verifyKeyValue', function () {
     $user = User::factory()->create();
     $app = App::factory()->create(['owner_id' => $user->id]);
 
-    $key = $app->appKeys()->where('key_type', 'client_key')->first();
+    $key = AppKey::factory()->ofType(AppKeyType::ClientKey)->create(['app_id' => $app->id]);
 
-    expect($key->verifyKeyValue($key->key_value))->toBeTrue();
+    expect($key->verifyKeyValue($key->rawKey))->toBeTrue();
     expect($key->verifyKeyValue('wrong_key_value'))->toBeFalse();
 });
 
