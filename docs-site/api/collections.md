@@ -28,6 +28,11 @@ Fields go **inside `schema.fields`**. A top-level `fields` key, or a bare map un
 key (`rest_api_key`, `master_key`) or a dashboard session. Field types are enforced by
 queries — see [typed equality](/guide/data#typed-equality).
 
+A collection name is unique within its app, compared exactly (case-sensitive: `Notes` and
+`notes` are different collections). Creating, or renaming to, a name the app already uses
+answers `422 VALIDATION_ERROR` with `errors.name` ("A collection with this name already
+exists in this app.").
+
 Deleting a collection deletes its records in the same transaction; record version
 history is kept.
 

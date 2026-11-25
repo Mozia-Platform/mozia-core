@@ -7,11 +7,14 @@ use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Validator;
 use Modules\Apps\app\Models\App;
 use Modules\Collections\app\Http\Requests\Concerns\NormalizesCollectionPermissions;
+use Modules\Collections\app\Http\Requests\Concerns\ValidatesUniqueCollectionName;
 use Modules\Collections\app\Models\Collection;
+use Modules\Collections\app\Services\CollectionService;
 
 class UpdateCollectionRequest extends FormRequest
 {
     use NormalizesCollectionPermissions;
+    use ValidatesUniqueCollectionName;
 
     public function authorize(): bool
     {
@@ -19,12 +22,17 @@ class UpdateCollectionRequest extends FormRequest
     }
 
     /**
-     * @return array<string, array<int, string>>
+     * @return array<string, array<int, mixed>>
      */
     public function rules(): array
     {
+        $collection = $this->route('collection');
+
         return [
-            'name' => ['sometimes', 'required', 'string', 'max:255'],
+            'name' => [
+                'sometimes', 'required', 'string', 'max:255',
+                ...$this->uniqueCollectionNameRules($collection instanceof Collection ? $collection : null),
+            ],
             'schema' => ['nullable', 'array'],
             'schema.fields' => ['nullable', 'array'],
             'schema.fields.*.name' => ['required_with:schema.fields', 'string'],
@@ -62,6 +70,7 @@ class UpdateCollectionRequest extends FormRequest
     public function messages(): array
     {
         return [
+            'name.unique' => CollectionService::DUPLICATE_NAME_MESSAGE,
             'public_key_permissions.create.prohibited' => 'Public app keys cannot be granted write access.',
             'public_key_permissions.update.prohibited' => 'Public app keys cannot be granted write access.',
             'public_key_permissions.delete.prohibited' => 'Public app keys cannot be granted write access.',
