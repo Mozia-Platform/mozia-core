@@ -54,9 +54,11 @@ enum AppKeyType: string
     {
         return match ($this) {
             self::ApplicationId => 'Public identifier for your application',
-            self::ClientKey => 'Used by iOS and Android SDKs',
-            self::JavascriptKey => 'Used by JavaScript SDK in browser apps',
-            self::DotnetKey => 'Used by .NET SDK',
+            // client_key, javascript_key and dotnet_key carry identical capabilities
+            // (AppKeyCapabilityRegistry); the type is a label, not a restriction.
+            self::ClientKey => 'Public key for client apps, such as the JavaScript and React Native SDKs',
+            self::JavascriptKey => 'Public key for browser apps; same access as a client key',
+            self::DotnetKey => 'Public key for .NET client apps; same access as a client key',
             self::RestApiKey => 'Used for direct REST API access (keep secret)',
             self::WebhookKey => 'Used to verify webhook signatures (keep secret)',
             self::FileKey => 'Used for file upload/download operations (keep secret)',

@@ -34,6 +34,11 @@ A backup directory (mode 0700) contains:
 - The PostgreSQL client tools must be the same major version as the server, or newer. Set
   `MOZIA_PG_BIN_DIR` if they are not on `PATH`. Credentials are passed to `pg_dump` through
   its environment, never on its command line.
+- The Docker image built from the repository's `Dockerfile` ships the PostgreSQL 16 client
+  tools (`postgresql16-client`: `pg_dump`, `pg_restore`, `psql`; no server). They serve a
+  PostgreSQL 16 server; for a newer major, provide matching tools via `MOZIA_PG_BIN_DIR`.
+  Run the commands as `www-data` (`docker exec -u www-data ...`) and write backups to a
+  mounted volume.
 - Files on S3-compatible storage are **not** copied. `mozia:backup` refuses to run while any
   file row points at a non-local disk, unless you pass `--external-object-storage` to
   record that those objects are backed up by your provider (bucket versioning, replication

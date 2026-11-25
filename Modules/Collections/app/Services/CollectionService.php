@@ -6,13 +6,20 @@ use App\Events\CollectionCreated;
 use App\Events\CollectionDeleted;
 use App\Services\CollectionMigrationService;
 use App\Support\Database\SchemaIndexManager;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Modules\Apps\app\Models\App;
 use Modules\Collections\app\Models\Collection;
 use Modules\Collections\app\Repositories\CollectionRepository;
 
 class CollectionService
 {
+    public const DUPLICATE_NAME_MESSAGE = 'A collection with this name already exists in this app.';
+
+    /** UNIQUE (app_id, name), from 2026_02_13_000002_create_collections_table. */
+    private const NAME_UNIQUE_CONSTRAINT = 'collections_app_id_name_unique';
+
     public function __construct(
         protected CollectionRepository $repository,
         protected SchemaIndexManager $indexManager,
@@ -46,13 +53,13 @@ class CollectionService
      */
     public function create(App $app, array $data): Collection
     {
-        $collection = $this->repository->create([
+        $collection = $this->withUniqueName(fn (): Collection => $this->repository->create([
             'app_id' => $app->id,
             'name' => $data['name'],
             'schema' => $data['schema'] ?? null,
             'app_user_permissions' => $data['app_user_permissions'] ?? null,
             'public_key_permissions' => $data['public_key_permissions'] ?? null,
-        ]);
+        ]));
 
         event(new CollectionCreated($app, $collection));
 
@@ -87,7 +94,7 @@ class CollectionService
     {
         $schemaBefore = isset($data['schema']) ? $collection->schema : null;
 
-        $collection = $this->repository->update($collection, $data);
+        $collection = $this->withUniqueName(fn (): Collection => $this->repository->update($collection, $data));
 
         if (isset($data['schema'])) {
             $this->migrationService->record(
@@ -100,6 +107,30 @@ class CollectionService
         }
 
         return $collection;
+    }
+
+    /**
+     * Run a write that sets a collection's name, answering a name taken in the meantime
+     * the way request validation does (422 on `name`) rather than as a 500.
+     *
+     * Validation checks the name first; this covers a concurrent request that takes it
+     * between that check and the write. The savepoint keeps an enclosing transaction
+     * usable after the failed statement on PostgreSQL. Any other unique violation is
+     * not about the name and is rethrown.
+     *
+     * @param  callable(): Collection  $write
+     */
+    private function withUniqueName(callable $write): Collection
+    {
+        try {
+            return DB::transaction($write);
+        } catch (UniqueConstraintViolationException $e) {
+            if (! str_contains($e->getMessage(), self::NAME_UNIQUE_CONSTRAINT)) {
+                throw $e;
+            }
+
+            throw ValidationException::withMessages(['name' => [self::DUPLICATE_NAME_MESSAGE]]);
+        }
     }
 
     /**

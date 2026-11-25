@@ -77,7 +77,7 @@ class AppServiceProvider extends ServiceProvider
     {
         $parameters = [
             'app', 'collection', 'record', 'file', 'role',
-            'appKey', 'appSession', 'installation', 'hook',
+            'appKey', 'appSession', 'appUser', 'installation', 'hook',
         ];
 
         foreach ($parameters as $parameter) {

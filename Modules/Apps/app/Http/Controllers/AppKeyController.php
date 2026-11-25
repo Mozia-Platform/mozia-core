@@ -27,11 +27,16 @@ class AppKeyController extends Controller
     /**
      * List all keys for an app (secrets masked).
      *
+     * Gated on `keys.manage`, like generate, rotate and revoke: names, hints and usage
+     * of an app's keys are key-management data, not something every member needs. A
+     * key principal is unaffected -- Gate::before decides it by the route's capability
+     * (`keys.manage` in AppKeyCapabilityRegistry), whatever the ability named here.
+     *
      * GET /api/apps/{app}/keys
      */
     public function index(Request $request, App $app): JsonResponse
     {
-        $this->authorize('view', $app);
+        $this->authorize('manageKeys', $app);
 
         $includeRevoked = $request->boolean('include_revoked', false);
         $limit = (int) $request->query('limit', 50);
