@@ -24,7 +24,13 @@ The schema wrapper matters: fields go **inside a `fields` array**, not at the to
 level. A bare list is silently ignored and nothing is validated.
 
 With `strict: false`, fields outside the schema are allowed through. Set it to
-`true` to reject them.
+`true` to reject them: a create or update that carries a field the schema does not
+declare answers `422 VALIDATION_ERROR`, for example
+`"errors":{"data.colour":["The colour field is not allowed by the schema."]}`.
+
+Core 1.0.0 ignored `strict` when it saved a collection, so collections created there
+accept unknown fields. To turn strict mode on for one of them, update its schema with
+`"strict": true`.
 
 ## What the schema buys you
 

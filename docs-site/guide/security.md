@@ -90,7 +90,7 @@ Routes the CLI calls:
 | `records query` / `records create` | `GET` / `POST /api/apps/{app}/collections/{collection}/records` | Read / write data |
 | `keys list` | `GET /api/apps/{app}/keys` | Read key metadata |
 | `keys create` | `POST /api/apps/{app}/keys` | **Mint an app key of any type, including server-side keys** |
-| `functions deploy` | `GET`, `POST`, `PUT /api/apps/{app}/functions` | Deploy code (Core 1.0 answers `503 CLOUD_CODE_DISABLED`) |
+| `functions deploy` | `GET`, `POST /api/apps/{app}/functions`, and `PUT /api/apps/{app}/functions/{name}` to update an existing function | Deploy code (Core 1.0 answers `503 CLOUD_CODE_DISABLED`) |
 | `push send` | `POST /api/apps/{app}/push/send` | Send (Core 1.0 answers `501 PUSH_UNAVAILABLE`) |
 
 The token also reaches routes the CLI never calls. These include deleting or renaming an

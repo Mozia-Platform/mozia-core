@@ -6,8 +6,8 @@ uploaded file and a deployment check.
 You need **Docker**, **git**, `curl` and `python3`. PHP, Composer and Node run inside the
 image build, so you do not install them.
 
-::: info Core 1.0.0
-This documentation describes **Mozia Core 1.0.0**. There is no published image:
+::: info Core 1.1.0
+This walkthrough describes **Mozia Core 1.1.0**. There is no published image:
 `docker pull` will not work; the image is built from source below. Of the SDKs, only
 `@mozia/js` and `@mozia/react-native` are on their registry at the documented versions. See [SDK status](/sdks/) and [Supported features](/guide/features).
 :::
@@ -40,7 +40,16 @@ docker network create mozia-net
 docker run -d --name mozia-pg --network mozia-net \
   -e POSTGRES_DB=mozia -e POSTGRES_USER=mozia -e POSTGRES_PASSWORD=change-me-postgres \
   postgres:16-alpine
+
+# Wait for PostgreSQL to accept connections.
+for _ in $(seq 1 40); do
+  docker exec mozia-pg pg_isready -U mozia -d mozia >/dev/null 2>&1 && break
+  sleep 2
+done
 ```
+
+A new PostgreSQL container needs a few seconds to initialise. The loop waits for it, so
+the migration in step 4 does not fail with `Connection refused`.
 
 Redis and S3-compatible storage are **optional**. A file cache and local disk work without
 them; see [Deployment](/guide/deployment).
@@ -104,8 +113,16 @@ Sign in at **http://127.0.0.1:8080/login**. This account administers the platfor
 
 ![The Mozia dashboard after signing in, showing the platform navigation and the apps section](/images/dashboard-home.png)
 
-Create an app. The last step of the wizard shows a `rest_api_key` **once** — copy it now.
-The app's overview collects everything it owns — collections, files, app users, keys:
+Create an app. Under **Keys**, tick **Also create a server key (secret, for your backend
+only)**: step 8 uses it. The **App created** screen then shows two keys, each **once**:
+
+- **Default client key** (`client_key`): public, for browsers and mobile apps. Every new
+  app gets exactly one.
+- **Server key** (`rest_api_key`): secret, for your backend only. Created only when you
+  ask for it.
+
+Copy each value, then choose **I've stored this key**. **Open App** shows the app's
+overview, which collects everything it owns — collections, files, app users, keys:
 
 ![App overview for a demo app, with cards for Collections, Files, Realtime, App Users and Settings](/images/app-overview.png)
 
@@ -113,20 +130,28 @@ Note the app's numeric id from the URL (`/apps/APP_ID`):
 
 ```bash
 export API="http://127.0.0.1:8080/api/apps/APP_ID"
-export REST_KEY="..."     # the rest_api_key from the wizard: server-side only
+export CLIENT_KEY="..."   # Default client key: public by design, safe in a client
+export REST_KEY="..."     # Server key (rest_api_key): server-side only
 ```
 
-## 7. Generate a public key
+## 7. Keep the keys
 
-In **Settings → Security & Keys**, choose **Generate New Key** with type `client_key`.
-Its value, too, is shown once:
+Mozia stores only a hash of each key, so a value is shown once and **cannot be retrieved
+later**. There is no reveal button and no API that returns it again. **Settings → Security
+& Keys** lists every key by name, with a fingerprint such as `mz_client_…4f2a`, never the
+value.
 
-```bash
-export CLIENT_KEY="..."   # client_key: public by design, safe in a client
-```
+- **Lost a value?** Choose **Rotate** on that key. The new value is shown once, and the old
+  one stops working.
+- **Need another key?** Choose **Generate New Key**, pick a type and give it a name
+  (`iOS app`, `Production server`). Its value is shown once, in the same way.
+- **Forgot to tick the server key?** Generate a `rest_api_key` there.
+- The [CLI](/sdks/cli#app-keys) and the [API](/api/apps#create) give the same one-time
+  values: `mozia apps create` prints them, and `POST /api/apps` returns them in
+  `data.initial_keys`.
 
-Listing keys later returns **metadata only**. If you lose a value, regenerate the key,
-which invalidates the old value.
+Only the app owner and members whose role has **`keys.manage`** (the Admin role) can see or
+manage keys. See [Keys](/api/keys).
 
 ::: danger Never ship a secret key
 `rest_api_key`, `master_key`, `webhook_key` and `file_key` are **server-side only**.

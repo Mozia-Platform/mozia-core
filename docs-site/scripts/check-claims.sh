@@ -18,6 +18,7 @@ disagrees with its `package\.json` on version	the JS 0.3.0 and CLI 0.2.0 lockfil
 \| ✅ \*\*(simulator|emulator)\*\*	device runs were against a pre-1.0 Core on PostgreSQL 18; not evidence for 1.0.0
 (released|licensed) under (the )?MIT|MIT [Ll]icen[cs]e	Mozia is Apache-2.0
 PostgreSQL 18 (is )?required	PostgreSQL 16 is the Core 1.0 target
+PUT /api/apps/\{app\}/functions([^/]|$)	the function update route is PUT /api/apps/{app}/functions/{name}
 RULES
 )
 

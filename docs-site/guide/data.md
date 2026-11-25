@@ -9,8 +9,8 @@ Creating, reading, filtering and paginating records.
 | Create | `POST /api/apps/{app}/collections/{collection}/records` |
 | Read one | `GET /api/apps/{app}/collections/{collection}/records/{record}` |
 | List | `GET /api/apps/{app}/collections/{collection}/records` |
-| Replace | `PUT .../records/{record}` |
 | Update fields | `PATCH .../records/{record}` |
+| Update fields (same as `PATCH`) | `PUT .../records/{record}` |
 | Delete | `DELETE .../records/{record}` |
 
 Writes carry the payload under `data`:
@@ -26,6 +26,11 @@ From a client, record writes require an app-user session token in a collection t
 grants `create` (or `update`, `delete`) to app users. A public key alone is never
 authorised to write. Server-side, a secret key (`rest_api_key`, `master_key`) writes
 without a session. Deleting returns `200`.
+
+`PUT` and `PATCH` behave the same way: the fields you send are **merged** into the
+record's data, and fields you leave out keep their values. `PUT` does **not** replace the
+whole record. Only the fields sent are validated, so a required field is not checked again
+unless you send it. To clear a field, send it as `null`.
 
 ## Filtering
 
