@@ -58,7 +58,10 @@ async function generate(
     type: string,
     name: string,
 ): Promise<string> {
-    await page.getByRole('button', { name: 'Generate key' }).first().click();
+    await page
+        .getByRole('button', { name: /^Generate( new)? key$/i })
+        .first()
+        .click();
     const dialog = page.getByRole('dialog');
     await dialog.getByRole('combobox').first().click();
     await page.getByRole('option', { name: type }).click();
@@ -283,7 +286,9 @@ test.describe('a member without keys.manage', () => {
             ),
         ).toBeVisible();
         await expect(
-            page.getByRole('button', { name: /Generate key|Rotate|Revoke/ }),
+            page.getByRole('button', {
+                name: /Generate( new)? key|Rotate|Revoke/i,
+            }),
         ).toHaveCount(0);
 
         const props = await inertiaProps(page);
