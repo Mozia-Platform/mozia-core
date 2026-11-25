@@ -282,6 +282,28 @@ export const installationsApi = {
     /** List all push installations. */
     list: (appId: number) =>
         request<{ data: Installation[] }>(apiUrl(appId, '/installations')),
+
+    /** Remove an installation. Callers render errors inline: no toast. */
+    remove: (appId: number, installationId: number) =>
+        request<unknown>(
+            apiUrl(appId, `/installations/${installationId}`),
+            { method: 'DELETE' },
+            false,
+        ),
+};
+
+// ---------------------------------------------------------------------------
+// App Sessions
+// ---------------------------------------------------------------------------
+
+export const appSessionsApi = {
+    /** Revoke a session; its user is signed out. Callers render errors inline. */
+    revoke: (appId: number, sessionId: number) =>
+        request<unknown>(
+            apiUrl(appId, `/sessions/${sessionId}/revoke`),
+            { method: 'POST' },
+            false,
+        ),
 };
 
 // ---------------------------------------------------------------------------
