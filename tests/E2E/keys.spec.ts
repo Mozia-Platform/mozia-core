@@ -45,7 +45,12 @@ async function authStatus(
 
 async function openKeys(page: Page, appId: number): Promise<void> {
     await page.goto(`/apps/${appId}/settings`);
-    await page.getByRole('tab', { name: /Security/ }).click();
+    // The tab list is role="tab" with the brand redesign and plain buttons without it.
+    await page
+        .getByRole('tab', { name: /Security/ })
+        .or(page.getByRole('button', { name: /Security/ }))
+        .first()
+        .click();
 }
 
 async function generate(
@@ -299,7 +304,13 @@ test.describe('a member without keys.manage', () => {
                 (c) => c.name === 'XSRF-TOKEN',
             )?.value ?? '',
         );
-        const headers = { Accept: 'application/json', 'X-XSRF-TOKEN': xsrf };
+        // Sanctum treats a cookie request as first-party only with an Origin/Referer header.
+        const headers = {
+            Accept: 'application/json',
+            'X-XSRF-TOKEN': xsrf,
+            Origin: new URL(page.url()).origin,
+            Referer: page.url(),
+        };
         expect(
             (
                 await page.request.get(`/api/apps/${app.id}/keys`, { headers })
