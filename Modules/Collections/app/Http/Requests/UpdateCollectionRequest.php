@@ -6,6 +6,7 @@ use App\Support\Schema\CollectionSchemaValidator;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Validator;
 use Modules\Apps\app\Models\App;
+use Modules\Collections\app\Http\Requests\Concerns\AuthorizesCollectionWrite;
 use Modules\Collections\app\Http\Requests\Concerns\NormalizesCollectionPermissions;
 use Modules\Collections\app\Http\Requests\Concerns\ValidatesUniqueCollectionName;
 use Modules\Collections\app\Models\Collection;
@@ -13,13 +14,9 @@ use Modules\Collections\app\Services\CollectionService;
 
 class UpdateCollectionRequest extends FormRequest
 {
+    use AuthorizesCollectionWrite;
     use NormalizesCollectionPermissions;
     use ValidatesUniqueCollectionName;
-
-    public function authorize(): bool
-    {
-        return true;
-    }
 
     /**
      * @return array<string, array<int, mixed>>
