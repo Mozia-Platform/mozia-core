@@ -5,9 +5,8 @@ in one file you can run with `node`.
 
 ## Install
 
-`@mozia/js` 0.3.0 is **not published to npm**. The newest published version is
-`0.2.0`, so `npm install @mozia/js` installs an older SDK than this page documents.
-See [SDK status](../sdks/) for what that version does and does not include.
+`npm install @mozia/js` installs **0.3.0**, the version this page documents. See
+[SDK status](../sdks/).
 
 ```bash
 npm install @mozia/js

@@ -1,29 +1,33 @@
 # SDK status
 
 ::: warning Read the version column before installing
-Two SDKs **are** on npm, but only at versions **older** than the source documented here.
-The other four have never been published at all. The REST API works today with any HTTP
-client — see the [API reference](/api/).
+`@mozia/js` **0.3.0** and `@mozia/react-native` **0.2.0** are on npm, at the versions
+documented here. The CLI is on npm only at an **older** version, and Flutter, iOS and
+Android are not published yet. The REST API works today with any HTTP client — see the
+[API reference](/api/).
 :::
 
 ## Availability
 
 | SDK | Source version (candidate) | On its registry | Installable now |
 | --- | --- | --- | --- |
-| [JavaScript](/sdks/javascript) | 0.3.0 | **npm: 0.1.0, 0.2.0** — 0.3.0 is not | ⚠️ older version only |
+| [JavaScript](/sdks/javascript) | 0.3.0 | **npm: 0.3.0** (`latest`) | ✅ `npm install @mozia/js` |
 | [CLI](/sdks/cli) | 0.2.0 | **npm: 0.1.0** — 0.2.0 is not | ⚠️ older version only |
-| [React Native](/sdks/react-native) | 0.2.0 | never published | ❌ |
+| [React Native](/sdks/react-native) | 0.2.0 | **npm: 0.2.0** (`latest`) | ✅ `npm install @mozia/react-native` |
 | [Flutter](/sdks/flutter) | 0.2.0 | never published to pub.dev | ❌ |
 | [iOS](/sdks/ios) | 0.2.0 | no release tag, so SPM cannot resolve a version | ❌ |
 | [Android](/sdks/android) | 0.2.0 | nothing published under `io.mozia` | ❌ |
 
-`npm install @mozia/js` and `npm install -g mozia-cli` **do** work — they install the
-older published versions, not the source this documentation describes. The other four
-cannot be installed by any command. No SDK is versioned 1.0.
+`npm install @mozia/js` and `npm install @mozia/react-native` install the versions this
+documentation describes. `npm install -g mozia-cli` works but installs the older 0.1.0,
+not the 0.2.0 source described here. Flutter, iOS and Android cannot be installed from a
+registry yet. No SDK is versioned 1.0.
 
-Checked against the registries on 2026-11-22: npm lists `@mozia/js` 0.1.0 and 0.2.0 and
-`mozia-cli` 0.1.0; `@mozia/react-native`, pub.dev `mozia_flutter` and Maven `io.mozia`
-return not found; the iOS repository has no tags.
+Checked against the registries on 2026-11-25: npm lists `@mozia/js` 0.1.0, 0.2.0 and
+0.3.0 (`latest` 0.3.0), `@mozia/react-native` 0.2.0 (`latest`; the registry also lists a
+`0.0.0-stage` placeholder created by npm's staged publishing) and `mozia-cli` 0.1.0;
+pub.dev `mozia_flutter` and Maven `io.mozia` return not found; the iOS repository has no
+tags.
 
 ## Core 1.0 support
 

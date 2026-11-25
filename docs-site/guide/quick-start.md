@@ -7,9 +7,9 @@ You need **Docker**, **git**, `curl` and `python3`. PHP, Composer and Node run i
 image build, so you do not install them.
 
 ::: info Core 1.0.0
-This documentation describes **Mozia Core 1.0.0**. There is no published image, and the
-SDKs are not on their registries in the versions documented here. `docker pull` will not
-work; the image is built from source below. See [SDK status](/sdks/) and [Supported features](/guide/features).
+This documentation describes **Mozia Core 1.0.0**. There is no published image:
+`docker pull` will not work; the image is built from source below. Of the SDKs, only
+`@mozia/js` and `@mozia/react-native` are on their registry at the documented versions. See [SDK status](/sdks/) and [Supported features](/guide/features).
 :::
 
 The steps follow the repository's `docs/GETTING_STARTED.md`. Its §8–§15 (deployment check

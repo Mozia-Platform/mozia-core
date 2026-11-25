@@ -92,4 +92,4 @@ The Node, React, Next.js and Vue versions were each installed into a clean proje
 from a locally packed `@mozia/js` tarball, type-checked, built for production, and —
 for the three browser targets — loaded in headless Chromium against a live Mozia
 Core. The native snippets are drawn from each SDK's public API but **were not
-executed**, because none of those packages is installable from a registry yet.
+executed** by this page.
