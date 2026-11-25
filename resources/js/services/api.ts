@@ -6,6 +6,7 @@ import type {
     CloudHook,
     Collection,
     Installation,
+    IssuedAppKey,
     MoziaApp,
     MoziaFile,
     PaginatedResponse,
@@ -98,27 +99,69 @@ export const appsApi = {
     /** Get a single app by ID. */
     get: (id: number) => request<{ data: MoziaApp }>(`/api/apps/${id}`),
 
-    /** Create a new app. */
-    create: (data: { name: string; description?: string }) =>
-        request<{ data: MoziaApp }>('/api/apps', {
-            method: 'POST',
-            body: JSON.stringify(data),
-        }),
+    /**
+     * Create a new app. The response carries the app's initial keys with their
+     * one-time raw values: a public "Default client key", plus a secret
+     * "Server key" only when `with_server_key` is true.
+     */
+    create: (data: {
+        name: string;
+        description?: string;
+        with_server_key?: boolean;
+    }) =>
+        request<{ data: MoziaApp & { initial_keys: IssuedAppKey[] } }>(
+            '/api/apps',
+            {
+                method: 'POST',
+                body: JSON.stringify(data),
+            },
+        ),
 };
 
 // ---------------------------------------------------------------------------
 // App Keys
 // ---------------------------------------------------------------------------
 
+/** Response for create/rotate: the raw value is present in this response only. */
+type IssuedAppKeyResponse = {
+    success?: boolean;
+    data: IssuedAppKey & { warning: string };
+};
+
+/**
+ * Key management. There is deliberately no read/reveal call: a key's value is
+ * only ever returned by `create` and `regenerate`, once. Callers render errors
+ * inline, so these requests do not raise toasts.
+ */
 export const appKeysApi = {
     /** Generate a new key. Returns raw_key only once. */
-    create: (appId: number, data: { key_type: string; expires_at?: string }) =>
-        request<{ data: { key: unknown; raw_key: string; warning: string } }>(
+    create: (
+        appId: number,
+        data: { key_type: string; name?: string; expires_at?: string },
+    ) =>
+        request<IssuedAppKeyResponse>(
             apiUrl(appId, '/keys'),
             {
                 method: 'POST',
                 body: JSON.stringify(data),
             },
+            false,
+        ),
+
+    /** Replace a key: the old one is revoked and the new raw_key returned once. */
+    regenerate: (appId: number, keyId: number) =>
+        request<IssuedAppKeyResponse>(
+            apiUrl(appId, `/keys/${keyId}/regenerate`),
+            { method: 'POST' },
+            false,
+        ),
+
+    /** Revoke a key immediately. */
+    revoke: (appId: number, keyId: number) =>
+        request<unknown>(
+            apiUrl(appId, `/keys/${keyId}/revoke`),
+            { method: 'POST' },
+            false,
         ),
 };
 
