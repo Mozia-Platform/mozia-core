@@ -100,6 +100,25 @@ RUN apk add --no-cache $PHPIZE_DEPS \
     && docker-php-ext-enable redis \
     && apk del $PHPIZE_DEPS
 
+# PostgreSQL client tools for `mozia:backup`, `mozia:backup-verify` and `mozia:restore`,
+# which shell out to pg_dump and pg_restore. Without them the image answered
+# "pg_dump failed (exit 127): pg_dump: not found" to the documented backup command.
+#
+# Only the client package (pg_dump, pg_restore, psql; no server), at the major Core 1.0
+# targets: PostgreSQL 16. pg_dump refuses a server NEWER than itself, so a deployment on a
+# newer major needs matching client tools (MOZIA_PG_BIN_DIR). Installed after the
+# extension builds so their postgresql-dev build dependency cannot move the default
+# client version. The check fails the build if the tools are missing or not 16.
+RUN set -e; \
+    apk add --no-cache postgresql16-client; \
+    for tool in pg_dump pg_restore; do \
+        version="$($tool --version)"; \
+        case "$version" in \
+            *"(PostgreSQL) 16."*) echo "$version" ;; \
+            *) echo "FAIL: $tool is not PostgreSQL 16: $version" >&2; exit 1 ;; \
+        esac; \
+    done
+
 # PHP config
 RUN mv "$PHP_INI_DIR/php.ini-production" "$PHP_INI_DIR/php.ini"
 COPY docker/php.ini /usr/local/etc/php/conf.d/99-mozia.ini
