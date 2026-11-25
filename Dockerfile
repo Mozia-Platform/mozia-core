@@ -156,7 +156,16 @@ RUN set -e; \
     fi; \
     echo "runtime image carries built assets and no JavaScript toolchain"
 
+# Permissions are normalized rather than inherited from the build context. A checkout made
+# under umask 077 has 0600 files and 0700 directories; copied as-is, php-fpm (www-data, the
+# owner) still ran, but nginx (user `nginx`) could not traverse public/ and every /build
+# asset answered 404. `go+rX,go-w` gives the modes of a umask 022 checkout (0600 -> 0644,
+# 0700 -> 0755): readable, directories traversable, the owner's bits untouched so
+# executables stay executable, nothing group- or world-writable. (Not `u=rwX`: BusyBox
+# chmod evaluates X after clearing the owner's bits and drops the execute bit.)
+# Ownership and the storage/ and bootstrap/cache modes are unchanged.
 RUN chown -R www-data:www-data /var/www/html \
+    && chmod -R go+rX,go-w /var/www/html \
     && chmod -R 755 /var/www/html/storage /var/www/html/bootstrap/cache
 
 EXPOSE 80
