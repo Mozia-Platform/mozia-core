@@ -109,7 +109,13 @@ test.describe('a member who may read app users but not revoke sessions', () => {
         const res = await page.request.post(
             `/api/apps/${app.id}/app-users/${app_user.id}/sessions/revoke`,
             {
-                headers: { Accept: 'application/json', 'X-XSRF-TOKEN': xsrf },
+                // Sanctum treats a cookie request as first-party only with an Origin/Referer header.
+                headers: {
+                    Accept: 'application/json',
+                    'X-XSRF-TOKEN': xsrf,
+                    Origin: new URL(page.url()).origin,
+                    Referer: page.url(),
+                },
             },
         );
         expect(res.status()).toBe(403);
@@ -130,7 +136,13 @@ test.describe('a member of another app', () => {
         const res = await page.request.post(
             `/api/apps/${app.id}/app-users/${app_user.id}/sessions/revoke`,
             {
-                headers: { Accept: 'application/json', 'X-XSRF-TOKEN': xsrf },
+                // Sanctum treats a cookie request as first-party only with an Origin/Referer header.
+                headers: {
+                    Accept: 'application/json',
+                    'X-XSRF-TOKEN': xsrf,
+                    Origin: new URL(page.url()).origin,
+                    Referer: page.url(),
+                },
             },
         );
         expect(res.status()).toBe(403);
