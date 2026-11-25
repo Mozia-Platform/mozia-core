@@ -233,18 +233,24 @@ export API="http://127.0.0.1:8080/api/apps/${APP_ID}"
 
 ## 11. Generate an API key you can actually use
 
-> **The keys created with your app cannot be read back.** Creating an app also creates a
-> set of keys, but `GET /api/apps/{app}/keys` returns **metadata only** — key type,
-> scopes, timestamps. The secret value is never included in that list, by design.
+> **A key's value is shown exactly once.** Since Core 1.1.0, creating an app issues one
+> public key, the **Default client key**, and returns its value once in
+> `data.initial_keys` (the Dashboard shows it on the **App created** screen). Add
+> `"with_server_key": true` to also get a secret server key (`rest_api_key`). Core 1.0.0
+> instead created a set of keys whose values it never returned.
 >
-> A key's value is shown **exactly once**, in the response to the request that creates it:
+> Mozia stores only a hash of each key it issues. `GET /api/apps/{app}/keys` returns
+> **metadata only** — name, type, a fingerprint such as `mz_client_…4f2a`, status,
+> timestamps — and no endpoint reveals a value later. Generating or rotating a key returns
+> the new value once:
 >
 > ```json
 > { "raw_key": "...", "warning": "Store this key securely. It will not be shown again." }
 > ```
 >
-> So to obtain a usable key, **generate one**. Copy it immediately into your secret
-> manager; there is no way to retrieve it later. If you lose it, regenerate the key
+> The step below generates one server key and one public key, so it gives you usable
+> values on either version. Copy them into your secret manager; there is no way to
+> retrieve them later. If you lose one, rotate the key
 > (`POST /api/apps/{app}/keys/{key}/regenerate`), which issues a new value and invalidates
 > the old one.
 

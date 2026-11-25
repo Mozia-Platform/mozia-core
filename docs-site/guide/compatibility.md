@@ -51,14 +51,24 @@ candidate on PostgreSQL 18 and on PostgreSQL 16. See [Realtime](/guide/realtime)
 Everything documented here is **self-hosted Mozia Core**. It runs standalone and requires
 no private package.
 
-Hosted functionality — billing, quotas and the commercial layer — is a **separate private
-product**. It is not part of Core and is not documented here. A Core deployment has no
+**Mozia Cloud** — coming soon, a hosted way to use Mozia; not available yet. Its billing
+and quota layer is not part of Core and is not documented here. A Core deployment has no
 billing or quota enforcement. Core's repository does contain a Stripe Payments plugin; it
 is **off** unless `MOZIA_PAYMENTS_ENABLED=true`, and it is not supported in Core 1.0.
 
 ## Release status
 
-This documentation describes Mozia Core **1.0.0**, the first stable release. There is no
-published container image: build it from source as in the [Quick Start](/guide/quick-start).
-Two older SDK versions are on npm (see [SDK status](/sdks/)); no SDK is published in the
-version these pages document.
+This documentation describes Mozia Core **1.1.0**, which builds on **1.0.0**, the first
+stable release. Statements about qualification and verification on these pages refer to
+1.0.0 unless they name 1.1.0. Core 1.1.0 adds:
+
+- one-time key provisioning: one public key per new app, secret keys only on request,
+  values stored as hashes and shown once ([Keys](/api/keys));
+- **Sign out everywhere** for an app user ([Sessions and keys](/guide/security#sessions-and-keys));
+- `schema.strict`, which rejects undeclared fields ([Example app](/guide/example-app#the-model));
+- `422` instead of `500` for a duplicate collection name;
+- the PostgreSQL 16 client tools in the Docker image ([Backup and restore](/guide/backup-restore)).
+
+There is no published container image: build it from source as in the
+[Quick Start](/guide/quick-start). `@mozia/js` 0.3.0 and `@mozia/react-native` 0.2.0 are on
+npm at the versions documented; see [SDK status](/sdks/).
