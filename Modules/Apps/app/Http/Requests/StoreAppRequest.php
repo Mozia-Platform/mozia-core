@@ -36,6 +36,8 @@ class StoreAppRequest extends FormRequest
                 },
             ],
             'description' => ['nullable', 'string', 'max:1000'],
+            // Also issue a server key (rest_api_key) with the app; off by default.
+            'with_server_key' => ['sometimes', 'boolean'],
         ];
     }
 

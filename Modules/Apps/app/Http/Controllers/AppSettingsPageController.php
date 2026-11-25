@@ -44,7 +44,8 @@ class AppSettingsPageController extends Controller
         $user = request()->user();
 
         $keys = $user !== null && $user->can('manageKeys', $app)
-            ? AppKeyResource::collection($this->keyService->listForApp($app, 50)['items'])
+            // Revoked keys included so the page can list them under "Revoked and expired".
+            ? AppKeyResource::collection($this->keyService->listForApp($app, 100, 0, true)['items'])
             : AppKeyResource::collection(collect());
 
         $sessions = $user !== null && $user->can('viewSessions', $app)

@@ -46,7 +46,7 @@ it('refuses a subscription before issuing a channel when there is no transport',
     config()->set('broadcasting.default', 'null');
 
     $response = $this->withHeaders([
-        'X-Mozia-App-Key' => $key->key_value,
+        'X-Mozia-App-Key' => $key->rawKey,
         'X-Connection-Id' => 'conn-prod01',
     ])->postJson("/api/apps/{$app->id}/realtime/subscribe", ['collection' => $collection->name]);
 
@@ -64,7 +64,7 @@ it('refuses a subscription when the transport has no credentials', function (): 
     config()->set('broadcasting.connections.reverb.secret', null);
 
     $this->withHeaders([
-        'X-Mozia-App-Key' => $key->key_value,
+        'X-Mozia-App-Key' => $key->rawKey,
         'X-Connection-Id' => 'conn-prod01b',
     ])->postJson("/api/apps/{$app->id}/realtime/subscribe", ['collection' => $collection->name])
         ->assertStatus(503)
@@ -77,7 +77,7 @@ it('issues a channel when a transport is configured', function (): void {
     prod01ConfigureTransport();
 
     $response = $this->withHeaders([
-        'X-Mozia-App-Key' => $key->key_value,
+        'X-Mozia-App-Key' => $key->rawKey,
         'X-Connection-Id' => 'conn-prod01c',
     ])->postJson("/api/apps/{$app->id}/realtime/subscribe", ['collection' => $collection->name])
         ->assertStatus(201);
@@ -93,7 +93,7 @@ it('refuses a subscription when the deployment explicitly disables realtime', fu
     config()->set('mozia.realtime.enabled', false);
 
     $this->withHeaders([
-        'X-Mozia-App-Key' => $key->key_value,
+        'X-Mozia-App-Key' => $key->rawKey,
         'X-Connection-Id' => 'conn-prod01d',
     ])->postJson("/api/apps/{$app->id}/realtime/subscribe", ['collection' => $collection->name])
         ->assertStatus(503)
@@ -157,7 +157,7 @@ it('does not tell a client why realtime is unavailable', function (): void {
     config()->set('broadcasting.default', 'null');
 
     $response = $this->withHeaders([
-        'X-Mozia-App-Key' => $key->key_value,
+        'X-Mozia-App-Key' => $key->rawKey,
         'X-Connection-Id' => 'conn-prod01e',
     ])->postJson("/api/apps/{$app->id}/realtime/subscribe", ['collection' => $collection->name])
         ->assertStatus(503);

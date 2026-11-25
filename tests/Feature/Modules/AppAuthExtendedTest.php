@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\AppKeyType;
 use App\Models\User;
 use App\Services\ACLService;
 use Illuminate\Support\Facades\Mail;
@@ -423,7 +424,7 @@ test('ACLService: master app key can access any scope', function () {
     $user = User::factory()->create();
     $app = App::factory()->create(['owner_id' => $user->id]);
 
-    $masterKey = $app->appKeys()->where('key_type', 'master_key')->first();
+    $masterKey = AppKey::factory()->ofType(AppKeyType::MasterKey)->create(['app_id' => $app->id]);
 
     $acl = app(ACLService::class);
 

@@ -51,7 +51,7 @@ function b1Collection(App $app, ?array $publicKey, string $name = 'items', ?arra
 
 function b1Key(App $app, AppKeyType $type): array
 {
-    return ['X-Mozia-App-Key' => AppKey::factory()->ofType($type)->create(['app_id' => $app->id])->key_value];
+    return ['X-Mozia-App-Key' => AppKey::factory()->ofType($type)->create(['app_id' => $app->id])->rawKey];
 }
 
 function b1Url(App $app, Collection $collection, ?Record $record = null): string

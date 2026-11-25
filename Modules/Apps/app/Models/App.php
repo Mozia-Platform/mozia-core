@@ -53,13 +53,16 @@ class App extends Model
     }
 
     /**
-     * Boot the model: auto-seed default roles and keys when an app is created.
+     * Boot the model: auto-seed default roles when an app is created.
+     *
+     * Keys are not seeded here. A key nobody was shown is an unusable credential, so
+     * AppService::provision() issues the app's first key explicitly and returns its
+     * value once to whoever created the app.
      */
     protected static function booted(): void
     {
         static::created(function (App $app): void {
             AppRole::seedDefaults($app);
-            AppKey::seedDefaults($app);
         });
     }
 

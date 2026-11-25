@@ -12,25 +12,25 @@ use Modules\Apps\app\Models\Installation;
 // App Keys - Auto-generation
 // ═══════════════════════════════════════════════════════════
 
-test('app creation auto-generates all SDK key types', function () {
+test('app creation through the API provisions only a default client key', function () {
     $user = User::factory()->create();
-    $app = App::factory()->create(['owner_id' => $user->id]);
 
-    $keys = AppKey::where('app_id', $app->id)->get();
+    $response = $this->actingAs($user, 'sanctum')->postJson('/api/apps', ['name' => 'Provisioned App'])->assertCreated();
 
-    expect($keys)->toHaveCount(count(AppKeyType::sdkTypes()));
+    $keys = AppKey::where('app_id', $response->json('data.id'))->get();
 
-    foreach (AppKeyType::sdkTypes() as $type) {
-        expect($keys->where('key_type', $type)->first())
-            ->not->toBeNull("Missing key type: {$type->value}");
-    }
+    expect($keys)->toHaveCount(1)
+        ->and($keys[0]->key_type)->toBe(AppKeyType::ClientKey)
+        ->and($keys[0]->name)->toBe('Default client key');
 });
 
-test('auto-generated keys have correct prefixes', function () {
+test('issued keys have correct prefixes', function () {
     $user = User::factory()->create();
     $app = App::factory()->create(['owner_id' => $user->id]);
 
-    $keys = AppKey::where('app_id', $app->id)->get();
+    $keys = collect(AppKeyType::sdkTypes())->map(fn (AppKeyType $type) => AppKey::issue($app, $type));
+
+    expect($keys)->toHaveCount(count(AppKeyType::sdkTypes()));
 
     $prefixes = [
         'application_id' => 'mz_app_',
@@ -45,19 +45,21 @@ test('auto-generated keys have correct prefixes', function () {
 
     foreach ($keys as $key) {
         $expected = $prefixes[$key->key_type->value];
-        expect($key->key_value)->toStartWith($expected);
+        expect($key->rawKey)->toStartWith($expected);
     }
 });
 
-test('auto-generated keys include key_hash', function () {
+test('issued keys include key_hash', function () {
     $user = User::factory()->create();
     $app = App::factory()->create(['owner_id' => $user->id]);
 
-    $keys = AppKey::where('app_id', $app->id)->get();
+    $keys = collect(AppKeyType::sdkTypes())->map(fn (AppKeyType $type) => AppKey::issue($app, $type));
+
+    expect($keys)->toHaveCount(count(AppKeyType::sdkTypes()));
 
     foreach ($keys as $key) {
         expect($key->key_hash)->not->toBeNull();
-        expect($key->key_hash)->toBe(AppKey::hashKeyValue($key->key_value));
+        expect($key->key_hash)->toBe(AppKey::hashKeyValue($key->rawKey));
     }
 });
 
@@ -173,7 +175,7 @@ test('owner can revoke a key', function () {
     $user = User::factory()->create();
     $app = App::factory()->create(['owner_id' => $user->id]);
 
-    $key = AppKey::where('app_id', $app->id)->first();
+    $key = AppKey::factory()->ofType(AppKeyType::ClientKey)->create(['app_id' => $app->id]);
 
     $response = $this->actingAs($user, 'sanctum')
         ->postJson("/api/apps/{$app->id}/keys/{$key->id}/revoke");
@@ -189,7 +191,7 @@ test('revoking an already revoked key returns error', function () {
     $user = User::factory()->create();
     $app = App::factory()->create(['owner_id' => $user->id]);
 
-    $key = AppKey::where('app_id', $app->id)->first();
+    $key = AppKey::factory()->ofType(AppKeyType::ClientKey)->create(['app_id' => $app->id]);
     $key->update(['is_revoked' => true, 'revoked_at' => now()]);
 
     $response = $this->actingAs($user, 'sanctum')
@@ -207,10 +209,8 @@ test('owner can regenerate a key', function () {
     $user = User::factory()->create();
     $app = App::factory()->create(['owner_id' => $user->id]);
 
-    $oldKey = AppKey::where('app_id', $app->id)
-        ->where('key_type', AppKeyType::ClientKey)
-        ->first();
-    $oldValue = $oldKey->key_value;
+    $oldKey = AppKey::factory()->ofType(AppKeyType::ClientKey)->create(['app_id' => $app->id]);
+    $oldValue = $oldKey->rawKey;
 
     $response = $this->actingAs($user, 'sanctum')
         ->postJson("/api/apps/{$app->id}/keys/{$oldKey->id}/regenerate");
@@ -230,12 +230,13 @@ test('owner can regenerate a key', function () {
 // App Keys - Model
 // ═══════════════════════════════════════════════════════════
 
-test('app key masked value hides middle portion', function () {
+test('app key hint shows the type prefix and last four characters only', function () {
     $key = AppKey::factory()->ofType(AppKeyType::RestApiKey)->create();
 
-    expect($key->masked_value)
-        ->toStartWith('mz_rest_')
-        ->toContain('•');
+    expect($key->key_hint)
+        ->toStartWith('mz_rest_…')
+        ->toEndWith(substr($key->rawKey, -4))
+        ->toHaveLength(mb_strlen('mz_rest_…') + 4);
 });
 
 test('expired key is detected correctly', function () {
@@ -589,7 +590,7 @@ test('cannot revoke key from another app', function () {
     $app1 = App::factory()->create(['owner_id' => $user->id]);
     $app2 = App::factory()->create(['owner_id' => $user->id]);
 
-    $keyFromApp2 = AppKey::where('app_id', $app2->id)->first();
+    $keyFromApp2 = AppKey::factory()->ofType(AppKeyType::ClientKey)->create(['app_id' => $app2->id]);
 
     $response = $this->actingAs($user, 'sanctum')
         ->postJson("/api/apps/{$app1->id}/keys/{$keyFromApp2->id}/revoke");

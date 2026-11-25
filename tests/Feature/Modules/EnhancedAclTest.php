@@ -598,14 +598,14 @@ test('api key with scopes is restricted to those scopes', function () {
     ]);
 
     $response = $this->getJson("/api/apps/{$app->id}/collections/{$collection->id}/records", [
-        'X-Mozia-Api-Key' => $appKey->key_value,
+        'X-Mozia-Api-Key' => $appKey->rawKey,
     ]);
     $response->assertOk();
 
     $response = $this->postJson("/api/apps/{$app->id}/collections/{$collection->id}/records", [
         'data' => ['title' => 'Blocked'],
     ], [
-        'X-Mozia-Api-Key' => $appKey->key_value,
+        'X-Mozia-Api-Key' => $appKey->rawKey,
     ]);
     $response->assertForbidden()
         ->assertJsonPath('message', 'This API key does not have the required scope: records.create.');
@@ -626,7 +626,7 @@ test('api key without scopes uses type-based restriction only', function () {
     $response = $this->postJson("/api/apps/{$app->id}/collections/{$collection->id}/records", [
         'data' => ['title' => 'Allowed'],
     ], [
-        'X-Mozia-Api-Key' => $appKey->key_value,
+        'X-Mozia-Api-Key' => $appKey->rawKey,
     ]);
     $response->assertCreated();
 });

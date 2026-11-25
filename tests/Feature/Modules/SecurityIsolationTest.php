@@ -1,9 +1,11 @@
 <?php
 
+use App\Enums\AppKeyType;
 use App\Models\User;
 use App\Support\PrincipalDTO;
 use Illuminate\Support\Facades\Auth;
 use Modules\Apps\app\Models\App;
+use Modules\Apps\app\Models\AppKey;
 use Modules\Apps\app\Models\AppPasswordReset;
 use Modules\Apps\app\Models\AppSession;
 use Modules\Apps\app\Models\AppUser;
@@ -170,10 +172,10 @@ test('API key authentication does not call Auth::setUser', function () {
     $owner = User::factory()->create();
     $app = App::factory()->create(['owner_id' => $owner->id]);
 
-    $masterKey = $app->appKeys()->where('key_type', 'master_key')->first();
+    $masterKey = AppKey::factory()->ofType(AppKeyType::MasterKey)->create(['app_id' => $app->id]);
 
     $response = $this->getJson("/api/apps/{$app->id}/collections", [
-        'X-Mozia-Api-Key' => $masterKey->key_value,
+        'X-Mozia-Api-Key' => $masterKey->rawKey,
     ]);
 
     // After the request, Auth::user() should NOT be set to the app owner
@@ -186,7 +188,7 @@ test('PrincipalDTO is set on request for API key auth', function () {
     $owner = User::factory()->create();
     $app = App::factory()->create(['owner_id' => $owner->id]);
 
-    $masterKey = $app->appKeys()->where('key_type', 'master_key')->first();
+    $masterKey = AppKey::factory()->ofType(AppKeyType::MasterKey)->create(['app_id' => $app->id]);
 
     $principalCaptured = null;
 
@@ -200,7 +202,7 @@ test('PrincipalDTO is set on request for API key auth', function () {
     })->name('api.apps.show')->middleware(['mozia.api-key']);
 
     $this->getJson('/test-principal', [
-        'X-Mozia-Api-Key' => $masterKey->key_value,
+        'X-Mozia-Api-Key' => $masterKey->rawKey,
     ])->assertOk();
 
     expect($principalCaptured)->toBeInstanceOf(PrincipalDTO::class);
@@ -212,7 +214,7 @@ test('key-authenticated routes outside the capability registry are denied by def
     $owner = User::factory()->create();
     $app = App::factory()->create(['owner_id' => $owner->id]);
 
-    $masterKey = $app->appKeys()->where('key_type', 'master_key')->first();
+    $masterKey = AppKey::factory()->ofType(AppKeyType::MasterKey)->create(['app_id' => $app->id]);
 
     $reached = false;
 
@@ -224,7 +226,7 @@ test('key-authenticated routes outside the capability registry are denied by def
     })->middleware(['mozia.api-key']);
 
     $this->getJson('/test-unmapped', [
-        'X-Mozia-Api-Key' => $masterKey->key_value,
+        'X-Mozia-Api-Key' => $masterKey->rawKey,
     ])->assertForbidden()
         ->assertJsonPath('code', 'FORBIDDEN');
 
@@ -292,15 +294,14 @@ test('session validation fails with wrong token', function () {
 |--------------------------------------------------------------------------
 */
 
-test('app key stores hash alongside value on creation', function () {
+test('app key stores only its hash on creation', function () {
     $app = App::factory()->create();
 
-    // Keys are auto-seeded, check one
-    $key = $app->appKeys()->first();
+    $key = AppKey::issue($app, AppKeyType::ClientKey);
 
-    expect($key->key_hash)->not->toBeNull();
-    expect($key->key_value)->not->toBeNull();
-    expect($key->key_hash)->toBe(hash('sha256', $key->key_value));
+    expect($key->rawKey)->not->toBeNull();
+    expect($key->key_hash)->toBe(hash('sha256', $key->rawKey));
+    expect($key->fresh()->key_value)->toBeNull();
 });
 
 /*

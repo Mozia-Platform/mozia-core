@@ -77,7 +77,7 @@ test('a public app key cannot create a record', function (AppKeyType $type): voi
     $key = AppKey::factory()->ofType($type)->create(['app_id' => $app->id]);
 
     $this->postJson(fix02RecordsUrl($app, $collection), ['data' => ['title' => 'x']], [
-        'X-Mozia-App-Key' => $key->key_value,
+        'X-Mozia-App-Key' => $key->rawKey,
     ])->assertForbidden();
 
     expect(Record::query()->count())->toBe(0);
@@ -93,7 +93,7 @@ test('a public app key cannot update a record', function (AppKeyType $type): voi
     $key = AppKey::factory()->ofType($type)->create(['app_id' => $app->id]);
 
     $this->putJson(fix02RecordsUrl($app, $collection, $record), ['data' => ['title' => 'tampered']], [
-        'X-Mozia-App-Key' => $key->key_value,
+        'X-Mozia-App-Key' => $key->rawKey,
     ])->assertForbidden();
 
     expect($record->fresh()->data['title'])->toBe('original');
@@ -105,7 +105,7 @@ test('a public app key cannot delete a record', function (AppKeyType $type): voi
     $key = AppKey::factory()->ofType($type)->create(['app_id' => $app->id]);
 
     $this->deleteJson(fix02RecordsUrl($app, $collection, $record), [], [
-        'X-Mozia-App-Key' => $key->key_value,
+        'X-Mozia-App-Key' => $key->rawKey,
     ])->assertForbidden();
 
     expect(Record::query()->whereKey($record->id)->exists())->toBeTrue();
@@ -118,7 +118,7 @@ test('a public app key cannot upload a file', function (AppKeyType $type): void 
 
     $this->postJson("/api/apps/{$app->id}/files", [
         'file' => UploadedFile::fake()->create('x.txt', 1, 'text/plain'),
-    ], ['X-Mozia-App-Key' => $key->key_value])->assertForbidden();
+    ], ['X-Mozia-App-Key' => $key->rawKey])->assertForbidden();
 })->with('public key types');
 
 test('a public app key presented alongside a session token does not widen the session', function (): void {
@@ -131,7 +131,7 @@ test('a public app key presented alongside a session token does not widen the se
     ]);
     $key = AppKey::factory()->ofType(AppKeyType::JavascriptKey)->create(['app_id' => $app->id]);
 
-    $headers = fix02Session($app, $owner) + ['X-Mozia-App-Key' => $key->key_value];
+    $headers = fix02Session($app, $owner) + ['X-Mozia-App-Key' => $key->rawKey];
 
     $this->putJson(fix02RecordsUrl($app, $collection, $foreign), ['data' => ['title' => 'x']], $headers)
         ->assertNotFound();
@@ -414,7 +414,7 @@ test('a secret REST API key can still create a record server-side', function ():
     $key = AppKey::factory()->ofType(AppKeyType::RestApiKey)->create(['app_id' => $app->id]);
 
     $this->postJson(fix02RecordsUrl($app, $collection), ['data' => ['title' => 'server']], [
-        'X-Mozia-App-Key' => $key->key_value,
+        'X-Mozia-App-Key' => $key->rawKey,
     ])->assertCreated();
 
     expect(Record::query()->count())->toBe(1);
@@ -425,7 +425,7 @@ test('a server-side key write records no app-user owner', function (): void {
     $key = AppKey::factory()->ofType(AppKeyType::RestApiKey)->create(['app_id' => $app->id]);
 
     $id = $this->postJson(fix02RecordsUrl($app, $collection), ['data' => ['title' => 'server']], [
-        'X-Mozia-App-Key' => $key->key_value,
+        'X-Mozia-App-Key' => $key->rawKey,
     ])->assertCreated()->json('data.id');
 
     expect(Record::query()->findOrFail($id)->created_by)->toBeNull();
@@ -440,7 +440,7 @@ test('a master key retains full record access', function (): void {
     $record = Record::query()->findOrFail($id);
 
     $this->putJson(fix02RecordsUrl($app, $collection, $record), ['data' => ['title' => 'admin edit']], [
-        'X-Mozia-App-Key' => $master->key_value,
+        'X-Mozia-App-Key' => $master->rawKey,
     ])->assertOk();
 
     expect($record->fresh()->data['title'])->toBe('admin edit');
@@ -460,7 +460,7 @@ test('a record written by a server-side key reports no owner', function (): void
     $key = AppKey::factory()->ofType(AppKeyType::RestApiKey)->create(['app_id' => $app->id]);
 
     $this->postJson(fix02RecordsUrl($app, $collection), ['data' => ['title' => 'x']], [
-        'X-Mozia-App-Key' => $key->key_value,
+        'X-Mozia-App-Key' => $key->rawKey,
     ])->assertCreated()->assertJsonPath('data.created_by', null);
 });
 
@@ -481,12 +481,12 @@ test('a public app key cannot read an owner-scoped record by id', function (AppK
 
     // Gate::before authorizes a key by route capability alone. Without the ACL gate this
     // returned 200 with the full record, while the listing route hid the same record.
-    $this->getJson(fix02RecordsUrl($app, $collection, $record), ['X-Mozia-App-Key' => $key->key_value])
+    $this->getJson(fix02RecordsUrl($app, $collection, $record), ['X-Mozia-App-Key' => $key->rawKey])
         ->assertNotFound();
 
     // Since FIX-02B.1 the listing is 404 too: the fixture collection is opted in for
     // app-user sessions, not for public keys, and those are separate grants.
-    $this->getJson(fix02RecordsUrl($app, $collection), ['X-Mozia-App-Key' => $key->key_value])
+    $this->getJson(fix02RecordsUrl($app, $collection), ['X-Mozia-App-Key' => $key->rawKey])
         ->assertNotFound();
 })->with('public key types');
 
@@ -500,7 +500,7 @@ test('a secret key cannot read an acl-restricted record by id either', function 
     ]);
     $key = AppKey::factory()->ofType(AppKeyType::RestApiKey)->create(['app_id' => $app->id]);
 
-    $this->getJson(fix02RecordsUrl($app, $collection, $record), ['X-Mozia-App-Key' => $key->key_value])
+    $this->getJson(fix02RecordsUrl($app, $collection, $record), ['X-Mozia-App-Key' => $key->rawKey])
         ->assertNotFound();
 });
 
@@ -517,9 +517,9 @@ test('a key still reads records that carry no read acl, and a master key reads e
     $key = AppKey::factory()->ofType(AppKeyType::RestApiKey)->create(['app_id' => $app->id]);
     $master = AppKey::factory()->ofType(AppKeyType::MasterKey)->create(['app_id' => $app->id]);
 
-    $this->getJson(fix02RecordsUrl($app, $collection, $open), ['X-Mozia-App-Key' => $key->key_value])
+    $this->getJson(fix02RecordsUrl($app, $collection, $open), ['X-Mozia-App-Key' => $key->rawKey])
         ->assertOk();
-    $this->getJson(fix02RecordsUrl($app, $collection, $closed), ['X-Mozia-App-Key' => $master->key_value])
+    $this->getJson(fix02RecordsUrl($app, $collection, $closed), ['X-Mozia-App-Key' => $master->rawKey])
         ->assertOk();
 });
 

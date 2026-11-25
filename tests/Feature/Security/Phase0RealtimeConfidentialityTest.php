@@ -111,7 +111,7 @@ it('binds mixed SDK credentials to the narrower app session identity', function 
     $key = AppKey::factory()->ofType(AppKeyType::JavascriptKey)->create(['app_id' => $app->id]);
 
     $this->withHeaders([
-        'X-Mozia-App-Key' => $key->key_value,
+        'X-Mozia-App-Key' => $key->rawKey,
         'X-Mozia-Session-Token' => 'session-precedence',
         'X-Connection-Id' => 'conn-precedence',
     ])->postJson("/api/apps/{$app->id}/realtime/subscribe", [
@@ -237,15 +237,15 @@ it('rejects channel authorization across principals apps connections and opaque 
 
     $payload = ['socket_id' => '123.456', 'channel_name' => $subscription->privateChannelName()];
 
-    $this->withHeaders(['X-Mozia-App-Key' => $keyB->key_value, 'X-Connection-Id' => 'conn-owned'])
+    $this->withHeaders(['X-Mozia-App-Key' => $keyB->rawKey, 'X-Connection-Id' => 'conn-owned'])
         ->postJson("/api/apps/{$appB->id}/broadcasting/auth", $payload)
         ->assertForbidden();
 
-    $this->withHeaders(['X-Mozia-App-Key' => $keyA->key_value, 'X-Connection-Id' => 'conn-stolen'])
+    $this->withHeaders(['X-Mozia-App-Key' => $keyA->rawKey, 'X-Connection-Id' => 'conn-stolen'])
         ->postJson("/api/apps/{$appA->id}/broadcasting/auth", $payload)
         ->assertForbidden();
 
-    $this->withHeaders(['X-Mozia-App-Key' => $keyA->key_value, 'X-Connection-Id' => 'conn-owned'])
+    $this->withHeaders(['X-Mozia-App-Key' => $keyA->rawKey, 'X-Connection-Id' => 'conn-owned'])
         ->postJson("/api/apps/{$appA->id}/broadcasting/auth", [
             'socket_id' => '123.456',
             'channel_name' => 'private-realtime.guessed-sub-owned',
@@ -264,7 +264,7 @@ it('authorizes only the bound principal on its opaque private channel', function
     $subscription = realtimeSecuritySubscription($app, $collection, new RealtimeCredentialReference('app_key', $key->id), 'sub-authorized', 'authorized-channel-token-1234567890123456', 'conn-authorized');
     app(RealtimeSubscriptionManager::class)->subscribe($subscription);
 
-    $this->withHeaders(['X-Mozia-App-Key' => $key->key_value, 'X-Connection-Id' => 'conn-authorized'])
+    $this->withHeaders(['X-Mozia-App-Key' => $key->rawKey, 'X-Connection-Id' => 'conn-authorized'])
         ->postJson("/api/apps/{$app->id}/broadcasting/auth", [
             'socket_id' => '123.456',
             'channel_name' => $subscription->privateChannelName(),
@@ -282,7 +282,7 @@ it('denies authorization and event delivery immediately after API key revocation
 
     expect(app(RealtimeSubscriptionManager::class)->findForCollection($app->id, $collection->id))->toBeEmpty();
 
-    $this->withHeaders(['X-Mozia-App-Key' => $key->key_value, 'X-Connection-Id' => 'conn-key'])
+    $this->withHeaders(['X-Mozia-App-Key' => $key->rawKey, 'X-Connection-Id' => 'conn-key'])
         ->postJson("/api/apps/{$app->id}/broadcasting/auth", [
             'socket_id' => '123.456',
             'channel_name' => $subscription->privateChannelName(),
@@ -308,7 +308,7 @@ it('denies expired and logged out sessions even when the app key remains valid',
     expect(app(RealtimeSubscriptionManager::class)->findForCollection($app->id, $collection->id))->toBeEmpty();
 
     $this->withHeaders([
-        'X-Mozia-App-Key' => $key->key_value,
+        'X-Mozia-App-Key' => $key->rawKey,
         'X-Mozia-Session-Token' => 'session-revoked',
         'X-Connection-Id' => 'conn-session',
     ])->postJson("/api/apps/{$app->id}/broadcasting/auth", [
@@ -342,7 +342,7 @@ it('does not accept another same-app key as proof for a stolen subscription id',
     $attackerKey = AppKey::factory()->ofType(AppKeyType::RestApiKey)->create(['app_id' => $app->id]);
     app(RealtimeSubscriptionManager::class)->subscribe(realtimeSecuritySubscription($app, $collection, new RealtimeCredentialReference('app_key', $ownerKey->id), 'sub-stolen-id', 'stolensubscriptionchannel123456789012345', 'conn-owner'));
 
-    $this->withHeaders(['X-Mozia-App-Key' => $attackerKey->key_value])
+    $this->withHeaders(['X-Mozia-App-Key' => $attackerKey->rawKey])
         ->postJson("/api/apps/{$app->id}/realtime/unsubscribe", [
             'collection' => $collection->name,
             'subscription_id' => 'sub-stolen-id',
@@ -499,7 +499,7 @@ it('signs a channel authorization in the hex encoding the pusher protocol requir
     $channel = $subscription->privateChannelName();
 
     $response = $this->withHeaders([
-        'X-Mozia-App-Key' => $key->key_value,
+        'X-Mozia-App-Key' => $key->rawKey,
         'X-Connection-Id' => 'conn-signature',
     ])->postJson("/api/apps/{$app->id}/broadcasting/auth", [
         'socket_id' => '123.456',
@@ -538,7 +538,7 @@ it('refuses channel authorization with 503 when no broadcaster is configured', f
     config()->set('broadcasting.default', 'null');
 
     $this->withHeaders([
-        'X-Mozia-App-Key' => $key->key_value,
+        'X-Mozia-App-Key' => $key->rawKey,
         'X-Connection-Id' => 'conn-unconfigured',
     ])->postJson("/api/apps/{$app->id}/broadcasting/auth", [
         'socket_id' => '123.456',

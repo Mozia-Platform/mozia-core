@@ -299,7 +299,7 @@ it('keeps the address in the installations API for a server-side key', function 
     // A key never gets Auth::setUser(), so a check that only read $request->user()
     // would have quietly dropped this field from the SDK contract for every secret key.
     // The rule has to match RecordRelationResolver: secret keys are administrative.
-    $body = $this->withHeaders(['X-Mozia-Api-Key' => $key->key_value])
+    $body = $this->withHeaders(['X-Mozia-Api-Key' => $key->rawKey])
         ->getJson("/api/apps/{$app->id}/installations")
         ->assertOk()->json();
 
@@ -312,7 +312,7 @@ it('withholds the address from a public client key', function (): void {
         ->ofType(\App\Enums\AppKeyType::ClientKey)
         ->create(['app_id' => $app->id]);
 
-    $response = $this->withHeaders(['X-Mozia-Api-Key' => $key->key_value])
+    $response = $this->withHeaders(['X-Mozia-Api-Key' => $key->rawKey])
         ->getJson("/api/apps/{$app->id}/installations");
 
     // A public key holds no installations.read capability at all, so it never reaches

@@ -182,7 +182,7 @@ test('a public app key cannot see the permission maps', function (AppKeyType $ty
     $key = AppKey::factory()->ofType($type)->create(['app_id' => $app->id]);
 
     $response = $this->getJson("/api/apps/{$app->id}/collections", [
-        'X-Mozia-App-Key' => $key->key_value,
+        'X-Mozia-App-Key' => $key->rawKey,
     ])->assertOk();
 
     foreach ($response->json('data') as $index => $collection) {
@@ -200,7 +200,7 @@ test('a secret key that may manage collections sees the permission maps', functi
     $key = AppKey::factory()->ofType(AppKeyType::MasterKey)->create(['app_id' => $app->id]);
 
     $this->getJson("/api/apps/{$app->id}/collections/{$collection->id}", [
-        'X-Mozia-App-Key' => $key->key_value,
+        'X-Mozia-App-Key' => $key->rawKey,
     ])->assertOk()
         ->assertJsonPath('data.app_user_permissions.read', true);
 });
@@ -211,7 +211,7 @@ test('a read-only secret key cannot see the permission maps', function (): void 
     $key = AppKey::factory()->ofType(AppKeyType::Read)->create(['app_id' => $app->id]);
 
     $this->getJson("/api/apps/{$app->id}/collections/{$collection->id}", [
-        'X-Mozia-App-Key' => $key->key_value,
+        'X-Mozia-App-Key' => $key->rawKey,
     ])->assertOk()
         ->assertJsonMissingPath('data.app_user_permissions')
         ->assertJsonMissingPath('data.public_key_permissions');

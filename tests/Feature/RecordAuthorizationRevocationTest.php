@@ -293,7 +293,7 @@ it('stops a role grant on the next request after the record ACL drops the role',
 it('hides a record that turns from public to restricted from every principal on the next request', function (): void {
     $f = rrv();
     $session = rrvSession($f);
-    $key = ['X-Mozia-App-Key' => AppKey::factory()->ofType(AppKeyType::RestApiKey)->create(['app_id' => $f['app']->id])->key_value];
+    $key = ['X-Mozia-App-Key' => AppKey::factory()->ofType(AppKeyType::RestApiKey)->create(['app_id' => $f['app']->id])->rawKey];
 
     rrvCall($this, $f['dash'], 'GET', rrvUrl($f, 'public'))->assertOk();
     rrvCall($this, $session, 'GET', rrvUrl($f, 'public'))->assertOk();

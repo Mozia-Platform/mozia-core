@@ -288,7 +288,7 @@ it('creates no account with a hardcoded password on a production setup path', fu
 
 it('answers an SDK browser origin by default without ever allowing credentials', function (): void {
     $app = App::factory()->create();
-    $key = AppKey::factory()->ofType(AppKeyType::JavascriptKey)->create(['app_id' => $app->id])->key_value;
+    $key = AppKey::factory()->ofType(AppKeyType::JavascriptKey)->create(['app_id' => $app->id])->rawKey;
 
     $preflight = $this->call('OPTIONS', "/api/apps/{$app->id}/auth/login", [], [], [], [
         'HTTP_ORIGIN' => 'https://customer-app.example',
@@ -330,7 +330,7 @@ it('allows only the configured browser origins when a deployment restricts them'
         ->and($untrusted->headers->has('Access-Control-Allow-Credentials'))->toBeFalse();
 
     // A server-side client sends no Origin at all and is not affected.
-    $key = AppKey::factory()->ofType(AppKeyType::RestApiKey)->create(['app_id' => $app->id])->key_value;
+    $key = AppKey::factory()->ofType(AppKeyType::RestApiKey)->create(['app_id' => $app->id])->rawKey;
     $this->withHeaders(['X-Mozia-App-Key' => $key])->getJson("/api/apps/{$app->id}/collections")->assertOk();
 })->group('install');
 
@@ -354,7 +354,7 @@ it('declares a CORS policy that can never send credentials', function (): void {
 
 it('leaves app-user signup and login untouched by the dashboard registration switch', function (): void {
     $app = App::factory()->create();
-    $headers = ['X-Mozia-App-Key' => AppKey::factory()->ofType(AppKeyType::JavascriptKey)->create(['app_id' => $app->id])->key_value];
+    $headers = ['X-Mozia-App-Key' => AppKey::factory()->ofType(AppKeyType::JavascriptKey)->create(['app_id' => $app->id])->rawKey];
 
     $this->postJson("/api/apps/{$app->id}/auth/signup", [
         'name' => 'End User', 'email' => 'end-user@ops.mozia-install.io',
