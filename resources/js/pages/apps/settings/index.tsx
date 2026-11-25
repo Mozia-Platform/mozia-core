@@ -28,6 +28,7 @@ import type {
     Installation,
     MoziaApp,
 } from '@/types';
+import { Alert, AlertDescription, AlertTitle } from '@/ui/alert';
 import { Badge } from '@/ui/badge';
 import { Button } from '@/ui/button';
 import {
@@ -84,11 +85,13 @@ export default function AppSettings({
     keys,
     sessions,
     installations,
+    can,
 }: {
     app: { data: MoziaApp };
     keys: { data: AppKey[] };
     sessions: { data: AppSession[] };
     installations: { data: Installation[] };
+    can: { manageKeys: boolean };
 }) {
     const appData = app.data;
     const [activeTab, setActiveTab] = useState<Tab>('general');
@@ -142,7 +145,11 @@ export default function AppSettings({
                 {/* Kept mounted while hidden: a one-time key panel lives in
                     this tab's state and must survive switching tabs. */}
                 <div hidden={activeTab !== 'keys'}>
-                    <KeysTab app={appData} keys={keys.data} />
+                    <KeysTab
+                        app={appData}
+                        keys={keys.data}
+                        canManage={can.manageKeys}
+                    />
                 </div>
                 {activeTab === 'sessions' && (
                     <SessionsTab
@@ -258,8 +265,8 @@ const PUBLIC_KEY_TYPES: KeyTypeOption[] = [
     {
         value: 'client_key',
         label: 'Client Key',
-        defaultName: 'Mobile key',
-        hint: 'For iOS and Android apps.',
+        defaultName: 'Client key',
+        hint: 'For client apps, such as the JavaScript and React Native SDKs.',
     },
     {
         value: 'javascript_key',
@@ -271,7 +278,7 @@ const PUBLIC_KEY_TYPES: KeyTypeOption[] = [
         value: 'dotnet_key',
         label: '.NET Key',
         defaultName: '.NET key',
-        hint: 'For apps using the .NET SDK.',
+        hint: 'For .NET client apps. Same access as a client key.',
     },
 ];
 
@@ -407,7 +414,15 @@ function reloadKeys() {
     router.reload({ only: ['keys'] });
 }
 
-function KeysTab({ app, keys }: { app: MoziaApp; keys: AppKey[] }) {
+function KeysTab({
+    app,
+    keys,
+    canManage,
+}: {
+    app: MoziaApp;
+    keys: AppKey[];
+    canManage: boolean;
+}) {
     const [issued, setIssued] = useState<{
         key: AppKey;
         rawKey: string;
@@ -422,6 +437,10 @@ function KeysTab({ app, keys }: { app: MoziaApp; keys: AppKey[] }) {
     const returnFocusRef = useRef<HTMLElement | null>(null);
     const panelOpeningRef = useRef(false);
     const headingRef = useRef<HTMLHeadingElement>(null);
+
+    if (!canManage) {
+        return <KeysTabNoAccess app={app} />;
+    }
 
     const active = keys.filter((k) => k.status === 'active');
     const publicKeys = active.filter((k) => !k.is_secret || k.is_identifier);
@@ -560,21 +579,7 @@ function KeysTab({ app, keys }: { app: MoziaApp; keys: AppKey[] }) {
                         title="Public keys and identifiers"
                         description="Safe to ship in browser and mobile apps. Access rules still decide what each request may do."
                     >
-                        <div className="rounded-lg border bg-muted/40 p-4 text-sm">
-                            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                                <span className="font-medium">App ID</span>
-                                <code className="font-mono">{app.id}</code>
-                                <Badge variant="outline">Identifier</Badge>
-                            </div>
-                            <p className="mt-1 text-xs text-muted-foreground">
-                                Pass this number as <code>appId</code> to the
-                                SDKs, for example{' '}
-                                <code className="font-mono break-all">
-                                    mozia.auth.login({app.id}, …)
-                                </code>
-                                .
-                            </p>
-                        </div>
+                        <AppIdBox appId={app.id} />
                         <KeyList
                             keys={publicKeys}
                             empty="No active public keys. Generate one for your browser or mobile app."
@@ -669,6 +674,65 @@ function KeysTab({ app, keys }: { app: MoziaApp; keys: AppKey[] }) {
                 />
             )}
         </div>
+    );
+}
+
+/** The numeric App ID: an identifier, not a credential, so every member sees it. */
+function AppIdBox({ appId }: { appId: number }) {
+    return (
+        <div className="rounded-lg border bg-muted/40 p-4 text-sm">
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                <span className="font-medium">App ID</span>
+                <code className="font-mono">{appId}</code>
+                <Badge variant="outline">Identifier</Badge>
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">
+                Pass this number as <code>appId</code> to the SDKs, for example{' '}
+                <code className="font-mono break-all">
+                    mozia.auth.login({appId}, …)
+                </code>
+                .
+            </p>
+        </div>
+    );
+}
+
+/**
+ * Security & Keys for a member without keys.manage. The server sends no key data
+ * to them and refuses every key action, so nothing here offers one.
+ */
+function KeysTabNoAccess({ app }: { app: MoziaApp }) {
+    return (
+        <Card>
+            <CardHeader>
+                <CardTitle>
+                    <h2 className="flex items-center gap-2">
+                        <Shield className="size-5" aria-hidden />
+                        Application keys
+                    </h2>
+                </CardTitle>
+                <CardDescription>
+                    Public keys identify your app in browsers and mobile apps.
+                    Server keys are secrets for your backend only.
+                </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+                <Alert role="status">
+                    <ShieldAlert aria-hidden />
+                    <AlertTitle className="line-clamp-none">
+                        You don&apos;t have permission to view or manage this
+                        app&apos;s keys.
+                    </AlertTitle>
+                    <AlertDescription>
+                        <p>
+                            Ask an app owner or admin for the keys you need, or
+                            for a role that includes key management.
+                        </p>
+                    </AlertDescription>
+                </Alert>
+                <AppIdBox appId={app.id} />
+            </CardContent>
+        </Card>
     );
 }
 
