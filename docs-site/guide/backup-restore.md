@@ -16,6 +16,11 @@ Core 1.0 backs up the PostgreSQL database and the files on local disks with
 The PostgreSQL client tools (`pg_dump`, `pg_restore`) must be installed on the server, at a
 version no older than the server. Set `MOZIA_PG_BIN_DIR` if they are not on `PATH`.
 
+The Docker image built from the repository's `Dockerfile` includes the **PostgreSQL 16**
+client tools, so the commands below work inside the container against PostgreSQL 16. Against
+a newer server major, `pg_dump` 16 refuses to run: provide client tools of that major and
+point `MOZIA_PG_BIN_DIR` at them.
+
 ## Back up
 
 ```bash
@@ -26,6 +31,10 @@ php artisan up
 BACKUP=$(ls -d /var/backups/mozia/mozia-backup-* | tail -1)   # the one just created
 php artisan mozia:backup-verify "$BACKUP"
 ```
+
+With the Docker image, run each command as the application user, for example
+`docker exec -u www-data mozia-app php artisan mozia:backup /backups`, and write backups to
+a mounted volume: the container's own filesystem does not outlive the container.
 
 - By default `mozia:backup` requires **maintenance mode**, so the database and the files
   describe the same moment. `--online` skips that requirement; files written during the
@@ -96,3 +105,8 @@ Backup and restore were rehearsed on the 1.0.0 release candidate with PostgreSQL
 table contents and files after restore, record ACLs intact over HTTP, and 19 failure cases
 behaving as described above. The same rehearsal passed on PostgreSQL 16 with `pg_dump` and
 `pg_restore` 16.
+
+Inside the Docker image (with its PostgreSQL 16 client tools), backup, verification and
+restore into a second, empty container ran end to end against PostgreSQL 16: identical
+per-table contents, the uploaded file byte-identical over the API, and an administrator able
+to sign in. This was a local acceptance run, not part of the 1.0.0 qualification.

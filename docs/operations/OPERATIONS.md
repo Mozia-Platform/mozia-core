@@ -83,7 +83,8 @@ caveats. Copy verified backups off the host, encrypted. Alert on any non-zero ex
 - Empty storage directories for the `local` and `public` disks.
 - The same or a newer Mozia version: the code must contain every migration in the backup.
 - The **original `APP_KEY`** from the secrets backup.
-- PostgreSQL client tools of the server's major version or newer (`MOZIA_PG_BIN_DIR`).
+- PostgreSQL client tools of the server's major version or newer (`MOZIA_PG_BIN_DIR`). The
+  Docker image includes the PostgreSQL 16 client tools.
 
 ## Database connectivity
 
