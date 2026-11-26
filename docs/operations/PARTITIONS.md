@@ -1,80 +1,81 @@
-# Records partitions: state and design proposal (REL-08)
+# Records partitions
 
 ## What exists
 
 `2026_02_14_000007` made `records` a LIST-partitioned table on `collection_id`, with a
-DEFAULT partition, `records_default`. `PartitionManager` was meant to give each collection
-its own partition (`records_collection_<id>`), from the queued `CreateCollectionPartition`
-listener and `syncPartitions()`.
+DEFAULT partition, `records_default`. Since Core 1.1.0, each **new** collection gets its own
+partition, `records_collection_<id>`, from the queued `CreateCollectionPartition` listener.
 
-**It never succeeds.** `createPartition()` runs
-`CREATE TABLE … PARTITION OF records FOR VALUES IN (?)` with a bound parameter. PostgreSQL
-rejects parameters in DDL (`42P18 could not determine data type of parameter $1`), the
-method catches the exception and logs a warning, and every record stays in
-`records_default`. This was measured in REL-08 on PostgreSQL 18; the log line is
-`Failed to create partition records_collection_N`.
+How a partition is created (`PartitionManager::createPartition()`):
+- The collection id is inlined as an integer:
+  `CREATE TABLE IF NOT EXISTS records_collection_<id> PARTITION OF records FOR VALUES IN (<id>)`.
+- It runs in a transaction on the application's connection with
+  `SET LOCAL lock_timeout = '3s'` and `SET LOCAL statement_timeout = '15s'`.
+- If `records_default` already holds rows for the collection, the partition is **not**
+  created: the rows stay where they are, readable and writable, and the log says
+  `Partition records_collection_<id> not created: records of collection <id> are already in records_default`.
+- Any other failure is logged as `Failed to create partition records_collection_<id>: …`
+  and the queued listener retries it (3 attempts, 10 s apart). A collection without its own
+  partition keeps working from `records_default`.
 
-Consequences today:
-- No empty per-collection partitions accumulate. Deleting a collection removes its rows
-  from `records_default` (REL-07A cascade), and no partition needs cleanup.
-- Partitioning gives no per-collection pruning benefit; queries rely on the
-  `(collection_id, created_at)` and `(app_id, collection_id)` indexes.
-- Backups and restores contain exactly the partitions that exist, normally only
-  `records_default`.
+`php artisan mozia:deployment-check` reports `partitions`:
+- `OK` when every collection has its own partition;
+- `WARN` with the number of collections that do not (exit code stays 0).
 
-## Why "just fix the parameter" is not a REL-08 change
+Before 1.1.0 the statement bound the id as a parameter, which PostgreSQL refuses in DDL
+(`42P18`), so no partition was ever created and every record is in `records_default`.
 
-Making `createPartition()` work changes runtime behaviour and locking:
+## Existing installations
 
-- `CREATE TABLE … PARTITION OF records FOR VALUES IN (n)` must check that `records_default`
-  holds no rows for `n`, and takes a strong lock on `records` while it does. For a new
-  collection the default partition has no such rows, but the scan and the lock still
-  happen on every collection creation, from a queue worker.
-- For an **existing** collection, the rows sit in `records_default`, and creating its
-  partition **fails** until they are moved. That is a data migration per collection.
-- Removing a partition later, after its collection is deleted, needs a lock on `records`:
-  - Measured on PostgreSQL 18: `DROP TABLE records_collection_n` **waits behind any open
-    query on `records`**, and timed out after 2 s against one open read.
-  - `ALTER TABLE … DETACH PARTITION … CONCURRENTLY` **is not available**: PostgreSQL
-    refuses it while a DEFAULT partition exists.
-  - With no contention the drop was instant, and reads and writes on other partitions
-    were unaffected once the lock was granted.
+- Collections created before the upgrade to 1.1.0 keep their records in `records_default`.
+  Core does not move them, and `mozia:deployment-check` reports them as `WARN`.
+- Giving such a collection its own partition is a data migration (create the partition from
+  a copy, then move rows in batches with a lock timeout, in a maintenance window). No
+  command for it exists yet; do not attempt it by hand on a live installation.
 
-## Proposal (for owner review; not implemented)
+## Locking
 
-1. **Decide whether per-collection partitions are wanted at all for 1.0.**
-   - Recommended: no. Remove the dead path (the listener and `syncPartitions()` call)
-     rather than activate it, and document `records` as one partition plus indexes.
-     Revisit with measurements once a deployment has collections large enough to
-     benefit.
-2. If they are wanted:
-   - Fix the DDL with a validated integer literal, not a binding.
-   - Create partitions only for new, empty collections.
-   - Add an operator command that moves an existing collection out of `records_default` in
-     a maintenance window: create the partition from a copy, then move rows in batches,
-     with a lock timeout.
-3. **Cleanup of empty partitions** (only relevant after step 2): a read-only report plus an
-   operator command that, per partition:
-   - runs `SET lock_timeout = '2s'` and drops the empty partition;
-   - retries with backoff, and gives up after N attempts;
-   - never runs from a request or automatically.
+`CREATE TABLE … PARTITION OF records` takes an `ACCESS EXCLUSIVE` lock on `records` and
+scans `records_default` to prove it holds no rows for the new id. While the statement waits
+for the lock, other queries on `records` queue behind it.
 
-   Identify candidates with:
+- Measured in the 1.1.0 qualification (PostgreSQL 16, CI hardware): with another session
+  holding a lock on `records`, creation gave up after about 3 s with `failed`, and a record
+  read queued behind it waited about 3 s. Next to 500,000 rows in `records_default`,
+  creation took about 0.1 s.
+- On a busy installation, creating a collection can therefore pause record traffic for up
+  to the 3 s lock timeout (15 s statement limit). The listener retries instead of waiting
+  longer.
 
-   ```sql
-   SELECT c.relname
-   FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid
-   WHERE i.inhparent = 'records'::regclass
-     AND c.relname ~ '^records_collection_[0-9]+$'
-     AND NOT EXISTS (SELECT 1 FROM collections k
-                     WHERE k.id = substring(c.relname FROM '([0-9]+)$')::bigint)
-     AND NOT EXISTS (SELECT 1 FROM records r
-                     WHERE r.collection_id = substring(c.relname FROM '([0-9]+)$')::bigint);
-   ```
+## Deleting a collection
 
-   Because the lock queues behind running queries and blocks new ones while waiting, the
-   timeout is what keeps a cleanup from stalling the API.
-4. **Backups:** `pg_dump` captures partitions as they are. A restored database has the same
-   partitions; cleanup can run on either side. No change to `mozia:backup` is needed.
+Deleting a collection removes its records (REL-07A cascade). Its now-empty partition table
+is **not** dropped: `DROP TABLE records_collection_<id>` needs the same lock on `records`.
 
-Evidence: `release-readiness-01/evidence/rel08/partitions-pg18.txt`.
+- Measured on PostgreSQL 18: the drop waits behind any open query on `records`, and timed
+  out after 2 s against one open read.
+- `ALTER TABLE … DETACH PARTITION … CONCURRENTLY` is not available: PostgreSQL refuses it
+  while a DEFAULT partition exists.
+- With no contention the drop is instant, and other partitions are unaffected once the
+  lock is granted.
+
+Empty partitions are harmless. A cleanup would be an operator command (not implemented)
+that drops one empty partition at a time with `SET lock_timeout = '2s'`, retries with
+backoff, and never runs from a request or automatically. Candidates:
+
+```sql
+SELECT c.relname
+FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid
+WHERE i.inhparent = 'records'::regclass
+  AND c.relname ~ '^records_collection_[0-9]+$'
+  AND NOT EXISTS (SELECT 1 FROM collections k
+                  WHERE k.id = substring(c.relname FROM '([0-9]+)$')::bigint)
+  AND NOT EXISTS (SELECT 1 FROM records r
+                  WHERE r.collection_id = substring(c.relname FROM '([0-9]+)$')::bigint);
+```
+
+## Backups
+
+`pg_dump` captures the partitions as they are, and `mozia:restore` recreates them. The 1.1.0
+qualification restored a database with per-collection partitions and compared every table
+and partition.

@@ -16,9 +16,10 @@ are listed under [Supported features](/guide/features#excluded-from-core-1-0).
 
 ## Data and queries
 
-- **Records live in a single table partition.** Core does not create per-collection
-  partitions, and you should not create them by hand: removing one later needs a lock on
-  the whole records table.
+- **Per-collection partitions are for new collections only.** Collections created before
+  1.1.0 keep their records in the default partition, and Core does not move them. Creating
+  a collection briefly locks the records table (at most a few seconds), and deleting one
+  leaves its empty partition in place. Do not create or drop partitions by hand.
 - **Collation pinning** (contract clause C5.3) is not implemented.
 - **`$regex`** uses PostgreSQL's dialect, at most 256 characters, no backreferences, and a
   2-second limit per query.

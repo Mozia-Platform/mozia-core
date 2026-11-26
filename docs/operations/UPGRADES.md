@@ -60,8 +60,10 @@ cleanup and old request logs: [API_KEYS_MIGRATION.md](API_KEYS_MIGRATION.md).
 
 ### Partitioning
 
-`records` is LIST-partitioned by collection. In 1.0 every record is in `records_default`:
-per-collection partitions are not created (see [PARTITIONS.md](PARTITIONS.md)). No
+`records` is LIST-partitioned by collection. Up to 1.0 every record is in
+`records_default`. From 1.1.0, collections created after the upgrade get their own
+partition; existing collections stay in `records_default` and keep working, and
+`mozia:deployment-check` reports them as `WARN` (see [PARTITIONS.md](PARTITIONS.md)). No
 partition maintenance is needed for an upgrade.
 
 ## Restoring an older backup into newer code

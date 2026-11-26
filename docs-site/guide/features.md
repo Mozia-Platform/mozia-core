@@ -34,7 +34,7 @@ the API and still be excluded here; this page, not the route table, is the contr
 | Cloud Code (functions, hooks) | Creating, activating or invoking answers `503 CLOUD_CODE_DISABLED`. Listing, deleting and deactivating still work. |
 | Payments (Stripe plugin) | Off unless `MOZIA_PAYMENTS_ENABLED=true`. Not supported in 1.0 even when enabled. |
 | Billing, quotas, hosted mode | Not part of Core; inert unless a hosted deployment enables them |
-| Automatic per-collection partitioning | Records use one table partition; see [Known limitations](/guide/limitations) |
+| Moving existing records into per-collection partitions | Collections created before 1.1.0 keep their records in the default partition; see [Operations](/guide/operations#partitioning) |
 | Adding another dashboard account to an app (team membership) | Not available; an app is operated by its owner and platform administrators |
 | MySQL, MariaDB, SQLite | Not supported in production ([Compatibility](/guide/compatibility)) |
 | Upgrades from pre-1.0 builds | Possible but not certified ([Operations](/guide/operations#upgrades)) |
