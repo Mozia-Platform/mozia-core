@@ -1,49 +1,123 @@
-.git
+# The build context is whatever directory `docker build` is pointed at -- usually a
+# developer's working tree, not a clean checkout. The builder's `COPY . .` takes everything
+# this file lets through, and the runtime stage copies the builder's /app wholesale, so a
+# path missing from this list can end up in the shipped image.
+#
+# What the build needs, and therefore must NOT be listed here:
+#   composer.json, composer.lock, artisan, app/, bootstrap/app.php, bootstrap/providers.php,
+#   config/, database/, Modules/, modules_statuses.json, plugins/ (autoloaded), public/
+#   (sources), resources/, routes/, package.json, package-lock.json, vite.config.ts,
+#   vite-module-loader.js, tsconfig.json (frontend stage), docker/ (php, nginx and
+#   supervisor configs; the staging compose file runs docker/entrypoints/ from the image),
+#   and the storage/ and bootstrap/cache/ skeleton (.gitignore placeholders only).
+#
+# Patterns starting with `**/` apply at any depth; the others only at the context root.
+# The Dockerfile re-checks the final image for the sensitive patterns below.
+
+# Build definition: still read by `docker build`, but not copied by `COPY . .`, so an edit
+# to the Dockerfile no longer invalidates the builder's dependency and asset layers.
+Dockerfile
+.dockerignore
+
+# Version control and CI metadata.
+**/.git
 .github
+.circleci
 
 # Local assistant configuration and planning notes must never reach an image layer,
 # even when a developer still has them in their working tree.
-.claude
+**/.claude
 boost.json
 .mcp.json
 .cursor
-.aider
+.aider*
 .windsurf
 CLAUDE.md
 AGENTS.md
 GEMINI.md
+
+# Editors and OS files.
 .idea
 .vscode
 .zed
 .fleet
 .nova
-.phpunit.cache
-.phpunit.result.cache
 .docker
-.DS_Store
+**/.DS_Store
 
-node_modules
-vendor
+# Secrets and credentials, at any depth. Configuration reaches the container as
+# environment variables; neither the build nor the runtime reads a dotenv file from the
+# image, so the committed *.example templates are excluded as well.
+**/.env
+**/.env.*
+**/.envrc
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*.jks
+**/*.keystore
+**/id_rsa*
+**/id_dsa*
+**/id_ecdsa*
+**/id_ed25519*
+**/auth.json
+**/.pgpass
+**/.netrc
+# npm and yarn client config can carry registry tokens. The committed root .npmrc only
+# holds a pnpm option (public-hoist-pattern) that `npm ci` ignores.
+**/.npmrc
+**/.yarnrc
+**/.yarnrc.yml
+
+# Backups and database dumps (mozia:backup output, pg_dump files, archives).
+**/mozia-backup-*
+**/*.dump
+**/*.sql
+**/*.sql.gz
+**/*.tar.gz
+**/*.tgz
+
+# Runtime state of a local installation: uploaded files, logs, sessions, caches, backups,
+# E2E fixtures, OAuth keys, the restore marker. Only the .gitignore placeholders that keep
+# the directory skeleton are let through; the Dockerfile creates the rest.
+storage/**
+!storage/**/.gitignore
+
+# Framework caches written by a local `composer install`, `config:cache`, `route:cache` or
+# `event:cache`. A config.php from a developer machine holds that machine's APP_KEY and
+# database password. The builder regenerates packages.php, services.php and modules.php.
+bootstrap/cache/*
+!bootstrap/cache/.gitignore
+bootstrap/ssr
+
+# Dependencies and build output. vendor/ and the asset build are produced inside the
+# image; node_modules never belongs in it, at any depth.
+**/node_modules
+/vendor
 public/build
 public/hot
 public/storage
-bootstrap/ssr
 
-storage/logs
-storage/framework/cache
-storage/framework/sessions
-storage/framework/testing
-storage/framework/views
-storage/app/staging-backups
-storage/pail
-
-.env
-.env.*
-!.env.example
-!.env.production.example
-!.env.staging.example
-
+# Documentation. Nothing at runtime reads docs/ or docs-site/ (VitePress, with its own
+# node_modules, .vitepress/dist and .vitepress/cache).
 docs
-coverage
-npm-debug.log
-yarn-error.log
+docs-site
+
+# Tests, test configuration and test artifacts. Not autoloaded in a --no-dev build.
+tests
+phpunit*.xml
+playwright.config.ts
+**/playwright-report
+**/test-results
+**/blob-report
+**/coverage
+**/.phpunit.cache
+**/.phpunit.result.cache
+
+# Logs and local reports.
+**/*.log
+**/MOZIA_*.md
+**/*_RESULT*.md
+**/*_AUDIT*.md
+**/*_SUMMARY*.md

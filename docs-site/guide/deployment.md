@@ -23,6 +23,11 @@ runtime image carries no Node toolchain and no development dependencies. It runs
 php-fpm, one queue worker for `default` and one for `realtime`, and the scheduler, and it
 ships the PHP and nginx upload limits described under [Files](/guide/files#size-limit).
 
+You can build from a working checkout. `.dockerignore` keeps `.env` files, keys,
+`storage/` contents, `bootstrap/cache` files, `node_modules`, docs and tests out of the
+build, and the build fails if any of them reach the runtime image. The image holds no
+`.env` or `.env.example`, so pass configuration as environment variables.
+
 The Quick Start walks through it end to end: [Quick Start](/guide/quick-start).
 
 ## Without Docker
