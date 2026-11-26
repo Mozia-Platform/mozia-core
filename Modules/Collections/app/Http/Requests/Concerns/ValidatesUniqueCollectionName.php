@@ -12,11 +12,10 @@ use Modules\Collections\app\Models\Collection;
  * rule compares exactly as that constraint does: case-sensitive, so "Notes" and "notes"
  * are two collections. A race this rule loses is caught in CollectionService.
  *
- * Applied only for a caller allowed to change the app's collections. A form request
- * validates before the controller authorizes, and an app user -- anyone can sign up --
- * reaches these routes. Answering them "already exists" would reveal the names of
- * server-only collections that listing hides from them; they get the controller's 403
- * instead, whatever the name.
+ * Applied only for a caller allowed to change the app's collections. Answering anyone
+ * else "already exists" would reveal the names of server-only collections that listing
+ * hides from them. AuthorizesCollectionWrite already refuses such a caller before
+ * validation; the check here stays so the rule cannot disclose on its own.
  */
 trait ValidatesUniqueCollectionName
 {
