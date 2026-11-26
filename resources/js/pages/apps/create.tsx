@@ -56,9 +56,11 @@ function buildSnippet(
         typeof window !== 'undefined'
             ? window.location.origin
             : 'https://your-server.com';
-    const collectionLine = collection
-        ? `const COLLECTION_ID = ${collection.id}; // "${collection.name}"`
-        : "const COLLECTION_ID = 1; // replace with your collection's id (Collections page)";
+    // Comments sit on their own line so every line fits the code block at
+    // desktop and tablet widths; narrower screens scroll inside the block.
+    const collectionLines = collection
+        ? `// The "${collection.name}" collection.\nconst COLLECTION_ID = ${collection.id};`
+        : "// Your collection's id, from the Collections page.\nconst COLLECTION_ID = 1;";
 
     return `import { Mozia } from '@mozia/js';
 
@@ -69,7 +71,7 @@ const mozia = new Mozia({
 });
 
 const APP_ID = ${appId};
-${collectionLine}
+${collectionLines}
 
 const { data } = await mozia.auth.login(APP_ID, {
   email: 'user@example.com',
@@ -77,9 +79,11 @@ const { data } = await mozia.auth.login(APP_ID, {
 });
 const client = mozia.withSession(data.session_token);
 
-const { data: records } = await client.records.query(APP_ID, COLLECTION_ID, {
-  limit: 10,
-});
+const { data: records } = await client.records.query(
+  APP_ID,
+  COLLECTION_ID,
+  { limit: 10 },
+);
 `;
 }
 
