@@ -31,6 +31,9 @@ class UpdateCollectionRequest extends FormRequest
                 ...$this->uniqueCollectionNameRules($collection instanceof Collection ? $collection : null),
             ],
             'schema' => ['nullable', 'array'],
+            // validated() keeps only keys with a rule, so without this the flag that
+            // RecordSchemaValidator honours was dropped. Absent still means not strict.
+            'schema.strict' => ['nullable', 'boolean'],
             'schema.fields' => ['nullable', 'array'],
             'schema.fields.*.name' => ['required_with:schema.fields', 'string'],
             'schema.fields.*.type' => ['required_with:schema.fields', 'string'],
