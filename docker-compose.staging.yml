@@ -35,6 +35,9 @@ services:
 
   worker-default:
     <<: *app-base
+    # As in docker/supervisor.conf: workers and the scheduler run as www-data, the php-fpm
+    # user, so a log file they create stays writable by web requests.
+    user: www-data
     command: ["/bin/sh", "/var/www/html/docker/entrypoints/staging-worker.sh", "default"]
     depends_on:
       postgres:
@@ -50,6 +53,7 @@ services:
 
   worker-realtime:
     <<: *app-base
+    user: www-data
     command: ["/bin/sh", "/var/www/html/docker/entrypoints/staging-worker.sh", "${REALTIME_QUEUE:-realtime}"]
     depends_on:
       postgres:
@@ -67,6 +71,7 @@ services:
 
   scheduler:
     <<: *app-base
+    user: www-data
     command: ["/bin/sh", "/var/www/html/docker/entrypoints/staging-scheduler.sh"]
     depends_on:
       postgres:
