@@ -19,6 +19,7 @@ disagrees with its `package\.json` on version	the JS 0.3.0 and CLI 0.2.0 lockfil
 (released|licensed) under (the )?MIT|MIT [Ll]icen[cs]e	Mozia is Apache-2.0
 PostgreSQL 18 (is )?required	PostgreSQL 16 is the Core 1.0 target
 PUT /api/apps/\{app\}/functions([^/]|$)	the function update route is PUT /api/apps/{app}/functions/{name}
+the CLI, Flutter, iOS and Android SDKs are not published	mozia-cli 0.1.0 is on npm; only CLI 0.2.0 is unpublished
 RULES
 )
 
