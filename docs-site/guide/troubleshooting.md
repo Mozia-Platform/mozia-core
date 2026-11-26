@@ -14,7 +14,7 @@ address.
 Check what the app resolved:
 
 ```bash
-docker exec mozia-app php artisan mozia:deployment-check
+docker exec -u www-data mozia-app php artisan mozia:deployment-check
 ```
 
 `database` reports `OK` with the engine when the connection works.

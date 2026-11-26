@@ -1,201 +1,194 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs-site/public/brand/mozia-wordmark-panel.png">
-    <img src="docs-site/public/brand/mozia-wordmark.png" alt="Mozia" width="360">
+    <img src="docs-site/public/brand/mozia-wordmark.png" alt="Mozia" width="320">
   </picture>
 </p>
 
+<h1 align="center">Mozia Core</h1>
+
 <p align="center">
-  <strong>Your Backend. Your Database. Your Hosting.</strong>
+  <strong>Your Backend. Your Database. Your Hosting.</strong><br>
+  A self-hosted Mobile Backend as a Service on PostgreSQL.
 </p>
 
 <p align="center">
-  Build freely. Deploy on your terms.<br />
-  An open-source, self-hosted Backend-as-a-Service.
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-0157FB" alt="License: Apache-2.0"></a>
+  <img src="https://img.shields.io/badge/PHP-%E2%89%A58.2-051A47" alt="PHP 8.2 or newer">
+  <img src="https://img.shields.io/badge/PostgreSQL-16-051A47" alt="PostgreSQL 16">
 </p>
 
 <p align="center">
-  Apps · Collections · Typed records · App users · API keys · File storage
-</p>
-
-<p align="center">
-  <a href="docs-site/">📚 Documentation</a> ·
   <a href="#quick-start">Quick Start</a> ·
   <a href="#features">Features</a> ·
+  <a href="docs-site/guide/quick-start.md">Documentation</a> ·
+  <a href="#sdks-and-cli">SDKs and CLI</a> ·
   <a href="#license">License</a>
 </p>
 
-<p align="center">
-  Inspired by Parse, Firebase, Supabase & Appwrite
-</p>
+Mozia Core gives your mobile and web apps a ready-made backend — apps, typed collections,
+app users, access rules, files and keys — that runs on **your** servers, against **your**
+PostgreSQL database. There is no hosted service between your users and their data.
 
----
+> **Mozia Core 1.1.0.** See [Release status](docs-site/guide/compatibility.md#release-status)
+> for what changed since 1.0.0, and [Supported features](docs-site/guide/features.md) for
+> exactly what is included.
 
-> Status: Mozia Core **1.0.0**, the first stable release. It is self-hostable; [Supported features](docs-site/guide/features.md) lists what it includes and excludes.
+## Features
+
+| Area | What you get |
+| --- | --- |
+| **Apps** | Multiple apps per installation, each with its own users, data, keys and settings |
+| **Data** | Collections with typed fields and schema validation (`schema.strict` rejects undeclared fields), JSON records, version history |
+| **Queries** | Filters, typed equality, null semantics, ordering, offset and cursor pagination, bounded `$regex` |
+| **Access control** | Closed by default: collection grants, record ACLs, field-level hiding, roles |
+| **App users** | Signup, login, sessions, password reset, email verification, sign out everywhere |
+| **Keys** | Typed app keys, stored as hashes and shown once; rotation and revocation; `keys.manage` permission |
+| **Files** | Upload, download and delete, up to 50 MiB per file, on local disk or S3-compatible storage |
+| **Dashboard** | Manage apps, collections, records, users, keys and sessions; first administrator created from the CLI |
+| **Operations** | Backup and restore, `mozia:deployment-check`, retention commands, per-collection partitions of `records` |
+
+**Beta:** [Realtime](docs-site/guide/realtime.md) (best effort, at most once; needs a
+Pusher-protocol server such as Laravel Reverb) and search (substring match, not full-text).
+
+**Not included:** push delivery (`501 PUSH_UNAVAILABLE`), Cloud Code (`503
+CLOUD_CODE_DISABLED`), payments and billing, team membership on an app, and MySQL,
+MariaDB or SQLite in production. **Mozia Cloud**, a hosted service, is coming soon and is
+not available. Details: [Supported features](docs-site/guide/features.md).
 
 ## Quick Start
 
-There are two different things people mean by "install Mozia". They need different
-instructions, so they are kept apart here.
-
-### Run a release
-
-Use this to run Mozia as software. Full guide:
-**[docs/GETTING_STARTED.md](docs/GETTING_STARTED.md)** — it covers PostgreSQL 16, Redis,
-object storage, `APP_KEY`, migrations, bucket provisioning, your first app and API key,
-and a JavaScript client. Sections 8–15 (deployment check to file upload) ran unchanged in
-the manual CircleCI gate G6 of the Core 1.0.0 qualification, on PHP 8.2 and 8.4 against PostgreSQL 16;
-no CI job runs the Docker steps (2–7) or the JavaScript client (16).
-
-**There is no published Mozia image.** Nothing exists on Docker Hub or GHCR, so the
-image is built from source:
+You need Docker and git. There is **no published image** (nothing on Docker Hub or GHCR),
+so you build it from source; PHP, Composer and Node run inside the build.
 
 ```bash
-git clone https://github.com/Mozia-Platform/mozia-core.git && cd mozia-core
+git clone --branch v1.1.0 https://github.com/Mozia-Platform/mozia-core.git
+cd mozia-core
 docker build --file Dockerfile --tag mozia-core:local .
 ```
 
-Only Docker and git are needed; PHP, Composer and Node are used inside the build.
-Then follow [the guide](docs/GETTING_STARTED.md) from step 3.
-
-### Work on Mozia itself
-
-Use this to develop Mozia. It runs the application from your working tree with Laravel
-Sail, and it is **not** how a release is deployed.
-
-**Requirements:** Docker, plus PHP 8.2+, Composer, Node.js and npm on the host —
-`composer install` runs before the containers exist, and the Dashboard assets are built on
-the host.
+Start PostgreSQL 16 and the app:
 
 ```bash
-git clone https://github.com/Mozia-Platform/mozia-core.git
-cd mozia-core
+docker network create mozia-net
+docker run -d --name mozia-pg --network mozia-net \
+  -e POSTGRES_DB=mozia -e POSTGRES_USER=mozia -e POSTGRES_PASSWORD=change-me-postgres \
+  postgres:16-alpine
+
+export APP_KEY="base64:$(openssl rand -base64 32)"   # store it in your secrets backup now
+
+docker run -d --name mozia-app --network mozia-net -p 127.0.0.1:8080:80 \
+  -e APP_ENV=production -e APP_DEBUG=false \
+  -e "APP_KEY=${APP_KEY}" -e APP_URL=http://127.0.0.1:8080 \
+  -e DB_CONNECTION=pgsql -e DB_HOST=mozia-pg -e DB_PORT=5432 \
+  -e DB_DATABASE=mozia -e DB_USERNAME=mozia -e DB_PASSWORD=change-me-postgres \
+  -e CACHE_STORE=file -e SESSION_DRIVER=file -e QUEUE_CONNECTION=sync \
+  -e BROADCAST_CONNECTION=log -e FILESYSTEM_DISK=local \
+  mozia-core:local
+```
+
+Migrate, then create the first administrator. Run `artisan` as `www-data`, the user the app
+runs as, so the files it writes stay writable by the app:
+
+```bash
+docker exec -u www-data mozia-app php artisan migrate --force
+
+export ADMIN_EMAIL="you@your-domain.com"
+export ADMIN_PASSWORD="Choose-A-Long-One-$(openssl rand -hex 6)!"
+printf '%s\n' "$ADMIN_PASSWORD" | docker exec -i -u www-data mozia-app \
+  php artisan mozia:bootstrap-admin --name="Your Name" --email="$ADMIN_EMAIL" --password-stdin
+```
+
+Sign in at **http://127.0.0.1:8080/login** and create your first app. Its keys are shown
+**once**: copy the public client key for your app, and the server key (if you create one)
+for your backend only.
+
+From there, the [Quick Start guide](docs-site/guide/quick-start.md) walks through
+collections, records, app users, access rules, files and the deployment check. Running it
+for real: [Deployment](docs-site/guide/deployment.md),
+[Operations](docs-site/guide/operations.md) and
+[Backup and restore](docs-site/guide/backup-restore.md).
+
+## SDKs and CLI
+
+| Client | Package | Availability |
+| --- | --- | --- |
+| JavaScript / TypeScript | `@mozia/js` | **0.3.0 on npm** |
+| React Native | `@mozia/react-native` | **0.2.0 on npm** |
+| CLI | `mozia-cli` | npm has the older **0.1.0**; 0.2.0 (one-time keys, `keys`, `collections permissions`) is pending |
+| Flutter, iOS, Android | — | Not published yet |
+| Any HTTP client | REST API | [API reference](docs-site/api/index.md) |
+
+See [SDK status](docs-site/sdks/index.md) before installing.
+
+## Documentation
+
+The documentation ships in this repository: [`docs-site/`](docs-site/) is the developer
+guide (VitePress) and [`docs/`](docs/) holds the installation and operations references.
+
+| Start here | Reference | Operate |
+| --- | --- | --- |
+| [Quick Start](docs-site/guide/quick-start.md) | [API reference](docs-site/api/index.md) | [Deployment](docs-site/guide/deployment.md) |
+| [Core concepts](docs-site/guide/concepts.md) | [Authentication](docs-site/guide/authentication.md) | [Operations](docs-site/guide/operations.md) |
+| [Example app](docs-site/guide/example-app.md) | [Data and queries](docs-site/guide/data.md) | [Backup and restore](docs-site/guide/backup-restore.md) |
+| [Supported features](docs-site/guide/features.md) | [Query semantics](docs/operations/QUERY_SEMANTICS_CONTRACT.md) | [Upgrades](docs/operations/UPGRADES.md) |
+| [Known limitations](docs-site/guide/limitations.md) | [Security](docs-site/guide/security.md) | [Troubleshooting](docs-site/guide/troubleshooting.md) |
+
+## Compatibility
+
+| Component | Supported |
+| --- | --- |
+| Database | **PostgreSQL 16**, the only supported engine ([Compatibility](docs-site/guide/compatibility.md)) |
+| PHP | 8.2 or newer; tested on 8.2 and 8.4. The Docker image ships 8.3 |
+| Framework | Laravel 12 (locked at 12.71.0) |
+| Build | Node.js and npm for the Dashboard assets (CI uses Node.js 22); the Docker build brings its own |
+| Queue and realtime | Optional: Redis and a queue worker; realtime needs a Pusher-protocol server such as Laravel Reverb |
+| Storage | Local disk, or S3-compatible object storage |
+
+**Upgrading from 1.0.0?** Read [Upgrades](docs/operations/UPGRADES.md) and the
+[API keys migration](docs/operations/API_KEYS_MIGRATION.md) first: keys issued by 1.0.x
+keep working, and backups taken before the upgrade can contain their values.
+
+## Security
+
+- App keys are stored as hashes and shown once. Lost a value? Rotate the key.
+- Only the public client key belongs in a browser or mobile app. Server, master, webhook and
+  file keys are **server-side only**: anything shipped in an app bundle can be read out of it.
+- Keep `APP_KEY` in your secrets backup, apart from database backups: a restore needs it.
+
+Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md). Hardening
+guidance: [Security](docs-site/guide/security.md).
+
+## Development
+
+To work on Mozia itself (not to deploy it), run it from your working tree with Laravel
+Sail. You need Docker, plus PHP 8.2+, Composer, Node.js and npm on the host.
+
+```bash
 cp .env.example .env
 composer install
 ./vendor/bin/sail up -d
 ./vendor/bin/sail artisan key:generate
 ./vendor/bin/sail artisan migrate
 npm install && npm run build
-./vendor/bin/sail artisan queue:work
-```
-
-Create the first account from the shell, then sign in at **http://localhost/login**:
-
-```bash
 ./vendor/bin/sail artisan mozia:bootstrap-admin --name="Your Name" --email=you@your-domain.dev
 ```
 
-Public registration is off by default; see [docs/operations/INSTALL.md](docs/operations/INSTALL.md).
-
-### The CLI
+Tests and checks:
 
 ```bash
-npm install -g mozia-cli
+./vendor/bin/sail test        # PHP test suite (PostgreSQL); build the assets first
+./vendor/bin/pint --test      # PHP code style
+npm run types && npm run format:check   # TypeScript and Prettier
 ```
 
-installs **0.1.0**, the only published version. The current source is 0.2.0 and is not
-published, and the CLI has no automated runtime verification against a server. Everything
-it does can be done through the REST API shown in
-[the guide](docs/GETTING_STARTED.md).
-
-<details>
-<summary>Install without Docker</summary>
-
-Requires PHP 8.2+, Node.js, PostgreSQL 16, Redis. Create `.env` first (`key:generate`
-writes into it), then set `DB_HOST=127.0.0.1`, `REDIS_HOST=127.0.0.1` and the `DB_*`
-credentials in it.
-
-```bash
-cp .env.example .env
-composer install && php artisan key:generate && php artisan migrate
-npm install && npm run build
-php artisan serve
-php artisan queue:work
-```
-
-</details>
-
----
-
-## Features
-
-What Core 1.0 serves, conditionally serves, and refuses is in
-[docs/operations/FEATURE_AVAILABILITY.md](docs/operations/FEATURE_AVAILABILITY.md).
-
-| Area | Capabilities |
-|------|--------------|
-| **Data** | Collections, JSON documents, schema validation, indexing, cursor pagination, version history |
-| **Queries** | Parse-style: `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$regex`, `$exists`, `$or`, `$and`, nested fields |
-| **Auth** | App-scoped users, sessions, RBAC, record ACL, field permissions, API keys |
-| **Realtime** | *Conditional.* Subscription registry, query matching, and broadcast hooks; websocket delivery requires a compatible broadcaster |
-| **Cloud Code** | *Disabled in Core 1.0* (503 `CLOUD_CODE_DISABLED`): no isolated runtime yet. Existing hooks fail their collection's writes closed |
-| **Storage** | File uploads, metadata, S3 / local |
-| **Push** | *Disabled in Core 1.0* (501 `PUSH_UNAVAILABLE`). Device installations are stored |
-| **DevTools** | *Opt-in* (`MOZIA_DEVTOOLS_ENABLED`). Query Playground · Query Analyzer · Realtime Tester · Event Inspector · API Debugger · Time Travel · Subscription Visualizer · Event Logs |
-
----
-
-## API Example
-
-```http
-GET /api/apps/{app}/collections/posts/records?where={"likes":{"$gt":100}}&order=-createdAt&limit=20
-```
-
----
-
-## Stack
-
-Laravel · React · Inertia.js · PostgreSQL · Redis · Queue Workers
-
-**PostgreSQL 16 is the only supported engine**: the Core 1.0 target, and the engine Core 1.0.0 was qualified on. That is not a certification; see [Compatibility](docs-site/guide/compatibility.md) for what was qualified. A GitHub Actions workflow (`db-compat-02`) runs the record-query regression suite on MySQL 8.4 and MariaDB 10.11 and 11.4 so that a divergence in query semantics is caught rather than discovered later. It last passed on 2026-11-06, before the 1.0.0 release candidate, and was not part of the 1.0.0 qualification. That is regression coverage, not production support. [docs/operations/QUERY_SEMANTICS_CONTRACT.md](docs/operations/QUERY_SEMANTICS_CONTRACT.md) records which clauses are implemented and enforced on every engine and which remain proposals.
-
----
-
-## Documentation
-
-The documentation ships in this repository.
-**[docs-site/](docs-site/)** is the developer guide's source (VitePress), and
-**[docs/](docs/)** holds the installation and operations references. The docs site's own
-build is not part of CI or of release qualification: its lockfile does not install with a
-strict `npm ci`, and its toolchain (VitePress 1.6.4, Vite 5) carries Vite advisories that
-have no fix in a VitePress 1.x release.
-
-- [Quick Start](docs-site/guide/quick-start.md) · [Getting Started](docs/GETTING_STARTED.md)
-- [API Reference](docs-site/api/index.md)
-- [Query semantics](docs/operations/QUERY_SEMANTICS_CONTRACT.md)
-- [Authentication](docs-site/guide/authentication.md)
-
----
-
-## Testing
-
-```bash
-# With Sail (Docker)
-./vendor/bin/sail test
-
-# Without Docker — the PostgreSQL `testing` database must exist, and the suite renders
-# Dashboard pages, so the Vite assets must be built first:
-createdb testing  # or: psql -c "CREATE DATABASE testing;"
-npm run build
-php artisan test
-```
-
----
-
-## Contributing
-
-1. Fork → create feature branch → make changes → run tests → open PR
-
-## Security
-
-Report vulnerabilities to **contact@imokhles.com**
+Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) and the
+[Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## License
 
-Mozia Platform is the project name, created and owned by **Mokhlas Hussein**.
+Mozia Core is licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for
+the project's attribution notice. Third-party components keep their own licences.
 
-Copyright © 2026 Mokhlas Hussein.
-
-Mozia Core is licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE) for the full text and [NOTICE](NOTICE) for the project's attribution notice.
-
-Third-party components retain their own copyright notices and licences.
+Mozia Platform is created and maintained by **Mokhlas Hussein**
+([@iMokhles](https://github.com/iMokhles)) · [contact@imokhles.com](mailto:contact@imokhles.com).
