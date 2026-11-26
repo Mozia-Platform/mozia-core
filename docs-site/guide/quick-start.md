@@ -111,7 +111,7 @@ printf '%s\n' "$ADMIN_PASSWORD" | docker exec -i mozia-app php artisan mozia:boo
 Sign in at **http://127.0.0.1:8080/login**. This account administers the platform; it is
 **not** an app user.
 
-![The Mozia dashboard after signing in, showing the platform navigation and the apps section](/images/dashboard-home.png)
+![The Mozia dashboard right after the first sign-in: a welcome heading, an empty Your apps section that prompts you to create your first app, and Create app buttons](/images/dashboard-home.png)
 
 Create an app. Under **Keys**, tick **Also create a server key (secret, for your backend
 only)**: step 8 uses it. The **App created** screen then shows two keys, each **once**:
@@ -124,7 +124,7 @@ only)**: step 8 uses it. The **App created** screen then shows two keys, each **
 Copy each value, then choose **I've stored this key**. **Open App** shows the app's
 overview, which collects everything it owns — collections, files, app users, keys:
 
-![App overview for a demo app, with cards for Collections, Files, Realtime, App Users and Settings](/images/app-overview.png)
+![Overview of a new app, Demo App, with no collections yet: cards for Overview, Collections, Files, Monitoring, Realtime, App users, Query playground, Analytics and Settings, and a REST quick-start snippet](/images/app-overview.png)
 
 Note the app's numeric id from the URL (`/apps/APP_ID`):
 
@@ -181,7 +181,7 @@ curl -fsS -H "X-Mozia-App-Key: ${REST_KEY}" \
 
 A collection is a named schema; each field has a name, a type and whether it is required:
 
-![Collection schema view listing the title, body, done and priority fields with their types](/images/collection-schema.png)
+![Schema of the posts collection: title (string, required), views (number) and published (boolean)](/images/collection-schema.png)
 
 ## 9. Create an app user
 
@@ -240,7 +240,7 @@ curl -fsS -H "X-Mozia-App-Key: ${CLIENT_KEY}" -H "X-Mozia-Session-Token: ${SESSI
 A record an app user creates without an explicit `acl` is **owner-scoped**: only its
 creator reads it back. `Restricted` in the dashboard's ACL column means exactly that:
 
-![Records table listing three note records with their fields and a Restricted ACL badge on each](/images/records-table.png)
+![Records table for the posts collection: the app user's record Mine marked Restricted, and the server-created record Hello Mozia marked Public](/images/quickstart-records.png)
 
 `Accept: application/json` is not optional: without it a validation failure comes back as
 a redirect instead of a `422` with the reason. Public keys can be granted **read** only;
