@@ -33,7 +33,7 @@ API on infrastructure you control. No hosted service is required, and none is as
 The dashboard that ships with Core: apps, collections, records and keys, with the record
 ACL shown on every row.
 
-![The Mozia dashboard showing a notes collection with three records, their fields, and a Restricted ACL badge on each row](/images/records-table.png)
+![The Mozia dashboard's records page for the notes collection of a demo app: three records with their body, done, priority and title fields, each marked with a Restricted ACL badge](/images/records-table.png)
 
 ## Build with your stack
 
