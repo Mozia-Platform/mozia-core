@@ -1501,13 +1501,13 @@ function SessionsTab({
                             {sessions.map((session) => (
                                 <div
                                     key={session.id}
-                                    className="flex items-center justify-between rounded-lg border p-4"
+                                    className="flex flex-col gap-3 rounded-lg border p-4 sm:flex-row sm:items-center sm:justify-between"
                                 >
-                                    <div className="flex items-center gap-4">
-                                        <div className="flex size-10 items-center justify-center rounded-lg bg-muted">
+                                    <div className="flex min-w-0 items-center gap-4">
+                                        <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
                                             <Monitor className="size-5 text-muted-foreground" />
                                         </div>
-                                        <div>
+                                        <div className="min-w-0 [overflow-wrap:anywhere]">
                                             <p className="text-sm font-medium">
                                                 {sessionUserName(session)}
                                             </p>
@@ -1530,7 +1530,7 @@ function SessionsTab({
                                             </p>
                                         </div>
                                     </div>
-                                    <div className="flex items-center gap-2">
+                                    <div className="flex shrink-0 flex-wrap items-center gap-2 pl-14 sm:pl-0">
                                         {session.is_active ? (
                                             <Badge
                                                 variant="outline"
@@ -1601,21 +1601,21 @@ function SessionsTab({
                             {installations.map((installation) => (
                                 <div
                                     key={installation.id}
-                                    className="flex items-center justify-between rounded-lg border p-4"
+                                    className="flex flex-col gap-3 rounded-lg border p-4 sm:flex-row sm:items-center sm:justify-between"
                                 >
-                                    <div className="flex items-center gap-4">
-                                        <div className="flex size-10 items-center justify-center rounded-lg bg-muted">
+                                    <div className="flex min-w-0 items-center gap-4">
+                                        <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
                                             <Smartphone className="size-5 text-muted-foreground" />
                                         </div>
-                                        <div>
-                                            <p className="flex items-center gap-2 text-sm font-medium">
+                                        <div className="min-w-0 [overflow-wrap:anywhere]">
+                                            <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
                                                 <Badge variant="secondary">
                                                     {installation.device_type.toUpperCase()}
                                                 </Badge>
                                                 {installation.user?.name &&
                                                     `· ${installation.user.name}`}
                                             </p>
-                                            <code className="block max-w-xs truncate font-mono text-xs text-muted-foreground">
+                                            <code className="block max-w-full truncate font-mono text-xs text-muted-foreground sm:max-w-xs">
                                                 {installation.device_token}
                                             </code>
                                             <p className="text-xs text-muted-foreground">
@@ -1632,6 +1632,7 @@ function SessionsTab({
                                         <Button
                                             variant="destructive"
                                             size="sm"
+                                            className="ml-14 self-start sm:ml-0 sm:self-auto"
                                             aria-label={`Remove device (${installation.device_type})`}
                                             onClick={(e) => {
                                                 returnFocusRef.current =
