@@ -151,10 +151,47 @@ RUN set -e; \
     if command -v npm >/dev/null 2>&1; then \
         echo "FAIL: npm leaked into the production runtime" >&2; exit 1; \
     fi; \
-    if [ -d /var/www/html/node_modules ]; then \
-        echo "FAIL: node_modules leaked into the production runtime" >&2; exit 1; \
-    fi; \
     echo "runtime image carries built assets and no JavaScript toolchain"
+
+# Nothing from the build host's working tree beyond the source may reach the image: no
+# dotenv files, keys, registry credentials, dumps or backups, no node_modules at any depth,
+# no storage/ contents, no framework caches, no docs or tests. .dockerignore keeps these out
+# of the build context; this re-checks the FINAL tree, so a .dockerignore regression fails
+# the build instead of shipping a developer's .env or bootstrap/cache/config.php.
+# vendor/ is installed inside the builder by composer, not copied from the host, so it is
+# skipped for the file patterns (a dependency may legitimately ship a CA bundle) but still
+# checked for node_modules. bootstrap/cache may only hold what `package:discover` and the
+# modules package write during the build.
+RUN set -e; \
+    cd /var/www/html; \
+    leaked="$( \
+        find . -path ./vendor -prune -o \( \
+            -name .git -o -name node_modules -o -name .claude \
+            -o -name .env -o -name '.env.*' -o -name .envrc \
+            -o -name '*.pem' -o -name '*.key' -o -name '*.p12' -o -name '*.pfx' \
+            -o -name '*.jks' -o -name '*.keystore' \
+            -o -name 'id_rsa*' -o -name 'id_dsa*' -o -name 'id_ecdsa*' -o -name 'id_ed25519*' \
+            -o -name auth.json -o -name .pgpass -o -name .netrc \
+            -o -name .npmrc -o -name .yarnrc -o -name .yarnrc.yml \
+            -o -name 'mozia-backup-*' -o -name '*.dump' -o -name '*.sql' -o -name '*.sql.gz' \
+            -o -name '*.tar.gz' -o -name '*.tgz' \
+            -o -name 'MOZIA_*.md' -o -name '*_RESULT*.md' \
+        \) -print; \
+        find vendor -name node_modules -prune -print; \
+        find storage -type f ! -name .gitignore -print; \
+        find bootstrap/cache -type f ! -name .gitignore ! -name packages.php \
+            ! -name services.php ! -name modules.php -print; \
+        for path in docs docs-site tests test-results playwright-report blob-report coverage \
+                .phpunit.cache storage/e2e storage/backups bootstrap/ssr public/hot public/storage; do \
+            if [ -e "$path" ] || [ -L "$path" ]; then echo "./$path"; fi; \
+        done \
+    )"; \
+    if [ -n "$leaked" ]; then \
+        echo "FAIL: build-host files leaked into the production runtime:" >&2; \
+        echo "$leaked" >&2; \
+        exit 1; \
+    fi; \
+    echo "runtime image carries no build-host secrets, state, dependencies, docs or tests"
 
 # Permissions are normalized rather than inherited from the build context. A checkout made
 # under umask 077 has 0600 files and 0700 directories; copied as-is, php-fpm (www-data, the
