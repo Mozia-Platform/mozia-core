@@ -82,4 +82,29 @@ class AppSessionController extends Controller
 
         return $this->deletedResponse('Session revoked successfully.');
     }
+
+    /**
+     * Sign an app user out everywhere: revoke every session they hold on this app.
+     *
+     * Same gate as revoking one session (`sessions.revoke`). Each revoked session also
+     * loses its realtime subscriptions (AppSessionService::revokeAllForAppUser). The user
+     * is not disabled: they can sign in again with their credentials.
+     *
+     * POST /api/apps/{app}/app-users/{appUser}/sessions/revoke
+     */
+    public function revokeAllForAppUser(App $app, AppUser $appUser): JsonResponse
+    {
+        $this->authorize('manageSessions', $app);
+
+        if ($appUser->app_id !== $app->id) {
+            return $this->notFoundResponse('App user not found for this app.');
+        }
+
+        $revoked = $this->sessionService->revokeAllForAppUser($app, $appUser);
+
+        return $this->successResponse([
+            'app_user_id' => $appUser->id,
+            'revoked_sessions' => $revoked,
+        ]);
+    }
 }

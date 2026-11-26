@@ -22,6 +22,28 @@ Defaults Core 1.0 ships with, and the checks that stay your responsibility.
 - **Unsupported features refuse.** Push, Cloud Code and Payments answer with explicit codes
   rather than half-working.
 
+## Sessions and keys
+
+- **App keys identify the app.** A public key is built into every client and can be read
+  out of it. Signup and login do not require a key.
+- **App-user sessions are independent bearer credentials.** A valid
+  `X-Mozia-Session-Token` authenticates on its own and carries exactly that user's rights.
+  No key is attached to a session.
+- **Revoking or rotating a key does not sign anyone out.** It stops requests and realtime
+  subscriptions authenticated *by that key*. Sessions keep working.
+- **To cut off a user, revoke their sessions.** Revoked sessions answer `401` at once and
+  lose their realtime subscriptions.
+  - One session: `POST /api/apps/{app}/sessions/{appSession}/revoke`, or
+    **Settings → Sessions & Installations**.
+  - Every session the user holds on the app: **Sign out everywhere** on **App users**, or
+    `POST /api/apps/{app}/app-users/{appUser}/sessions/revoke`, which answers
+    `{"success": true, "data": {"app_user_id": 42, "revoked_sessions": 3}}`.
+
+  Both need the `sessions.revoke` permission (the app owner and the Admin role have it)
+  or a `master_key` in `X-Mozia-Api-Key`.
+- **Signing out does not disable the account.** The user can sign in again with their
+  password. App users belong to one app, so other apps are not affected.
+
 ## CLI tokens
 
 ### Guarantees

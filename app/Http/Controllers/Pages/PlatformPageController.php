@@ -63,6 +63,10 @@ class PlatformPageController extends Controller
         return Inertia::render('apps/users/index', [
             'app' => new AppResource($app),
             'appUsers' => $appUsers,
+            'can' => [
+                // "Sign out everywhere": the same gate as revoking a single session.
+                'revokeSessions' => request()->user()?->can('manageSessions', $app) ?? false,
+            ],
         ]);
     }
 

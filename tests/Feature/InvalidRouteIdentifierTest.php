@@ -21,7 +21,7 @@ use Modules\Collections\app\Models\Collection;
 
 const N2_ID_PARAMETERS = [
     'app', 'collection', 'record', 'file', 'role',
-    'appKey', 'appSession', 'installation', 'hook',
+    'appKey', 'appSession', 'appUser', 'installation', 'hook',
 ];
 
 function n2OwnerWithApp(): array
@@ -56,6 +56,7 @@ dataset('invalid api identifiers', [
     'role' => ['GET', '/api/apps/{app}/roles/admin'],
     'appKey' => ['POST', '/api/apps/{app}/keys/mz_key/revoke'],
     'appSession' => ['POST', '/api/apps/{app}/sessions/current/revoke'],
+    'appUser' => ['POST', '/api/apps/{app}/app-users/ann@example.com/sessions/revoke'],
     'installation' => ['DELETE', '/api/apps/{app}/installations/device-token'],
     'hook' => ['PUT', '/api/apps/{app}/hooks/before-save'],
 ]);

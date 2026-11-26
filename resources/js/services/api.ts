@@ -166,6 +166,26 @@ export const appKeysApi = {
 };
 
 // ---------------------------------------------------------------------------
+// App users
+// ---------------------------------------------------------------------------
+
+export const appUsersApi = {
+    /**
+     * Sign an app user out everywhere: revoke every session they hold on the
+     * app. They can sign in again. Callers render errors inline.
+     */
+    revokeSessions: (appId: number, appUserId: number) =>
+        request<{
+            success: boolean;
+            data: { app_user_id: number; revoked_sessions: number };
+        }>(
+            apiUrl(appId, `/app-users/${appUserId}/sessions/revoke`),
+            { method: 'POST' },
+            false,
+        ),
+};
+
+// ---------------------------------------------------------------------------
 // Collections
 // ---------------------------------------------------------------------------
 

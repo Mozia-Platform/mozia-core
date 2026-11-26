@@ -85,6 +85,8 @@ Route::middleware(['mozia.api-key', 'mozia.scope'])->prefix('apps')->group(funct
     Route::get('/{app}/sessions', [AppSessionController::class, 'index'])->name('api.app-sessions.index');
     Route::post('/{app}/sessions', [AppSessionController::class, 'store'])->name('api.app-sessions.store');
     Route::post('/{app}/sessions/{appSession}/revoke', [AppSessionController::class, 'revoke'])->name('api.app-sessions.revoke');
+    // Sign an app user out everywhere: every session they hold on this app.
+    Route::post('/{app}/app-users/{appUser}/sessions/revoke', [AppSessionController::class, 'revokeAllForAppUser'])->name('api.app-users.sessions.revoke');
 
     // Installations
     Route::get('/{app}/installations', [InstallationController::class, 'index'])->name('api.installations.index');
