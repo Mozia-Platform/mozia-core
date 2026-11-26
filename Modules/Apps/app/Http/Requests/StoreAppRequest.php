@@ -23,14 +23,9 @@ class StoreAppRequest extends FormRequest
                 'string',
                 'max:255',
                 function (string $attribute, mixed $value, \Closure $fail): void {
-                    $slug = \Illuminate\Support\Str::slug((string) $value);
-
-                    $slugExists = App::query()
-                        ->where('slug', $slug)
-                        ->whereNull('deleted_at')
-                        ->exists();
-
-                    if ($slugExists) {
+                    // Only active apps count: a deleted app's name is free again, and
+                    // AppService gives the new app a slug the deleted one does not hold.
+                    if (App::nameTaken((string) $value)) {
                         $fail('An app with this name already exists.');
                     }
                 },
