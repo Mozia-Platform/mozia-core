@@ -1,4 +1,4 @@
-# Deployment modes (PROD-01)
+# Deployment modes
 
 Mozia supports more than one shape of deployment, and they differ in what they can do.
 This records which capabilities each mode serves, how that is verified, and what happens

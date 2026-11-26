@@ -1,4 +1,4 @@
-# ACL Principal Separation (FIX-02D)
+# ACL principal separation
 
 ## What was wrong
 

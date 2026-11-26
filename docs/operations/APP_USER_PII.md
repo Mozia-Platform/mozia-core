@@ -1,4 +1,4 @@
-# App-user personal data (AUTH-04)
+# App-user personal data
 
 ## What was wrong
 

@@ -1,4 +1,4 @@
-# Data retention (REL-07B)
+# Data retention
 
 What Mozia Core stores that grows over time, what may be deleted, and how. **Nothing is
 deleted automatically by default.** Every period below is unset until an operator sets it,
