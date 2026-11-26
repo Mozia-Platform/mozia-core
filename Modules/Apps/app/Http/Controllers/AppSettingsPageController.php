@@ -50,11 +50,14 @@ class AppSettingsPageController extends Controller
             ? AppKeyResource::collection($this->keyService->listForApp($app, 100, 0, true)['items'])
             : AppKeyResource::collection(collect());
 
-        $sessions = $user !== null && $user->can('viewSessions', $app)
+        $canViewSessions = $user !== null && $user->can('viewSessions', $app);
+        $canViewInstallations = $user !== null && $user->can('viewInstallations', $app);
+
+        $sessions = $canViewSessions
             ? AppSessionResource::collection($this->sessionService->listForApp($app, 50)['items'])
             : AppSessionResource::collection(collect());
 
-        $installations = $user !== null && $user->can('viewInstallations', $app)
+        $installations = $canViewInstallations
             ? InstallationResource::collection($this->installationService->listForApp($app, 50)['items'])
             : InstallationResource::collection(collect());
 
@@ -63,10 +66,16 @@ class AppSettingsPageController extends Controller
             'keys' => $keys,
             'sessions' => $sessions,
             'installations' => $installations,
-            // Lets Security & Keys tell "no keys" from "not allowed to see them"; an empty
-            // list alone rendered a "Generate one" prompt that the API then refused (403).
+            // Lets each tab tell "nothing here" from "not allowed to see it"; an empty list
+            // alone rendered "No active sessions" or a "Generate one" prompt, and actions
+            // the API then refused (403). Every flag is the same policy ability the
+            // matching API route authorizes, so the page cannot offer more than the API.
             'can' => [
                 'manageKeys' => $canManageKeys,
+                'viewSessions' => $canViewSessions,
+                'revokeSessions' => $user !== null && $user->can('manageSessions', $app),
+                'viewInstallations' => $canViewInstallations,
+                'deleteInstallations' => $user !== null && $user->can('manageInstallations', $app),
             ],
         ]);
     }
