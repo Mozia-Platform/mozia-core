@@ -1,6 +1,6 @@
 # Security
 
-Defaults Core 1.0 ships with, and the checks that stay your responsibility.
+Defaults Core ships with, and the checks that stay your responsibility.
 
 ## Safe by default
 
@@ -11,6 +11,8 @@ Defaults Core 1.0 ships with, and the checks that stay your responsibility.
 - **Collections closed.** A new collection grants nothing to app users or public keys, and
   a refused request answers `404` so the collection's existence is not disclosed.
 - **Public keys are read-only,** and only where a collection grants public read.
+- **Keys are stored as hashes and shown once.** A new app gets one public key and no
+  secret key unless you ask for one ([App keys](#app-keys)).
 - **CLI login is held to the Dashboard's rules.** An account with two-factor authentication
   must also give a code or a recovery code. CLI tokens expire (`MOZIA_CLI_TOKEN_TTL_DAYS`,
   default 30 days) and are revoked when the password changes or is reset, and when
@@ -21,6 +23,54 @@ Defaults Core 1.0 ships with, and the checks that stay your responsibility.
   time limit. No error response contains SQL.
 - **Unsupported features refuse.** Push, Cloud Code and Payments answer with explicit codes
   rather than half-working.
+
+## App keys
+
+### Public and server-side credentials
+
+| Kind | Types | Where it belongs |
+| --- | --- | --- |
+| **Public** | `client_key`, `javascript_key`, `dotnet_key` | In browsers and mobile apps. Anyone can read it out of the app, so it is not a secret: it identifies the app, and collection grants decide what it may read. It never writes. |
+| **Secret** | `rest_api_key`, `file_key`, `webhook_key`, `master_key` | On your servers only: a secret store or environment variables, never client code. |
+
+`master_key` **bypasses access rules**: it reads every record regardless of record ACL and
+manages keys, roles, settings and sessions. Create one only for a backend that needs it.
+What each type may do is listed under [Keys](/api/keys#types).
+
+### How keys are issued (Core 1.1.0)
+
+- **A new app gets one public key**, the **Default client key**. A secret **Server key**
+  (`rest_api_key`) is created only on request: the Dashboard's **Also create a server
+  key** checkbox, `"with_server_key": true` on `POST /api/apps`, or
+  `mozia apps create --with-server-key`. No `master_key` is ever created automatically.
+- **Values are shown once:** on the Dashboard's **App created** screen, in
+  `data.initial_keys` of `POST /api/apps`, on standard output of `mozia apps create`, and
+  as `raw_key` when a key is generated or rotated.
+- **Only a hash is stored.** There is no reveal button and no endpoint that returns a value
+  later. Listings show a name and a fingerprint (`mz_rest_…9c1e`), never the value.
+- **A lost value is rotated, not recovered.** **Settings → Security & Keys → Rotate** issues
+  a new value once and invalidates the old one at once. **Generate New Key** adds a named
+  key; **Revoke** disables one.
+- **Only `keys.manage` sees keys.** Listing, generating, rotating and revoking all need it.
+  The app owner and the Admin role have it; other members see no key names or fingerprints.
+- **Key values stay out of logs.** Request logs redact the `X-Mozia-App-Key` header, the
+  `raw_key` field and every `mz_…` value.
+
+### Credentials from before 1.1.0
+
+An installation that ran Core 1.0.x keeps two kinds of old credential data until you
+remove it:
+
+- **Plaintext copies of its keys.** Keys created before 1.1.0 keep working, and the
+  database keeps a copy of each value until you run `mozia:keys:purge-plaintext`
+  ([Legacy key values](/guide/operations#legacy-key-values)). Every backup taken before
+  then contains those values.
+- **Key values in request logs.** Old API request-log rows can hold the values of public,
+  `file_key` and `webhook_key` keys sent in `X-Mozia-App-Key`
+  ([Request logs from before 1.1.0](/guide/operations#request-logs-from-before-1-1-0)).
+
+Treat old backups as secret, rotate any secret key that may have been exposed, and revoke
+keys you do not use; Core 1.0.x created eight with every app.
 
 ## Sessions and keys
 
@@ -42,7 +92,8 @@ Defaults Core 1.0 ships with, and the checks that stay your responsibility.
   Both need the `sessions.revoke` permission (the app owner and the Admin role have it)
   or a `master_key` in `X-Mozia-Api-Key`.
 - **Signing out does not disable the account.** The user can sign in again with their
-  password. App users belong to one app, so other apps are not affected.
+  password. App users belong to one app, so other apps are not affected. Core has no way
+  yet to disable or ban an app user.
 
 ## CLI tokens
 
@@ -83,14 +134,14 @@ Routes the CLI calls:
 | --- | --- | --- |
 | `login` / `logout` | `POST` / `DELETE /api/cli/token` | Obtain or revoke the token itself |
 | `apps list` | `GET /api/apps` | Read |
-| `apps create` | `POST /api/apps`, then `POST /api/apps/{app}/collections` for each template collection | Create an app |
+| `apps create` | `POST /api/apps`, then `POST /api/apps/{app}/collections` for each template collection | Create an app; receives its first key values once |
 | `collections list` | `GET /api/apps/{app}/collections` | Read |
 | `collections create` | `POST /api/apps/{app}/collections` | Change the schema |
 | `collections permissions` | `GET`, then `PUT /api/apps/{app}/collections/{collection}` | **Change who can read or write data** |
 | `records query` / `records create` | `GET` / `POST /api/apps/{app}/collections/{collection}/records` | Read / write data |
-| `keys list` | `GET /api/apps/{app}/keys` | Read key metadata |
+| `keys list` | `GET /api/apps/{app}/keys` | Read key metadata (needs `keys.manage`) |
 | `keys create` | `POST /api/apps/{app}/keys` | **Mint an app key of any type, including server-side keys** |
-| `functions deploy` | `GET`, `POST`, `PUT /api/apps/{app}/functions` | Deploy code (Core 1.0 answers `503 CLOUD_CODE_DISABLED`) |
+| `functions deploy` | `GET`, `POST /api/apps/{app}/functions`, and `PUT /api/apps/{app}/functions/{name}` to update an existing function | Deploy code (Core 1.0 answers `503 CLOUD_CODE_DISABLED`) |
 | `push send` | `POST /api/apps/{app}/push/send` | Send (Core 1.0 answers `501 PUSH_UNAVAILABLE`) |
 
 The token also reaches routes the CLI never calls. These include deleting or renaming an
@@ -140,6 +191,8 @@ change. App keys, app-user tokens and other Sanctum tokens are not affected.
 - [ ] `php artisan mozia:deployment-check` exits `0`.
 - [ ] **No secret key type shipped in a client.** `rest_api_key`, `master_key`,
       `webhook_key` and `file_key` are server-side only.
+- [ ] No `master_key` unless a backend needs one; unused keys revoked; key management
+      (`keys.manage`) limited to the people who need it.
 - [ ] Collection grants reviewed: grant the narrowest set, and remember that read and
       create do **not** grant delete.
 - [ ] Database credentials not reused from an example file, and the database reachable only
@@ -148,7 +201,10 @@ change. App keys, app-user tokens and other Sanctum tokens are not affected.
       `SESSION_SECURE_COOKIE=true`.
 - [ ] Upload body limits set in every layer in front of Mozia ([Files](/guide/files#size-limit)).
 - [ ] Backups scheduled, verified, copied off-device encrypted, and a restore actually
-      rehearsed ([Backup and restore](/guide/backup-restore)).
+      rehearsed ([Backup and restore](/guide/backup-restore)). Backups hold all your
+      application data; store them like the database itself.
+- [ ] Upgraded from 1.0.x? Plaintext key copies purged and old request logs pruned
+      ([Credentials from before 1.1.0](#credentials-from-before-1-1-0)).
 - [ ] Retention periods chosen deliberately ([Operations](/guide/operations#retention)).
 
 ## Reporting a vulnerability

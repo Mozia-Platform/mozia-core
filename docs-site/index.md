@@ -108,14 +108,16 @@ the next and previous page; see [Data](/guide/data#pagination).
 - **[Troubleshooting](/guide/troubleshooting)** — when the list comes back empty
 
 ::: warning Current status
-These pages describe **Mozia Core 1.0.0**, the first stable release, qualified on
-PostgreSQL 16 with PHP 8.2 and 8.4. The REST API is usable
+These pages describe **Mozia Core 1.1.0**, which builds on **1.0.0**, the first stable
+release, qualified on PostgreSQL 16 with PHP 8.2 and 8.4 — see
+[Release status](/guide/compatibility#release-status). The REST API is usable
 with any HTTP client. `@mozia/js` **0.3.0** and `@mozia/react-native` **0.2.0** are on
-npm; the CLI, Flutter, iOS and Android SDKs are not published yet — see
+npm. The npm package `mozia-cli` is the older **0.1.0**; [CLI 0.2.0](/sdks/cli) is not
+published yet. The Flutter, iOS and Android SDKs are not published yet — see
 [SDK status](/sdks/) before you install.
 :::
 
 ## Scope
 
-Everything here describes **self-hosted Mozia Core**. Hosted and commercial functionality
-is a separate, private product and is not documented here.
+Everything here describes **self-hosted Mozia Core**. **Mozia Cloud** — coming soon, a
+hosted way to use Mozia; not available yet — is not documented here.
