@@ -1580,8 +1580,9 @@ function SessionsTab({
                                                 <Badge variant="secondary">
                                                     {installation.device_type.toUpperCase()}
                                                 </Badge>
-                                                {installation.user?.name &&
-                                                    `· ${installation.user.name}`}
+                                                {installationUserSuffix(
+                                                    installation,
+                                                )}
                                             </p>
                                             <code className="block max-w-xs truncate font-mono text-xs text-muted-foreground">
                                                 {installation.device_token}
@@ -1659,6 +1660,18 @@ function SessionsTab({
 
 function sessionUserName(session: AppSession): string {
     return session.app_user?.name ?? `User #${session.app_user_id}`;
+}
+
+// An installation may belong to no app user (registered before sign-in, or its user
+// was deleted: the foreign key nulls on delete), so it names one only when it can.
+function installationUserSuffix(installation: Installation): string | null {
+    if (installation.app_user?.name) {
+        return `· ${installation.app_user.name}`;
+    }
+
+    return installation.app_user_id
+        ? `· User #${installation.app_user_id}`
+        : null;
 }
 
 function SectionNoAccess({

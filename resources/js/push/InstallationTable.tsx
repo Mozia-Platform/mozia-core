@@ -65,7 +65,7 @@ export function InstallationTable({ installations }: InstallationTableProps) {
                                 {inst.device_token}
                             </td>
                             <td className="px-4 py-3">
-                                {inst.user?.name ?? '—'}
+                                {inst.app_user?.name ?? '—'}
                             </td>
                             <td className="px-4 py-3">
                                 {inst.app_version ?? '—'}

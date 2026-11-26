@@ -125,6 +125,47 @@ test('each session row names its app user under app_user, which the page labels 
         ->and($row)->not->toHaveKeys(['user', 'user_id', 'token', 'token_hash']);
 });
 
+test('each installation row names its app user under app_user, with the email only for the owner', function () {
+    [$app, $owner, , $installation] = sesstabFixture();
+    $deviceReader = sesstabMember($app, 'device-reader', [Permission::InstallationsRead]);
+
+    $ownerRow = sesstabProps($this->actingAs($owner)->get("/apps/{$app->id}/settings")->assertOk())['installations']['data'][0];
+    $readerRow = sesstabProps($this->actingAs($deviceReader)->get("/apps/{$app->id}/settings")->assertOk())['installations']['data'][0];
+
+    // resources/js/types/mozia.ts Installation reads app_user_id and app_user.name; the old
+    // user_id / user keys were never sent, so device rows never showed whose device it was.
+    expect($ownerRow['app_user_id'])->toBe($installation->app_user_id)
+        ->and($ownerRow['app_user']['name'])->toBe('Sasha Sessiontab')
+        ->and($ownerRow['app_user']['email'])->toBe('sasha@sesstab.test')
+        ->and($ownerRow)->not->toHaveKeys(['user', 'user_id'])
+        // installations.read alone names the account but never reveals its address (AUTH-04).
+        ->and($readerRow['app_user']['name'])->toBe('Sasha Sessiontab')
+        ->and($readerRow['app_user'])->not->toHaveKey('email');
+});
+
+test('an installation whose app user was deleted keeps its row without any identity', function () {
+    [$app, $owner, , $installation] = sesstabFixture();
+    AppUser::query()->whereKey($installation->app_user_id)->delete();
+
+    $response = $this->actingAs($owner)->get("/apps/{$app->id}/settings")->assertOk();
+    $row = sesstabProps($response)['installations']['data'][0];
+
+    expect($row['id'])->toBe($installation->id)
+        ->and($row['app_user_id'])->toBeNull()
+        ->and($row['app_user'])->toBeNull()
+        ->and((string) $response->getContent())->not->toContain('sasha@sesstab.test');
+});
+
+test('the push page installations carry app_user, the key its device table reads', function () {
+    [$app, $owner] = sesstabFixture();
+
+    $row = sesstabProps($this->actingAs($owner)->get("/apps/{$app->id}/push")->assertOk())['installations'][0];
+
+    // resources/js/push/InstallationTable.tsx shows app_user.name in its User column.
+    expect($row['app_user']['name'])->toBe('Sasha Sessiontab')
+        ->and($row)->not->toHaveKey('user');
+});
+
 test('a member with only sessions.read sees sessions but no revoke and no installations', function () {
     [$app] = sesstabFixture();
     $reader = sesstabMember($app, 'session-reader', [Permission::SessionsRead]);
