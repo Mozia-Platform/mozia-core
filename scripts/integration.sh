@@ -249,6 +249,10 @@ cmd_e2e() {
 
     start_processes
 
+    # The suite has no default target (tests/E2E/base-url.ts): hand it the one this script serves.
+    export MOZIA_INTEGRATION_BASE_URL
+    MOZIA_INTEGRATION_BASE_URL="$(env_value MOZIA_INTEGRATION_BASE_URL)"
+
     log "Running the Playwright '$project' project"
     set +e
     if command -v timeout >/dev/null 2>&1; then
