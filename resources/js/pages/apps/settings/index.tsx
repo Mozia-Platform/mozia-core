@@ -1,20 +1,26 @@
 import { Head, router, useForm } from '@inertiajs/react';
 import {
     Check,
-    ClipboardCopy,
-    Eye,
-    EyeOff,
+    ChevronRight,
     Key,
     Monitor,
     RefreshCw,
     Settings,
     Shield,
+    ShieldAlert,
     Smartphone,
     Trash2,
     XCircle,
 } from 'lucide-react';
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, type ReactNode, useRef, useState } from 'react';
+import AlertError from '@/components/alert-error';
+import {
+    KeyKindBadge,
+    keyDisplayName,
+    OneTimeKeyPanel,
+} from '@/components/mozia/one-time-key-panel';
 import AppLayout from '@/layouts/app-layout';
+import { ApiError, appKeysApi } from '@/services/api';
 import type {
     AppKey,
     AppSession,
@@ -22,6 +28,7 @@ import type {
     Installation,
     MoziaApp,
 } from '@/types';
+import { Alert, AlertDescription, AlertTitle } from '@/ui/alert';
 import { Badge } from '@/ui/badge';
 import { Button } from '@/ui/button';
 import {
@@ -32,15 +39,30 @@ import {
     CardTitle,
 } from '@/ui/card';
 import {
+    Collapsible,
+    CollapsibleContent,
+    CollapsibleTrigger,
+} from '@/ui/collapsible';
+import {
     Dialog,
     DialogContent,
     DialogDescription,
+    DialogFooter,
     DialogHeader,
     DialogTitle,
-    DialogTrigger,
 } from '@/ui/dialog';
 import { Input } from '@/ui/input';
 import { Label } from '@/ui/label';
+import {
+    Select,
+    SelectContent,
+    SelectGroup,
+    SelectItem,
+    SelectLabel,
+    SelectSeparator,
+    SelectTrigger,
+    SelectValue,
+} from '@/ui/select';
 
 function getCsrfToken(): string {
     const match = document.cookie.match(/XSRF-TOKEN=([^;]+)/);
@@ -63,11 +85,13 @@ export default function AppSettings({
     keys,
     sessions,
     installations,
+    can,
 }: {
     app: { data: MoziaApp };
     keys: { data: AppKey[] };
     sessions: { data: AppSession[] };
     installations: { data: Installation[] };
+    can: { manageKeys: boolean };
 }) {
     const appData = app.data;
     const [activeTab, setActiveTab] = useState<Tab>('general');
@@ -118,9 +142,15 @@ export default function AppSettings({
                 {activeTab === 'general' && (
                     <GeneralSettingsTab app={appData} />
                 )}
-                {activeTab === 'keys' && (
-                    <KeysTab app={appData} keys={keys.data} />
-                )}
+                {/* Kept mounted while hidden: a one-time key panel lives in
+                    this tab's state and must survive switching tabs. */}
+                <div hidden={activeTab !== 'keys'}>
+                    <KeysTab
+                        app={appData}
+                        keys={keys.data}
+                        canManage={can.manageKeys}
+                    />
+                </div>
                 {activeTab === 'sessions' && (
                     <SessionsTab
                         app={appData}
@@ -224,313 +254,1127 @@ function GeneralSettingsTab({ app }: { app: MoziaApp }) {
 
 /* ─── Security & Keys Tab ───────────────────────────── */
 
-function KeysTab({ app, keys }: { app: MoziaApp; keys: AppKey[] }) {
-    const [revealedKeys, setRevealedKeys] = useState<Set<number>>(new Set());
-    const [copiedKey, setCopiedKey] = useState<number | null>(null);
+type KeyTypeOption = {
+    value: string;
+    label: string;
+    defaultName: string;
+    hint: string;
+};
 
-    function handleReveal(key: AppKey) {
-        if (revealedKeys.has(key.id)) {
-            setRevealedKeys((prev) => {
-                const next = new Set(prev);
-                next.delete(key.id);
+const PUBLIC_KEY_TYPES: KeyTypeOption[] = [
+    {
+        value: 'client_key',
+        label: 'Client Key',
+        defaultName: 'Client key',
+        hint: 'For client apps, such as the JavaScript and React Native SDKs.',
+    },
+    {
+        value: 'javascript_key',
+        label: 'JavaScript Key',
+        defaultName: 'Browser key',
+        hint: 'For browser apps using the JavaScript SDK.',
+    },
+    {
+        value: 'dotnet_key',
+        label: '.NET Key',
+        defaultName: '.NET key',
+        hint: 'For .NET client apps. Same access as a client key.',
+    },
+];
 
-                return next;
-            });
+const SERVER_KEY_TYPES: KeyTypeOption[] = [
+    {
+        value: 'rest_api_key',
+        label: 'REST API Key',
+        defaultName: 'Server key',
+        hint: 'For your backend calling the REST API directly.',
+    },
+    {
+        value: 'file_key',
+        label: 'File Key',
+        defaultName: 'File key',
+        hint: 'For backend file uploads and downloads.',
+    },
+    {
+        value: 'webhook_key',
+        label: 'Webhook Key',
+        defaultName: 'Webhook key',
+        hint: 'For verifying webhook signatures on your server.',
+    },
+    {
+        value: 'master_key',
+        label: 'Master Key',
+        defaultName: 'Master key',
+        hint: 'Full access, bypasses access rules.',
+    },
+];
+
+const ALL_KEY_TYPES = [...PUBLIC_KEY_TYPES, ...SERVER_KEY_TYPES];
+
+const NAME_MAX_LENGTH = 100;
+
+/** "Server key", or "Server key 2", "Server key 3"… when the name is taken. */
+function nextDefaultName(base: string, keys: AppKey[]): string {
+    const taken = new Set(
+        keys.map((k) => (k.name ?? '').trim().toLowerCase()).filter(Boolean),
+    );
+
+    if (!taken.has(base.toLowerCase())) {
+        return base;
+    }
+
+    let n = 2;
+
+    while (taken.has(`${base} ${n}`.toLowerCase())) {
+        n++;
+    }
+
+    return `${base} ${n}`;
+}
+
+function formatDate(iso: string | null): string {
+    if (!iso) {
+        return '—';
+    }
+
+    const date = new Date(iso);
+
+    return Number.isNaN(date.getTime())
+        ? '—'
+        : date.toLocaleDateString(undefined, {
+              year: 'numeric',
+              month: 'short',
+              day: 'numeric',
+          });
+}
+
+function formatDateTime(iso: string): string {
+    const date = new Date(iso);
+
+    return Number.isNaN(date.getTime())
+        ? '—'
+        : date.toLocaleString(undefined, {
+              year: 'numeric',
+              month: 'short',
+              day: 'numeric',
+              hour: '2-digit',
+              minute: '2-digit',
+          });
+}
+
+type RequestFailure = {
+    message: string | null;
+    fields: Record<string, string>;
+    status: number | null;
+};
+
+/**
+ * Normalises a failed key request for inline display. Only server messages
+ * and validation errors are shown; they never contain key values.
+ */
+function describeFailure(err: unknown, knownFields: string[]): RequestFailure {
+    if (err instanceof ApiError) {
+        const fields: Record<string, string> = {};
+        const unmatched: string[] = [];
+
+        for (const [field, messages] of Object.entries(err.errors ?? {})) {
+            const first = messages?.[0];
+
+            if (!first) {
+                continue;
+            }
+
+            if (knownFields.includes(field)) {
+                fields[field] = first;
+            } else {
+                unmatched.push(first);
+            }
+        }
+
+        const hasFields = Object.keys(fields).length > 0;
+        const message =
+            unmatched.length > 0
+                ? unmatched.join(' ')
+                : hasFields
+                  ? null
+                  : err.message || `Request failed (${err.status}).`;
+
+        return { message, fields, status: err.status };
+    }
+
+    return {
+        message:
+            "Couldn't reach the server. Check your connection and try again.",
+        fields: {},
+        status: null,
+    };
+}
+
+function reloadKeys() {
+    router.reload({ only: ['keys'] });
+}
+
+function KeysTab({
+    app,
+    keys,
+    canManage,
+}: {
+    app: MoziaApp;
+    keys: AppKey[];
+    canManage: boolean;
+}) {
+    const [issued, setIssued] = useState<{
+        key: AppKey;
+        rawKey: string;
+    } | null>(null);
+    const [generateOpen, setGenerateOpen] = useState(false);
+    const [rotateTarget, setRotateTarget] = useState<AppKey | null>(null);
+    const [revokeTarget, setRevokeTarget] = useState<AppKey | null>(null);
+    const [showInactive, setShowInactive] = useState(false);
+
+    // Where focus goes back to when a dialog closes, unless a one-time panel
+    // just opened and takes focus itself.
+    const returnFocusRef = useRef<HTMLElement | null>(null);
+    const panelOpeningRef = useRef(false);
+    const headingRef = useRef<HTMLHeadingElement>(null);
+
+    if (!canManage) {
+        return <KeysTabNoAccess app={app} />;
+    }
+
+    const active = keys.filter((k) => k.status === 'active');
+    const publicKeys = active.filter((k) => !k.is_secret || k.is_identifier);
+    const serverKeys = active.filter((k) => k.is_secret && !k.is_identifier);
+    const inactive = keys.filter((k) => k.status !== 'active');
+
+    const busy = issued !== null;
+
+    function rememberTrigger(event: { currentTarget: HTMLElement }) {
+        returnFocusRef.current = event.currentTarget;
+    }
+
+    function handleCloseAutoFocus(event: Event) {
+        event.preventDefault();
+
+        if (panelOpeningRef.current) {
+            panelOpeningRef.current = false;
 
             return;
         }
 
-        // Fetch the full key value via API
-        fetch(`/api/apps/${app.id}/keys/${key.id}/show`, {
-            method: 'POST',
-            headers: apiHeaders(),
-            credentials: 'same-origin',
-        })
-            .then((res) => res.json())
-            .then((json) => {
-                // Update the key value in the local state
-                key.key_value = json.data.key_value;
-                setRevealedKeys((prev) => new Set(prev).add(key.id));
-            })
-            .catch(console.error);
+        const target = returnFocusRef.current;
+
+        if (target && target.isConnected) {
+            target.focus();
+        } else {
+            headingRef.current?.focus();
+        }
     }
 
-    function handleCopy(key: AppKey) {
-        const value = revealedKeys.has(key.id) ? key.key_value : key.key_value;
-        navigator.clipboard.writeText(value).then(() => {
-            setCopiedKey(key.id);
-            setTimeout(() => setCopiedKey(null), 2000);
-        });
+    function showIssued(key: AppKey, rawKey: string) {
+        panelOpeningRef.current = true;
+        setIssued({ key, rawKey });
+        // Partial reload: the new row appears while the panel keeps the value.
+        reloadKeys();
     }
 
-    function handleRevoke(key: AppKey) {
-        if (
-            !confirm(
-                `Revoke this ${key.key_type_label}? This action cannot be undone.`,
-            )
-        ) {
-            return;
+    function dismissIssued() {
+        setIssued(null);
+        reloadKeys();
+    }
+
+    function actionsFor(key: AppKey) {
+        if (key.is_identifier) {
+            return null;
         }
 
-        fetch(`/api/apps/${app.id}/keys/${key.id}/revoke`, {
-            method: 'POST',
-            headers: apiHeaders(),
-            credentials: 'same-origin',
-        })
-            .then(() => router.reload())
-            .catch(console.error);
-    }
+        const name = keyDisplayName(key);
 
-    function handleRegenerate(key: AppKey) {
-        if (
-            !confirm(
-                `Regenerate this ${key.key_type_label}? The old key will be revoked immediately.`,
-            )
-        ) {
-            return;
-        }
-
-        fetch(`/api/apps/${app.id}/keys/${key.id}/regenerate`, {
-            method: 'POST',
-            headers: apiHeaders(),
-            credentials: 'same-origin',
-        })
-            .then(() => router.reload())
-            .catch(console.error);
+        return (
+            <>
+                <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={busy}
+                    aria-label={`Rotate ${name}`}
+                    onClick={(e) => {
+                        rememberTrigger(e);
+                        setRotateTarget(key);
+                    }}
+                >
+                    <RefreshCw className="size-4" aria-hidden />
+                    Rotate
+                </Button>
+                <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    aria-label={`Revoke ${name}`}
+                    className="text-destructive hover:text-destructive"
+                    onClick={(e) => {
+                        rememberTrigger(e);
+                        setRevokeTarget(key);
+                    }}
+                >
+                    <XCircle className="size-4" aria-hidden />
+                    Revoke
+                </Button>
+            </>
+        );
     }
 
     return (
         <div className="space-y-4">
             <Card>
-                <CardHeader>
-                    <CardTitle className="flex items-center gap-2">
-                        <Shield className="size-5" />
-                        Application Keys
-                    </CardTitle>
-                    <CardDescription>
-                        These keys are used by SDKs and APIs to authenticate
-                        with your app. Keep secret keys safe!
-                    </CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <div className="space-y-3">
-                        {keys.map((key) => (
-                            <div
-                                key={key.id}
-                                className={`flex items-center justify-between rounded-lg border p-4 ${
-                                    key.is_revoked
-                                        ? 'bg-muted/50 opacity-50'
-                                        : ''
-                                }`}
+                <CardHeader className="gap-4 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="space-y-1.5">
+                        <CardTitle>
+                            <h2
+                                ref={headingRef}
+                                tabIndex={-1}
+                                className="flex items-center gap-2 outline-none"
                             >
-                                <div className="min-w-0 flex-1">
-                                    <div className="flex items-center gap-2">
-                                        <span className="text-sm font-medium">
-                                            {key.key_type_label}
-                                        </span>
-                                        {key.is_secret && (
-                                            <Badge
-                                                variant="destructive"
-                                                className="text-[10px]"
-                                            >
-                                                SECRET
-                                            </Badge>
-                                        )}
-                                        {key.is_master && (
-                                            <Badge className="text-[10px]">
-                                                MASTER
-                                            </Badge>
-                                        )}
-                                        {key.is_revoked && (
-                                            <Badge
-                                                variant="outline"
-                                                className="text-[10px]"
-                                            >
-                                                REVOKED
-                                            </Badge>
-                                        )}
-                                        {key.is_expired && (
-                                            <Badge
-                                                variant="outline"
-                                                className="text-[10px] text-orange-500"
-                                            >
-                                                EXPIRED
-                                            </Badge>
-                                        )}
-                                    </div>
-                                    <p className="mt-0.5 text-xs text-muted-foreground">
-                                        {key.key_type_description}
-                                    </p>
-                                    <code className="mt-1 block max-w-md truncate font-mono text-xs text-muted-foreground">
-                                        {revealedKeys.has(key.id)
-                                            ? key.key_value
-                                            : key.key_value}
-                                    </code>
-                                </div>
-                                <div className="ml-4 flex items-center gap-1">
-                                    {key.is_secret && !key.is_revoked && (
-                                        <Button
-                                            variant="ghost"
-                                            size="sm"
-                                            onClick={() => handleReveal(key)}
-                                            title={
-                                                revealedKeys.has(key.id)
-                                                    ? 'Hide'
-                                                    : 'Reveal'
-                                            }
-                                        >
-                                            {revealedKeys.has(key.id) ? (
-                                                <EyeOff className="size-4" />
-                                            ) : (
-                                                <Eye className="size-4" />
-                                            )}
-                                        </Button>
-                                    )}
-                                    <Button
-                                        variant="ghost"
-                                        size="sm"
-                                        onClick={() => handleCopy(key)}
-                                        title="Copy"
-                                    >
-                                        {copiedKey === key.id ? (
-                                            <Check className="size-4 text-green-500" />
-                                        ) : (
-                                            <ClipboardCopy className="size-4" />
-                                        )}
-                                    </Button>
-                                    {!key.is_revoked && (
-                                        <>
-                                            <Button
-                                                variant="ghost"
-                                                size="sm"
-                                                onClick={() =>
-                                                    handleRegenerate(key)
-                                                }
-                                                title="Regenerate"
-                                            >
-                                                <RefreshCw className="size-4" />
-                                            </Button>
-                                            <Button
-                                                variant="ghost"
-                                                size="sm"
-                                                onClick={() =>
-                                                    handleRevoke(key)
-                                                }
-                                                title="Revoke"
-                                                className="text-destructive hover:text-destructive"
-                                            >
-                                                <XCircle className="size-4" />
-                                            </Button>
-                                        </>
-                                    )}
-                                </div>
-                            </div>
-                        ))}
+                                <Shield className="size-5" aria-hidden />
+                                Application keys
+                            </h2>
+                        </CardTitle>
+                        <CardDescription>
+                            Public keys identify your app in browsers and mobile
+                            apps. Server keys are secrets for your backend only.
+                            Key values are shown once, when a key is created or
+                            rotated.
+                        </CardDescription>
                     </div>
+                    <div className="flex flex-col items-start gap-1 sm:items-end">
+                        <Button
+                            type="button"
+                            disabled={busy}
+                            onClick={(e) => {
+                                rememberTrigger(e);
+                                setGenerateOpen(true);
+                            }}
+                        >
+                            <Key className="size-4" aria-hidden />
+                            Generate New Key
+                        </Button>
+                        {busy && (
+                            <p className="text-xs text-muted-foreground">
+                                Store the key shown below first.
+                            </p>
+                        )}
+                    </div>
+                </CardHeader>
+                <CardContent className="space-y-8">
+                    {issued && (
+                        <OneTimeKeyPanel
+                            appKey={issued.key}
+                            rawKey={issued.rawKey}
+                            onDismiss={dismissIssued}
+                            autoFocus
+                        />
+                    )}
+
+                    <KeyGroup
+                        title="Public keys and identifiers"
+                        description="Safe to ship in browser and mobile apps. Access rules still decide what each request may do."
+                    >
+                        <AppIdBox appId={app.id} />
+                        <KeyList
+                            keys={publicKeys}
+                            empty="No active public keys. Generate one for your browser or mobile app."
+                            actionsFor={actionsFor}
+                        />
+                    </KeyGroup>
+
+                    <KeyGroup
+                        title="Server keys (secret)"
+                        description="Keep these on your server. Never put them in a browser or mobile app."
+                    >
+                        <KeyList
+                            keys={serverKeys}
+                            empty="No active server keys."
+                            actionsFor={actionsFor}
+                        />
+                    </KeyGroup>
+
+                    {inactive.length > 0 && (
+                        <Collapsible
+                            open={showInactive}
+                            onOpenChange={setShowInactive}
+                            className="space-y-3"
+                        >
+                            <CollapsibleTrigger asChild>
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    className="-ml-3 gap-2"
+                                >
+                                    <ChevronRight
+                                        className={`size-4 transition-transform ${
+                                            showInactive ? 'rotate-90' : ''
+                                        }`}
+                                        aria-hidden
+                                    />
+                                    Revoked and expired ({inactive.length})
+                                </Button>
+                            </CollapsibleTrigger>
+                            <CollapsibleContent>
+                                <p className="mb-3 text-sm text-muted-foreground">
+                                    These keys no longer work. They are kept for
+                                    reference and can&apos;t be changed.
+                                </p>
+                                <KeyList
+                                    keys={inactive}
+                                    empty=""
+                                    actionsFor={() => null}
+                                />
+                            </CollapsibleContent>
+                        </Collapsible>
+                    )}
                 </CardContent>
             </Card>
 
-            <GenerateKeyDialog appId={app.id} />
+            {generateOpen && (
+                <GenerateKeyDialog
+                    appId={app.id}
+                    keys={keys}
+                    onClose={() => setGenerateOpen(false)}
+                    onCloseAutoFocus={handleCloseAutoFocus}
+                    onIssued={(key, rawKey) => {
+                        setGenerateOpen(false);
+                        showIssued(key, rawKey);
+                    }}
+                />
+            )}
+
+            {rotateTarget && (
+                <RotateKeyDialog
+                    appId={app.id}
+                    appKey={rotateTarget}
+                    onClose={() => setRotateTarget(null)}
+                    onCloseAutoFocus={handleCloseAutoFocus}
+                    onIssued={(key, rawKey) => {
+                        setRotateTarget(null);
+                        showIssued(key, rawKey);
+                    }}
+                />
+            )}
+
+            {revokeTarget && (
+                <RevokeKeyDialog
+                    appId={app.id}
+                    appKey={revokeTarget}
+                    onClose={() => setRevokeTarget(null)}
+                    onCloseAutoFocus={handleCloseAutoFocus}
+                    onRevoked={() => {
+                        setRevokeTarget(null);
+                        reloadKeys();
+                    }}
+                />
+            )}
         </div>
     );
 }
 
-function GenerateKeyDialog({ appId }: { appId: number }) {
-    const [open, setOpen] = useState(false);
-    const { data, setData, processing } = useForm({
-        key_type: 'client_key',
-        expires_at: '',
-    });
+/** The numeric App ID: an identifier, not a credential, so every member sees it. */
+function AppIdBox({ appId }: { appId: number }) {
+    return (
+        <div className="rounded-lg border bg-muted/40 p-4 text-sm">
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                <span className="font-medium">App ID</span>
+                <code className="font-mono">{appId}</code>
+                <Badge variant="outline">Identifier</Badge>
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">
+                Pass this number as <code>appId</code> to the SDKs, for example{' '}
+                <code className="font-mono break-all">
+                    mozia.auth.login({appId}, …)
+                </code>
+                .
+            </p>
+        </div>
+    );
+}
 
-    const keyTypes = [
-        { value: 'application_id', label: 'Application ID' },
-        { value: 'client_key', label: 'Client Key' },
-        { value: 'javascript_key', label: 'JavaScript Key' },
-        { value: 'dotnet_key', label: '.NET Key' },
-        { value: 'rest_api_key', label: 'REST API Key' },
-        { value: 'webhook_key', label: 'Webhook Key' },
-        { value: 'file_key', label: 'File Key' },
-        { value: 'master_key', label: 'Master Key' },
-    ];
+/**
+ * Security & Keys for a member without keys.manage. The server sends no key data
+ * to them and refuses every key action, so nothing here offers one.
+ */
+function KeysTabNoAccess({ app }: { app: MoziaApp }) {
+    return (
+        <Card>
+            <CardHeader>
+                <CardTitle>
+                    <h2 className="flex items-center gap-2">
+                        <Shield className="size-5" aria-hidden />
+                        Application keys
+                    </h2>
+                </CardTitle>
+                <CardDescription>
+                    Public keys identify your app in browsers and mobile apps.
+                    Server keys are secrets for your backend only.
+                </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+                <Alert role="status">
+                    <ShieldAlert aria-hidden />
+                    <AlertTitle className="line-clamp-none">
+                        You don&apos;t have permission to view or manage this
+                        app&apos;s keys.
+                    </AlertTitle>
+                    <AlertDescription>
+                        <p>
+                            Ask an app owner or admin for the keys you need, or
+                            for a role that includes key management.
+                        </p>
+                    </AlertDescription>
+                </Alert>
+                <AppIdBox appId={app.id} />
+            </CardContent>
+        </Card>
+    );
+}
 
-    function handleSubmit(e: FormEvent) {
-        e.preventDefault();
+function KeyGroup({
+    title,
+    description,
+    children,
+}: {
+    title: string;
+    description: string;
+    children: ReactNode;
+}) {
+    return (
+        <section className="space-y-3">
+            <div>
+                <h3 className="font-semibold">{title}</h3>
+                <p className="text-sm text-muted-foreground">{description}</p>
+            </div>
+            {children}
+        </section>
+    );
+}
 
-        const payload: Record<string, unknown> = {
-            key_type: data.key_type,
-        };
-
-        if (data.expires_at) {
-            payload.expires_at = data.expires_at;
-        }
-
-        fetch(`/api/apps/${appId}/keys`, {
-            method: 'POST',
-            headers: apiHeaders(),
-            credentials: 'same-origin',
-            body: JSON.stringify(payload),
-        })
-            .then((res) => {
-                if (!res.ok) throw new Error('Failed');
-
-                return res.json();
-            })
-            .then(() => {
-                setOpen(false);
-                router.reload();
-            })
-            .catch(console.error);
+function KeyList({
+    keys,
+    empty,
+    actionsFor,
+}: {
+    keys: AppKey[];
+    empty: string;
+    actionsFor: (key: AppKey) => ReactNode;
+}) {
+    if (keys.length === 0) {
+        return empty ? (
+            <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
+                {empty}
+            </p>
+        ) : null;
     }
 
     return (
-        <Dialog open={open} onOpenChange={setOpen}>
-            <DialogTrigger asChild>
-                <Button>
-                    <Key className="size-4" />
-                    Generate New Key
-                </Button>
-            </DialogTrigger>
-            <DialogContent>
+        <ul className="space-y-3">
+            {keys.map((key) => (
+                <KeyRow key={key.id} appKey={key} actions={actionsFor(key)} />
+            ))}
+        </ul>
+    );
+}
+
+function KeyStatusBadge({ appKey }: { appKey: AppKey }) {
+    if (appKey.status === 'revoked') {
+        return (
+            <Badge variant="outline" className="text-muted-foreground">
+                Revoked
+            </Badge>
+        );
+    }
+
+    if (appKey.status === 'expired') {
+        return (
+            <Badge variant="outline" className="text-muted-foreground">
+                Expired
+            </Badge>
+        );
+    }
+
+    return <Badge variant="outline">Active</Badge>;
+}
+
+function KeyRow({ appKey, actions }: { appKey: AppKey; actions: ReactNode }) {
+    const inactive = appKey.status !== 'active';
+    const unnamed = !appKey.name?.trim();
+
+    return (
+        <li
+            className={`rounded-lg border p-4 ${
+                inactive ? 'bg-muted/40' : 'bg-card'
+            }`}
+        >
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <div className="min-w-0 flex-1 space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                        <span
+                            className={`font-medium break-words ${
+                                unnamed ? 'text-muted-foreground' : ''
+                            } ${inactive ? 'line-through decoration-muted-foreground/60' : ''}`}
+                        >
+                            {keyDisplayName(appKey)}
+                        </span>
+                        <KeyKindBadge appKey={appKey} />
+                        {appKey.is_master && <Badge>Full access</Badge>}
+                        <KeyStatusBadge appKey={appKey} />
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                        {appKey.key_type_label} · Key #{appKey.id}
+                        {appKey.is_identifier &&
+                            ' · Identifier, not a credential'}
+                    </p>
+                    {appKey.is_master && (
+                        <p className="text-xs font-medium text-destructive">
+                            Full access, bypasses access rules. Use only on a
+                            trusted server.
+                        </p>
+                    )}
+                    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs sm:grid-cols-[repeat(4,minmax(0,auto))] sm:gap-x-8">
+                        <KeyMeta label="Fingerprint">
+                            <span className="font-mono break-all">
+                                {appKey.key_hint ?? '—'}
+                            </span>
+                        </KeyMeta>
+                        <KeyMeta label="Created">
+                            {formatDate(appKey.created_at)}
+                        </KeyMeta>
+                        <KeyMeta label="Last used">
+                            {appKey.last_used_at
+                                ? formatDateTime(appKey.last_used_at)
+                                : 'Never'}
+                        </KeyMeta>
+                        {appKey.status === 'revoked' ? (
+                            <KeyMeta label="Revoked">
+                                {formatDate(appKey.revoked_at)}
+                            </KeyMeta>
+                        ) : (
+                            <KeyMeta
+                                label={
+                                    appKey.status === 'expired'
+                                        ? 'Expired'
+                                        : 'Expires'
+                                }
+                            >
+                                {appKey.expires_at
+                                    ? formatDate(appKey.expires_at)
+                                    : 'Never'}
+                            </KeyMeta>
+                        )}
+                    </dl>
+                    {!appKey.hash_only && !appKey.is_identifier && (
+                        <p className="text-xs text-muted-foreground">
+                            Legacy key: created before one-time display.
+                            {!inactive &&
+                                ' Rotate it to replace it with a key whose value is never stored.'}
+                        </p>
+                    )}
+                </div>
+                {actions && (
+                    <div className="flex shrink-0 flex-wrap gap-2">
+                        {actions}
+                    </div>
+                )}
+            </div>
+        </li>
+    );
+}
+
+function KeyMeta({ label, children }: { label: string; children: ReactNode }) {
+    return (
+        <div className="contents sm:block">
+            <dt className="text-muted-foreground">{label}</dt>
+            <dd className="min-w-0">{children}</dd>
+        </div>
+    );
+}
+
+type KeyDialogProps = {
+    appId: number;
+    onClose: () => void;
+    onCloseAutoFocus: (event: Event) => void;
+};
+
+function GenerateKeyDialog({
+    appId,
+    keys,
+    onClose,
+    onCloseAutoFocus,
+    onIssued,
+}: KeyDialogProps & {
+    keys: AppKey[];
+    onIssued: (key: AppKey, rawKey: string) => void;
+}) {
+    const initialType = PUBLIC_KEY_TYPES[0];
+    const [keyType, setKeyType] = useState(initialType.value);
+    const [name, setName] = useState(() =>
+        nextDefaultName(initialType.defaultName, keys),
+    );
+    const [nameEdited, setNameEdited] = useState(false);
+    const [expiresAt, setExpiresAt] = useState('');
+    const [submitting, setSubmitting] = useState(false);
+    const [failure, setFailure] = useState<RequestFailure | null>(null);
+
+    const selected =
+        ALL_KEY_TYPES.find((t) => t.value === keyType) ?? initialType;
+    const isServer = SERVER_KEY_TYPES.some((t) => t.value === keyType);
+
+    function handleTypeChange(value: string) {
+        setKeyType(value);
+
+        const option = ALL_KEY_TYPES.find((t) => t.value === value);
+
+        if (option && !nameEdited) {
+            setName(nextDefaultName(option.defaultName, keys));
+        }
+    }
+
+    async function handleSubmit(e: FormEvent) {
+        e.preventDefault();
+
+        const trimmed = name.trim();
+
+        if (!trimmed) {
+            setFailure({
+                message: null,
+                fields: { name: 'Give the key a name.' },
+                status: null,
+            });
+
+            return;
+        }
+
+        const payload: { key_type: string; name: string; expires_at?: string } =
+            { key_type: keyType, name: trimmed };
+
+        if (expiresAt) {
+            const date = new Date(expiresAt);
+
+            if (Number.isNaN(date.getTime())) {
+                setFailure({
+                    message: null,
+                    fields: { expires_at: 'Enter a valid date and time.' },
+                    status: null,
+                });
+
+                return;
+            }
+
+            payload.expires_at = date.toISOString();
+        }
+
+        setSubmitting(true);
+        setFailure(null);
+
+        try {
+            const res = await appKeysApi.create(appId, payload);
+            onIssued(res.data.key, res.data.raw_key);
+        } catch (err) {
+            setFailure(
+                describeFailure(err, ['key_type', 'name', 'expires_at']),
+            );
+            setSubmitting(false);
+        }
+    }
+
+    const nameError = failure?.fields.name;
+    const typeError = failure?.fields.key_type;
+    const expiryError = failure?.fields.expires_at;
+
+    return (
+        <Dialog
+            open
+            onOpenChange={(open) => {
+                if (!open && !submitting) onClose();
+            }}
+        >
+            <DialogContent onCloseAutoFocus={onCloseAutoFocus}>
                 <DialogHeader>
-                    <DialogTitle>Generate App Key</DialogTitle>
+                    <DialogTitle>Generate app key</DialogTitle>
                     <DialogDescription>
-                        Create a new key for your application.
+                        The key value is shown once, right after it is created.
                     </DialogDescription>
                 </DialogHeader>
-                <form onSubmit={handleSubmit} className="space-y-4">
+                <form onSubmit={handleSubmit} className="space-y-4" noValidate>
                     <div className="space-y-2">
-                        <Label>Key Type</Label>
-                        <select
-                            value={data.key_type}
-                            onChange={(e) =>
-                                setData('key_type', e.target.value)
-                            }
-                            className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm"
+                        <Label htmlFor="generate-key-type">Key type</Label>
+                        <Select
+                            value={keyType}
+                            onValueChange={handleTypeChange}
                         >
-                            {keyTypes.map((kt) => (
-                                <option key={kt.value} value={kt.value}>
-                                    {kt.label}
-                                </option>
-                            ))}
-                        </select>
+                            <SelectTrigger
+                                id="generate-key-type"
+                                aria-invalid={typeError ? true : undefined}
+                                aria-describedby="generate-key-type-hint"
+                            >
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectGroup>
+                                    <SelectLabel>
+                                        Public — browser and mobile apps
+                                    </SelectLabel>
+                                    {PUBLIC_KEY_TYPES.map((t) => (
+                                        <SelectItem
+                                            key={t.value}
+                                            value={t.value}
+                                        >
+                                            {t.label}
+                                        </SelectItem>
+                                    ))}
+                                </SelectGroup>
+                                <SelectSeparator />
+                                <SelectGroup>
+                                    <SelectLabel>
+                                        Server — secret, backend only
+                                    </SelectLabel>
+                                    {SERVER_KEY_TYPES.map((t) => (
+                                        <SelectItem
+                                            key={t.value}
+                                            value={t.value}
+                                        >
+                                            {t.label}
+                                        </SelectItem>
+                                    ))}
+                                </SelectGroup>
+                            </SelectContent>
+                        </Select>
+                        <p
+                            id="generate-key-type-hint"
+                            className="text-xs text-muted-foreground"
+                        >
+                            {isServer ? 'Secret. ' : 'Public. '}
+                            {selected.hint}
+                        </p>
+                        {typeError && (
+                            <p className="text-sm text-destructive">
+                                {typeError}
+                            </p>
+                        )}
+                        {keyType === 'master_key' && (
+                            <div
+                                role="note"
+                                className="flex gap-2 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm"
+                            >
+                                <ShieldAlert
+                                    className="mt-0.5 size-4 shrink-0 text-destructive"
+                                    aria-hidden
+                                />
+                                <p>
+                                    <span className="font-medium text-destructive">
+                                        A master key bypasses all access rules.
+                                    </span>{' '}
+                                    Anyone holding it can read, change and
+                                    delete every record and file in this app.
+                                    Prefer a REST API key unless you need
+                                    unrestricted admin access on a trusted
+                                    server.
+                                </p>
+                            </div>
+                        )}
                     </div>
                     <div className="space-y-2">
-                        <Label>Expiration (optional)</Label>
+                        <Label htmlFor="generate-key-name">Name</Label>
                         <Input
-                            type="datetime-local"
-                            value={data.expires_at}
-                            onChange={(e) =>
-                                setData('expires_at', e.target.value)
-                            }
+                            id="generate-key-name"
+                            value={name}
+                            maxLength={NAME_MAX_LENGTH}
+                            required
+                            autoComplete="off"
+                            aria-invalid={nameError ? true : undefined}
+                            aria-describedby="generate-key-name-hint"
+                            onChange={(e) => {
+                                setName(e.target.value);
+                                setNameEdited(true);
+                            }}
                         />
+                        <p
+                            id="generate-key-name-hint"
+                            className="text-xs text-muted-foreground"
+                        >
+                            Helps you tell keys of the same type apart, e.g.
+                            &ldquo;Production API&rdquo;.
+                        </p>
+                        {nameError && (
+                            <p className="text-sm text-destructive">
+                                {nameError}
+                            </p>
+                        )}
                     </div>
+                    <div className="space-y-2">
+                        <Label htmlFor="generate-key-expiry">
+                            Expiration (optional)
+                        </Label>
+                        <Input
+                            id="generate-key-expiry"
+                            type="datetime-local"
+                            value={expiresAt}
+                            aria-invalid={expiryError ? true : undefined}
+                            onChange={(e) => setExpiresAt(e.target.value)}
+                        />
+                        {expiryError && (
+                            <p className="text-sm text-destructive">
+                                {expiryError}
+                            </p>
+                        )}
+                    </div>
+                    {failure?.message && (
+                        <AlertError
+                            title="The key wasn't created."
+                            errors={[failure.message]}
+                        />
+                    )}
+                    <DialogFooter>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            disabled={submitting}
+                            onClick={onClose}
+                        >
+                            Cancel
+                        </Button>
+                        <Button
+                            type="submit"
+                            disabled={submitting || !name.trim()}
+                        >
+                            {submitting ? 'Generating…' : 'Generate key'}
+                        </Button>
+                    </DialogFooter>
+                </form>
+            </DialogContent>
+        </Dialog>
+    );
+}
+
+function RotateKeyDialog({
+    appId,
+    appKey,
+    onClose,
+    onCloseAutoFocus,
+    onIssued,
+}: KeyDialogProps & {
+    appKey: AppKey;
+    onIssued: (key: AppKey, rawKey: string) => void;
+}) {
+    const [submitting, setSubmitting] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const name = keyDisplayName(appKey);
+
+    async function handleRotate() {
+        setSubmitting(true);
+        setError(null);
+
+        try {
+            const res = await appKeysApi.regenerate(appId, appKey.id);
+            onIssued(res.data.key, res.data.raw_key);
+        } catch (err) {
+            const failure = describeFailure(err, []);
+
+            if (failure.status === 409) {
+                setError(
+                    'This key has already been revoked, so it can’t be rotated. The list has been refreshed.',
+                );
+                reloadKeys();
+            } else if (failure.status === 422) {
+                setError(failure.message ?? 'This key can’t be rotated.');
+            } else {
+                setError(failure.message);
+            }
+
+            setSubmitting(false);
+        }
+    }
+
+    return (
+        <Dialog
+            open
+            onOpenChange={(open) => {
+                if (!open && !submitting) onClose();
+            }}
+        >
+            <DialogContent onCloseAutoFocus={onCloseAutoFocus}>
+                <DialogHeader>
+                    <DialogTitle className="break-words">
+                        Rotate {name}?
+                    </DialogTitle>
+                    <DialogDescription>
+                        A new {appKey.key_type_label} replaces this one and
+                        keeps its name.
+                    </DialogDescription>
+                </DialogHeader>
+                <div className="space-y-3 text-sm">
+                    <p>
+                        The current key
+                        {appKey.key_hint && (
+                            <>
+                                {' '}
+                                (
+                                <code className="font-mono break-all">
+                                    {appKey.key_hint}
+                                </code>
+                                )
+                            </>
+                        )}{' '}
+                        stops working immediately. Apps and servers still using
+                        it will get authentication errors until you deploy the
+                        new value.
+                    </p>
+                    <p className="text-muted-foreground">
+                        The new value is shown once, right after rotating.
+                    </p>
+                    {error && (
+                        <AlertError
+                            title="The key wasn't rotated."
+                            errors={[error]}
+                        />
+                    )}
+                </div>
+                <DialogFooter>
                     <Button
-                        type="submit"
-                        disabled={processing}
-                        className="w-full"
+                        type="button"
+                        variant="outline"
+                        disabled={submitting}
+                        onClick={onClose}
                     >
-                        Generate Key
+                        Cancel
                     </Button>
+                    <Button
+                        type="button"
+                        disabled={submitting}
+                        onClick={() => void handleRotate()}
+                    >
+                        {submitting ? 'Rotating…' : 'Rotate key'}
+                    </Button>
+                </DialogFooter>
+            </DialogContent>
+        </Dialog>
+    );
+}
+
+function RevokeKeyDialog({
+    appId,
+    appKey,
+    onClose,
+    onCloseAutoFocus,
+    onRevoked,
+}: KeyDialogProps & {
+    appKey: AppKey;
+    onRevoked: () => void;
+}) {
+    const [submitting, setSubmitting] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const [confirmation, setConfirmation] = useState('');
+    const name = keyDisplayName(appKey);
+    const expected = appKey.name?.trim() ? appKey.name.trim() : 'revoke';
+    const needsTyping = appKey.is_secret;
+    const confirmed = !needsTyping || confirmation.trim() === expected;
+
+    async function handleRevoke(e: FormEvent) {
+        e.preventDefault();
+
+        if (!confirmed) {
+            return;
+        }
+
+        setSubmitting(true);
+        setError(null);
+
+        try {
+            await appKeysApi.revoke(appId, appKey.id);
+            onRevoked();
+        } catch (err) {
+            const failure = describeFailure(err, []);
+            setError(
+                failure.status === 422 && !failure.message
+                    ? 'This key can’t be revoked.'
+                    : failure.message,
+            );
+            setSubmitting(false);
+        }
+    }
+
+    return (
+        <Dialog
+            open
+            onOpenChange={(open) => {
+                if (!open && !submitting) onClose();
+            }}
+        >
+            <DialogContent onCloseAutoFocus={onCloseAutoFocus}>
+                <DialogHeader>
+                    <DialogTitle className="break-words">
+                        Revoke {name}?
+                    </DialogTitle>
+                    <DialogDescription>
+                        This can&apos;t be undone.
+                    </DialogDescription>
+                </DialogHeader>
+                <form onSubmit={handleRevoke} className="space-y-4">
+                    <p className="text-sm">
+                        The key
+                        {appKey.key_hint && (
+                            <>
+                                {' '}
+                                (
+                                <code className="font-mono break-all">
+                                    {appKey.key_hint}
+                                </code>
+                                )
+                            </>
+                        )}{' '}
+                        stops working immediately. Anything still using it will
+                        get authentication errors.
+                    </p>
+                    {needsTyping && (
+                        <div className="space-y-2">
+                            <Label htmlFor="revoke-key-confirm">
+                                Type{' '}
+                                <span className="font-mono font-semibold break-all">
+                                    {expected}
+                                </span>{' '}
+                                to confirm
+                            </Label>
+                            <Input
+                                id="revoke-key-confirm"
+                                value={confirmation}
+                                autoComplete="off"
+                                spellCheck={false}
+                                onChange={(e) =>
+                                    setConfirmation(e.target.value)
+                                }
+                            />
+                        </div>
+                    )}
+                    {error && (
+                        <AlertError
+                            title="The key wasn't revoked."
+                            errors={[error]}
+                        />
+                    )}
+                    <DialogFooter>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            disabled={submitting}
+                            onClick={onClose}
+                        >
+                            Cancel
+                        </Button>
+                        <Button
+                            type="submit"
+                            variant="destructive"
+                            disabled={submitting || !confirmed}
+                        >
+                            {submitting ? 'Revoking…' : 'Revoke key'}
+                        </Button>
+                    </DialogFooter>
                 </form>
             </DialogContent>
         </Dialog>

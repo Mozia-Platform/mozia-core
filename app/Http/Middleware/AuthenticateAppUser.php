@@ -142,6 +142,9 @@ class AuthenticateAppUser
 
         $request->attributes->set('principal', $principal);
         $request->attributes->set('mozia_app', $app);
+        // Throttled: writes at most once per AppKey::LAST_USED_RESOLUTION_SECONDS per key.
+        $appKey->markUsed();
+
         $request->attributes->set('mozia_app_key', $appKey);
         $request->attributes->set('mozia_api_key', $appKey);
 

@@ -8,6 +8,7 @@ use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use Modules\Apps\app\Exceptions\AppKeyStateException;
 use Modules\Apps\app\Http\Requests\GenerateAppKeyRequest;
 use Modules\Apps\app\Models\App;
 use Modules\Apps\app\Models\AppKey;
@@ -26,11 +27,16 @@ class AppKeyController extends Controller
     /**
      * List all keys for an app (secrets masked).
      *
+     * Gated on `keys.manage`, like generate, rotate and revoke: names, hints and usage
+     * of an app's keys are key-management data, not something every member needs. A
+     * key principal is unaffected -- Gate::before decides it by the route's capability
+     * (`keys.manage` in AppKeyCapabilityRegistry), whatever the ability named here.
+     *
      * GET /api/apps/{app}/keys
      */
     public function index(Request $request, App $app): JsonResponse
     {
-        $this->authorize('view', $app);
+        $this->authorize('manageKeys', $app);
 
         $includeRevoked = $request->boolean('include_revoked', false);
         $limit = (int) $request->query('limit', 50);
@@ -82,7 +88,16 @@ class AppKeyController extends Controller
             return $this->errorResponse('Key is already revoked.');
         }
 
-        $this->keyService->revoke($appKey);
+        try {
+            $revoked = $this->keyService->revoke($appKey);
+        } catch (AppKeyStateException $e) {
+            return $this->errorResponse($e->getMessage(), status: $e->status);
+        }
+
+        if (! $revoked) {
+            // Revoked by a concurrent request between the check above and the lock.
+            return $this->errorResponse('Key is already revoked.');
+        }
 
         return $this->successResponse(null, status: 200);
     }
@@ -100,7 +115,11 @@ class AppKeyController extends Controller
             return $this->notFoundResponse('Key not found for this app.');
         }
 
-        $result = $this->keyService->regenerate($appKey);
+        try {
+            $result = $this->keyService->regenerate($appKey);
+        } catch (AppKeyStateException $e) {
+            return $this->errorResponse($e->getMessage(), status: $e->status);
+        }
 
         return $this->successResponse([
             'key' => (new AppKeyResource($result['key']))->resolve(),

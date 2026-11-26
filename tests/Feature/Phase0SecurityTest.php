@@ -45,7 +45,7 @@ test('master key sees all records including ACL-restricted', function () {
     ]);
 
     $response = $this->getJson("/api/apps/{$app->id}/collections/{$collection->id}/records", [
-        'X-Mozia-Api-Key' => $masterKey->key_value,
+        'X-Mozia-Api-Key' => $masterKey->rawKey,
     ]);
 
     $response->assertOk()
@@ -80,7 +80,7 @@ test('read api key sees only public records', function () {
     ]);
 
     $response = $this->getJson("/api/apps/{$app->id}/collections/{$collection->id}/records", [
-        'X-Mozia-Api-Key' => $readKey->key_value,
+        'X-Mozia-Api-Key' => $readKey->rawKey,
     ]);
 
     $response->assertOk()
@@ -102,7 +102,7 @@ test('invalid field name in where clause is rejected', function () {
 
     $where = json_encode(["x' OR 1=1--" => ['$eq' => 1]]);
     $response = $this->getJson("/api/apps/{$app->id}/collections/{$collection->id}/records?where={$where}", [
-        'X-Mozia-Api-Key' => $readKey->key_value,
+        'X-Mozia-Api-Key' => $readKey->rawKey,
     ]);
 
     $response->assertUnprocessable()
@@ -117,7 +117,7 @@ test('invalid field name in order is rejected', function () {
     $readKey = AppKey::factory()->ofType(AppKeyType::Read)->create(['app_id' => $app->id]);
 
     $response = $this->getJson("/api/apps/{$app->id}/collections/{$collection->id}/records?order=-id;DROP%20TABLE%20records", [
-        'X-Mozia-Api-Key' => $readKey->key_value,
+        'X-Mozia-Api-Key' => $readKey->rawKey,
     ]);
 
     $response->assertUnprocessable()
@@ -133,7 +133,7 @@ test('valid nested field names are accepted', function () {
 
     $where = json_encode(['address.city' => ['$eq' => 'NYC']]);
     $response = $this->getJson("/api/apps/{$app->id}/collections/{$collection->id}/records?where={$where}", [
-        'X-Mozia-Api-Key' => $readKey->key_value,
+        'X-Mozia-Api-Key' => $readKey->rawKey,
     ]);
 
     $response->assertOk();

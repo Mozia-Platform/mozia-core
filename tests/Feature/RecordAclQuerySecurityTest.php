@@ -111,7 +111,7 @@ function raclSession(App $app, AppUser $user): array
 
 function raclKey(App $app, AppKeyType $type): array
 {
-    return ['X-Mozia-App-Key' => AppKey::factory()->ofType($type)->create(['app_id' => $app->id])->key_value];
+    return ['X-Mozia-App-Key' => AppKey::factory()->ofType($type)->create(['app_id' => $app->id])->rawKey];
 }
 
 function raclUrl(App $app, Collection $collection, string $query = ''): string

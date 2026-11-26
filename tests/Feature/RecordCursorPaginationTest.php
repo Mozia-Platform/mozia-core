@@ -95,11 +95,11 @@ function rcpPrincipals(array $f): array
     $unrestricted = fn (Record $r) => empty($r->acl) || ! isset($r->acl['read']);
 
     return [
-        'master key' => [['X-Mozia-App-Key' => AppKey::factory()->ofType(AppKeyType::MasterKey)->create(['app_id' => $f['app']->id])->key_value], fn () => true],
+        'master key' => [['X-Mozia-App-Key' => AppKey::factory()->ofType(AppKeyType::MasterKey)->create(['app_id' => $f['app']->id])->rawKey], fn () => true],
         'app user ann' => [rcpSession($f['app'], $f['ann']), fn (Record $r) => $unrestricted($r)
             || ($r->acl['read']['public'] ?? null) === true
             || in_array($f['ann']->id, $r->acl['read']['app_users'] ?? [], true)],
-        'secret rest key' => [['X-Mozia-App-Key' => AppKey::factory()->ofType(AppKeyType::RestApiKey)->create(['app_id' => $f['app']->id])->key_value], $unrestricted],
+        'secret rest key' => [['X-Mozia-App-Key' => AppKey::factory()->ofType(AppKeyType::RestApiKey)->create(['app_id' => $f['app']->id])->rawKey], $unrestricted],
     ];
 }
 

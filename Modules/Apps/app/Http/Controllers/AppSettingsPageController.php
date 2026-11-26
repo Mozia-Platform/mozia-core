@@ -43,8 +43,11 @@ class AppSettingsPageController extends Controller
         // to answer the same question (DATA-02).
         $user = request()->user();
 
-        $keys = $user !== null && $user->can('manageKeys', $app)
-            ? AppKeyResource::collection($this->keyService->listForApp($app, 50)['items'])
+        $canManageKeys = $user !== null && $user->can('manageKeys', $app);
+
+        $keys = $canManageKeys
+            // Revoked keys included so the page can list them under "Revoked and expired".
+            ? AppKeyResource::collection($this->keyService->listForApp($app, 100, 0, true)['items'])
             : AppKeyResource::collection(collect());
 
         $sessions = $user !== null && $user->can('viewSessions', $app)
@@ -60,6 +63,11 @@ class AppSettingsPageController extends Controller
             'keys' => $keys,
             'sessions' => $sessions,
             'installations' => $installations,
+            // Lets Security & Keys tell "no keys" from "not allowed to see them"; an empty
+            // list alone rendered a "Generate one" prompt that the API then refused (403).
+            'can' => [
+                'manageKeys' => $canManageKeys,
+            ],
         ]);
     }
 }

@@ -84,14 +84,18 @@ class SensitiveDataRedactor
         // `app_users.read` who fetched a relation include was persisting end-user
         // addresses into a page a different member could read without that grant. These
         // views are documented as sanitized; an address is exactly what that has to mean.
+        // API keys P0: `x-mozia-app-key` (every app-key type, public ones included) and
+        // the one-time `raw_key` / legacy `key_value` fields joined the list; before, a
+        // JavaScript, client, file or webhook key in the request header was logged as is.
         return preg_match(
-            '/(?:password|secret|token|authorization|cookie|private[_-]?key|api[_-]?key|credential|e[_-]?mail)/i',
+            '/(?:password|secret|token|authorization|cookie|private[_-]?key|api[_-]?key|app[_-]?key|raw[_-]?key|key[_-]?value|credential|e[_-]?mail)/i',
             $key,
         ) === 1;
     }
 
     private function looksLikeCredential(string $value): bool
     {
-        return preg_match('/^(?:Bearer\s+|Basic\s+|sk_(?:test|live)_|whsec_|mz_(?:admin|master|rest)_)/i', $value) === 1;
+        // Every Mozia key format (mz_<type>_…), not only the secret types.
+        return preg_match('/^(?:Bearer\s+|Basic\s+|sk_(?:test|live)_|whsec_|mz_[a-z]+_)/i', $value) === 1;
     }
 }

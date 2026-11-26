@@ -314,7 +314,7 @@ test('a secret key still writes a server-only collection', function (): void {
     $key = AppKey::factory()->ofType(AppKeyType::RestApiKey)->create(['app_id' => $app->id]);
 
     $this->postJson(fix02bUrl($app, $collection), ['data' => ['title' => 'one']], [
-        'X-Mozia-App-Key' => $key->key_value,
+        'X-Mozia-App-Key' => $key->rawKey,
     ])->assertCreated();
 
     expect(Record::query()->count())->toBe(1);
@@ -326,7 +326,7 @@ test('a master key still reads a server-only collection', function (): void {
     $record = Record::factory()->create(['app_id' => $app->id, 'collection_id' => $collection->id]);
     $master = AppKey::factory()->ofType(AppKeyType::MasterKey)->create(['app_id' => $app->id]);
 
-    $this->getJson(fix02bUrl($app, $collection, $record), ['X-Mozia-App-Key' => $master->key_value])
+    $this->getJson(fix02bUrl($app, $collection, $record), ['X-Mozia-App-Key' => $master->rawKey])
         ->assertOk();
 });
 
@@ -337,7 +337,7 @@ test('an open collection still does not let a public app key write', function (A
 
     // Opting a collection in to app users must never widen what a public key may do.
     $this->postJson(fix02bUrl($app, $collection), ['data' => ['title' => 'one']], [
-        'X-Mozia-App-Key' => $key->key_value,
+        'X-Mozia-App-Key' => $key->rawKey,
     ])->assertForbidden();
 
     expect(Record::query()->count())->toBe(0);
@@ -359,7 +359,7 @@ test('a secret key can grant and revoke app-user permissions on a collection', f
     $user = AppUser::factory()->create(['app_id' => $app->id]);
     $session = fix02bSession($app, $user);
     $key = AppKey::factory()->ofType(AppKeyType::MasterKey)->create(['app_id' => $app->id]);
-    $keyHeader = ['X-Mozia-App-Key' => $key->key_value];
+    $keyHeader = ['X-Mozia-App-Key' => $key->rawKey];
 
     $this->postJson(fix02bUrl($app, $collection), ['data' => ['title' => 'one']], $session)->assertNotFound();
 
@@ -385,7 +385,7 @@ test('a collection created without permissions is server-only', function (): voi
     $user = AppUser::factory()->create(['app_id' => $app->id]);
 
     $id = $this->postJson("/api/apps/{$app->id}/collections", ['name' => 'fresh'], [
-        'X-Mozia-App-Key' => $key->key_value,
+        'X-Mozia-App-Key' => $key->rawKey,
     ])->assertCreated()->json('data.id');
 
     $collection = Collection::query()->findOrFail($id);
@@ -422,7 +422,7 @@ test('a public app key cannot grant collection permissions', function (): void {
 
     $this->putJson("/api/apps/{$app->id}/collections/{$collection->id}", [
         'app_user_permissions' => fix02bAll(),
-    ], ['X-Mozia-App-Key' => $key->key_value])->assertForbidden();
+    ], ['X-Mozia-App-Key' => $key->rawKey])->assertForbidden();
 
     expect($collection->fresh()->app_user_permissions)->toBeNull();
 });
@@ -523,7 +523,7 @@ test('search no longer hands a public app key records the record ACL hides', fun
     ]);
 
     $response = $this->getJson("/api/apps/{$app->id}/search?q=NEEDLE", [
-        'X-Mozia-App-Key' => $key->key_value,
+        'X-Mozia-App-Key' => $key->rawKey,
     ])->assertOk();
 
     expect($response->json('data'))->toBeEmpty();
@@ -542,7 +542,7 @@ test('a server-side key still searches every collection', function (): void {
     ]);
 
     $response = $this->getJson("/api/apps/{$app->id}/search?q=NEEDLE", [
-        'X-Mozia-App-Key' => $master->key_value,
+        'X-Mozia-App-Key' => $master->rawKey,
     ])->assertOk();
 
     expect($response->json('data'))->toHaveCount(1);
@@ -693,7 +693,7 @@ test('a secret key can still subscribe to a server-only collection', function ()
 
     $this->postJson("/api/apps/{$app->id}/realtime/subscribe", [
         'collection' => 'entitlements',
-    ], ['X-Mozia-App-Key' => $key->key_value])->assertCreated();
+    ], ['X-Mozia-App-Key' => $key->rawKey])->assertCreated();
 });
 
 test('closing a collection stops delivery to a subscription that was already open', function (): void {
@@ -777,7 +777,7 @@ test('a public app key cannot read back which collections are open', function (A
     // would tell an attacker which collections are server-only and what the open ones
     // allow -- a target list read straight out of the shipped bundle.
     $response = $this->getJson("/api/apps/{$app->id}/collections", [
-        'X-Mozia-App-Key' => $key->key_value,
+        'X-Mozia-App-Key' => $key->rawKey,
     ])->assertOk();
 
     foreach ($response->json('data') as $index => $collection) {
@@ -795,7 +795,7 @@ test('a key that may manage collections still sees the permission map', function
     fix02bCollection($app, ['read' => true], 'notes');
     $key = AppKey::factory()->ofType(AppKeyType::MasterKey)->create(['app_id' => $app->id]);
 
-    $this->getJson("/api/apps/{$app->id}/collections", ['X-Mozia-App-Key' => $key->key_value])
+    $this->getJson("/api/apps/{$app->id}/collections", ['X-Mozia-App-Key' => $key->rawKey])
         ->assertOk()
         ->assertJsonPath('data.0.app_user_permissions.read', true);
 });
@@ -845,7 +845,7 @@ test('a master key still gets an exact search total', function (): void {
         ]);
     }
 
-    $this->getJson("/api/apps/{$app->id}/search?q=NEEDLE", ['X-Mozia-App-Key' => $master->key_value])
+    $this->getJson("/api/apps/{$app->id}/search?q=NEEDLE", ['X-Mozia-App-Key' => $master->rawKey])
         ->assertOk()
         ->assertJsonPath('meta.total', 3);
 });
@@ -880,7 +880,7 @@ test('a truthy string permission is stored as a real boolean and actually grants
 
     $this->putJson("/api/apps/{$app->id}/collections/{$collection->id}", [
         'app_user_permissions' => ['create' => '1', 'read' => 'true'],
-    ], ['X-Mozia-App-Key' => $key->key_value])->assertOk();
+    ], ['X-Mozia-App-Key' => $key->rawKey])->assertOk();
 
     expect($collection->fresh()->app_user_permissions)->toBe(['create' => true, 'read' => true]);
 
@@ -896,7 +896,7 @@ test('a falsy string permission is stored as false and grants nothing', function
 
     $this->putJson("/api/apps/{$app->id}/collections/{$collection->id}", [
         'app_user_permissions' => ['create' => '0', 'read' => 'false'],
-    ], ['X-Mozia-App-Key' => $key->key_value])->assertOk();
+    ], ['X-Mozia-App-Key' => $key->rawKey])->assertOk();
 
     expect($collection->fresh()->app_user_permissions)->toBe(['create' => false, 'read' => false]);
 

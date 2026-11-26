@@ -21,6 +21,9 @@ class GenerateAppKeyRequest extends FormRequest
     {
         return [
             'key_type' => ['required', 'string', Rule::in(AppKeyType::values())],
+            // A label that tells keys of the same type apart ("Production server").
+            // Omitted: the key is named after its type.
+            'name' => ['sometimes', 'nullable', 'string', 'max:100'],
             'scopes' => ['nullable', 'array'],
             'scopes.*' => ['string', Rule::in(Permission::values())],
             'expires_at' => ['nullable', 'date', 'after:now'],

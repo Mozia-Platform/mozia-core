@@ -2,10 +2,13 @@
 
 namespace Modules\Apps\app\Services;
 
+use App\Enums\AppKeyType;
 use App\Events\AppCreated;
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Modules\Apps\app\Models\App;
+use Modules\Apps\app\Models\AppKey;
 use Modules\Apps\app\Repositories\AppRepository;
 
 class AppService
@@ -27,24 +30,52 @@ class AppService
     /**
      * Create a new app for the given user.
      *
-     * @param  array{name: string, description?: string}  $data
+     * @param  array{name: string, description?: string, with_server_key?: bool}  $data
      */
     public function create(User $user, array $data): App
     {
-        $app = $this->repository->create([
-            'name' => $data['name'],
-            'slug' => Str::slug($data['name']),
-            'owner_id' => $user->id,
-            'description' => $data['description'] ?? null,
-        ]);
+        return $this->provision($user, $data)['app'];
+    }
 
-        // Default roles are auto-seeded via App::booted() event
+    /**
+     * Create an app together with its first keys, in one transaction.
+     *
+     * Every new app gets exactly one public client key, named "Default client key"; a
+     * server key ("Server key", rest_api_key) is issued only when `with_server_key` is
+     * true. The raw values are on the returned keys ($rawKey) for the caller to show
+     * once; only their hashes are stored. No other key type is created implicitly:
+     * master, webhook, file, .NET and JavaScript keys, and the application id, are
+     * issued on request through the keys API.
+     *
+     * @param  array{name: string, description?: string, with_server_key?: bool}  $data
+     * @return array{app: App, keys: list<AppKey>}
+     */
+    public function provision(User $user, array $data): array
+    {
+        $result = DB::transaction(function () use ($user, $data): array {
+            $app = $this->repository->create([
+                'name' => $data['name'],
+                'slug' => Str::slug($data['name']),
+                'owner_id' => $user->id,
+                'description' => $data['description'] ?? null,
+            ]);
 
-        $this->repository->addUser($app, $user, 'admin');
+            // Default roles are auto-seeded via App::booted() event
 
-        event(new AppCreated($app));
+            $this->repository->addUser($app, $user, 'admin');
 
-        return $app;
+            $keys = [AppKey::issue($app, AppKeyType::ClientKey, ['name' => 'Default client key'])];
+
+            if (($data['with_server_key'] ?? false) === true) {
+                $keys[] = AppKey::issue($app, AppKeyType::RestApiKey, ['name' => 'Server key']);
+            }
+
+            return ['app' => $app, 'keys' => $keys];
+        });
+
+        event(new AppCreated($result['app']));
+
+        return $result;
     }
 
     /**

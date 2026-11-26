@@ -17,7 +17,7 @@ function fix02cApp(): array
     $app = App::factory()->create();
     $key = AppKey::factory()->ofType(AppKeyType::JavascriptKey)->create(['app_id' => $app->id]);
 
-    return [$app, ['X-Mozia-App-Key' => $key->key_value]];
+    return [$app, ['X-Mozia-App-Key' => $key->rawKey]];
 }
 
 function fix02cPayload(array $overrides = []): array
