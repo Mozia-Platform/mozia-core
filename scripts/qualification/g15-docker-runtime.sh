@@ -56,7 +56,8 @@ expect_cmd() { local d=$1 want=$2; shift 2; "$@" >> "$W/commands.log" 2>&1; loca
 app() { docker exec -u www-data $P-app "$@"; }
 app2() { docker exec -u www-data $P-app2 "$@"; }
 sql() { docker exec $P-pg psql -U mozia -d "$1" -qAtc "$2"; }
-tinker() { app php artisan tinker --execute "$1" 2>> "$W/commands.log" | tail -1; }
+# HOME=/tmp: PsySH keeps its config under HOME, and www-data's may not exist in the image.
+tinker() { docker exec -u www-data -e HOME=/tmp $P-app php artisan tinker --execute "$1" 2>> "$W/commands.log" | tail -1; }
 logged() { app sh -c 'f=storage/logs/laravel.log; if [ -f "$f" ]; then grep -c -F -- "$1" "$f" || true; else echo 0; fi' sh "$1"; }
 # "<user> <command line>" for every process in a container
 procs() { docker exec "$1" sh -c 'for p in /proc/[0-9]*; do c=$(tr "\0" " " < "$p/cmdline" 2>/dev/null); [ -n "$c" ] && echo "$(stat -c %U "$p") $c"; done'; }
@@ -100,7 +101,7 @@ wait_for 60 "docker exec $P-pg pg_isready -U mozia -d mozq_app >/dev/null 2>&1 &
 docker run -d --name $P-app --network "$NET" -p 127.0.0.1:$PORT:80 --env-file "$W/app.env" "$IMAGE" >/dev/null
 wait_for 90 "curl -s -o /dev/null -w '%{http_code}' $BASE/up" 200 || fail "$BASE/up did not answer 200"
 log "image $IMAGE; PostgreSQL $(sql mozq_app 'show server_version'); PHP $(app php -r 'echo PHP_VERSION;'); pg_dump in the image: $(app pg_dump --version | grep -Eo '[0-9]+\.[0-9]+' | head -1)"
-log "log file before any request: $(app sh -c 'ls -l storage/logs/laravel.log 2>/dev/null | cut -c1-40 || echo absent')"
+log "log file before any request: $(app sh -c 'ls -l storage/logs/laravel.log 2>/dev/null || echo absent')"
 expect_cmd "migrate as www-data" 0 app php artisan migrate --force
 
 section "1. Processes"

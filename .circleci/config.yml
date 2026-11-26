@@ -413,7 +413,8 @@ jobs:
   # image. One run: the image carries its own PHP. Built on a VM; no Docker layer caching.
   extended-docker-runtime:
     machine:
-      image: ubuntu-2404:current
+      # Pinned like the Docker images above; listed as supported on 2026-11-26.
+      image: ubuntu-2404:2026.10.1
     resource_class: medium
     steps:
       - checkout
