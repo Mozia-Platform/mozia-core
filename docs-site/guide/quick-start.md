@@ -8,8 +8,10 @@ image build, so you do not install them.
 
 ::: info Core 1.1.0
 This walkthrough describes **Mozia Core 1.1.0**. There is no published image:
-`docker pull` will not work; the image is built from source below. Of the SDKs, only
-`@mozia/js` and `@mozia/react-native` are on their registry at the documented versions. See [SDK status](/sdks/) and [Supported features](/guide/features).
+`docker pull` will not work; the image is built from source below. `@mozia/js` and
+`@mozia/react-native` are on npm at the documented versions; the CLI on npm is the older
+0.1.0 (0.2.0 is pending); Flutter, iOS and Android are not published. See
+[SDK status](/sdks/) and [Supported features](/guide/features).
 :::
 
 The steps follow the repository's `docs/GETTING_STARTED.md`. Its §8–§15 (deployment check
@@ -20,7 +22,7 @@ client were not — see [Compatibility](/guide/compatibility).
 ## 1. Build the image
 
 ```bash
-git clone https://github.com/Mozia-Platform/mozia-core.git mozia-core
+git clone --branch v1.1.0 https://github.com/Mozia-Platform/mozia-core.git mozia-core
 cd mozia-core
 
 docker build --file Dockerfile --tag mozia-core:local .
@@ -77,8 +79,11 @@ docker run -d --name mozia-app --network mozia-net -p 127.0.0.1:8080:80 \
   -e BROADCAST_CONNECTION=log -e FILESYSTEM_DISK=local \
   mozia-core:local
 
-docker exec mozia-app php artisan migrate --force
+docker exec -u www-data mozia-app php artisan migrate --force
 ```
+
+Run `artisan` as `www-data`, the user the app runs as, so the files it writes stay writable by
+the app.
 
 `QUEUE_CONNECTION=sync` runs jobs inline, so this walkthrough needs no worker. Do **not**
 run `db:seed` expecting a login: outside `local` and `testing` the seeder creates nothing,
@@ -94,7 +99,7 @@ administrator.
 export ADMIN_EMAIL="you@your-domain.com"          # a real address you control
 export ADMIN_PASSWORD="Choose-A-Long-One-$(openssl rand -hex 6)!"
 
-printf '%s\n' "$ADMIN_PASSWORD" | docker exec -i mozia-app php artisan mozia:bootstrap-admin \
+printf '%s\n' "$ADMIN_PASSWORD" | docker exec -i -u www-data mozia-app php artisan mozia:bootstrap-admin \
   --name="Your Name" --email="$ADMIN_EMAIL" --password-stdin
 ```
 
@@ -261,7 +266,7 @@ The supported limit is **50 MiB per file**. An unauthenticated request for a fil
 ## 12. Check the deployment
 
 ```bash
-docker exec mozia-app php artisan mozia:deployment-check
+docker exec -u www-data mozia-app php artisan mozia:deployment-check
 ```
 
 It reports each capability as `OK`, `DEGRADED` or `UNAVAILABLE`, with a severity, and

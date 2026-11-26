@@ -137,7 +137,14 @@ that was sent in that header.
 
 ## Partitioning
 
-The records table is declared partitioned, but Core keeps every record in its single
-default partition and does not create per-collection partitions. Queries rely on indexes.
-Do not create partitions by hand: removing one later waits behind any open query on the
-records table.
+The records table is partitioned by collection. Since 1.1.0 a queue worker gives each new
+collection its own partition; a collection without one keeps working from the default
+partition. Creating a partition briefly locks the records table: it waits at most 3 seconds
+for the lock and retries later if the table is busy.
+
+- Collections created before 1.1.0 stay in the default partition. Core does not move them.
+- `php artisan mozia:deployment-check` reports `partitions`: `OK`, or `WARN` with the number
+  of collections without their own partition (the exit code stays 0).
+- Deleting a collection removes its records but leaves its empty partition table.
+- Do not create or drop partitions by hand: dropping one waits behind any open query on the
+  records table.
