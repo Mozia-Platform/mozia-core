@@ -5,11 +5,12 @@ namespace App\Listeners;
 use App\Events\CollectionCreated;
 use App\Support\Database\PartitionManager;
 use Illuminate\Contracts\Queue\ShouldQueue;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
+use Illuminate\Queue\InteractsWithQueue;
 
 class CreateCollectionPartition implements ShouldQueue
 {
+    use InteractsWithQueue;
+
     public int $tries = 3;
 
     public int $backoff = 10;
@@ -24,13 +25,14 @@ class CreateCollectionPartition implements ShouldQueue
             return;
         }
 
-        try {
-            $connection = config('database.default') === 'pgsql'
-                ? DB::connection('pgsql_partition')
-                : null;
-            $this->partitionManager->createPartition($event->collection, $connection);
-        } catch (\Throwable $e) {
-            Log::warning("Failed to create partition for collection {$event->collection->id}: {$e->getMessage()}");
+        // The DDL runs on the default connection inside its own savepoint: a separate
+        // connection waited forever on locks the dispatching transaction still held when
+        // the queue runs synchronously. A failure is logged by the manager; queued, the
+        // job is released to try again after the backoff, and the deployment check
+        // reports any collection still without its partition.
+        if ($this->partitionManager->createPartition($event->collection) === 'failed'
+            && $this->job !== null && $this->attempts() < $this->tries) {
+            $this->release($this->backoff);
         }
     }
 }

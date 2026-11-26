@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\CloudHook;
 use App\Models\User;
+use App\Support\Database\PartitionManager;
 use App\Support\Realtime\RealtimeAvailability;
 use App\Support\Retention\RetentionPruner;
 use App\Support\Security\CliTokens;
@@ -60,6 +61,7 @@ class DeploymentCheckCommand extends Command
             $this->checkAppKey(),
             $database,
             $this->checkEncryptedData($databaseUp),
+            $this->checkPartitions($databaseUp),
             $this->checkWritablePaths(),
             $this->checkCache(),
             $this->checkQueue(),
@@ -235,6 +237,30 @@ class DeploymentCheckCommand extends Command
             $failed > 0 => $this->check('encryption', 'FAIL', "{$failed} of {$checked} sampled encrypted value(s) cannot be decrypted with this APP_KEY: the data was encrypted with another key (a restore under the wrong key?). Restore the original key from your secrets backup."),
             $checked === 0 => $this->check('encryption', 'OK', 'No encrypted data stored yet.'),
             default => $this->check('encryption', 'OK', "{$checked} sampled encrypted value(s) decrypt with this APP_KEY."),
+        };
+    }
+
+    /**
+     * Records are LIST-partitioned by collection on PostgreSQL. A collection without its own
+     * partition still works (its rows live in records_default); say how many there are
+     * rather than let partition creation fail unseen. Counts only.
+     */
+    protected function checkPartitions(bool $databaseUp): array
+    {
+        if (! $databaseUp) {
+            return $this->check('partitions', 'INFO', 'Not checked: needs the database.');
+        }
+
+        try {
+            $missing = app(PartitionManager::class)->collectionsWithoutPartition();
+        } catch (Throwable $e) {
+            return $this->check('partitions', 'WARN', 'Could not be checked. '.$this->cause($e));
+        }
+
+        return match (true) {
+            $missing === null => $this->check('partitions', 'INFO', 'Not PostgreSQL: records are not partitioned.'),
+            $missing === 0 => $this->check('partitions', 'OK', 'Every collection has its own records partition.'),
+            default => $this->check('partitions', 'WARN', "{$missing} collection(s) have no partition of their own; their records live in records_default and stay readable and writable. See the log for why each was not created."),
         };
     }
 
