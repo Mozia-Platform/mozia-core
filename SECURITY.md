@@ -19,8 +19,13 @@ We will acknowledge receipt within 48 hours and provide an update on our progres
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 1.0.x   | :white_check_mark: |
+| 1.1.x   | :white_check_mark: |
+| 1.0.x   | :x: — upgrade to 1.1.x |
 | < 1.0   | :x:                |
+
+Only the latest minor release line receives security fixes. 1.1.0 includes the dependency
+security updates and the hash-only API keys described in its release notes; there are no
+backports to 1.0.x.
 
 ## Security Updates
 

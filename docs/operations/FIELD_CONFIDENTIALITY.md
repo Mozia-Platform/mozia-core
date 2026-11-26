@@ -1,4 +1,4 @@
-# Field Confidentiality (DATA-01)
+# Field confidentiality
 
 A field hidden by `acl.field_access.hidden_fields` must be neither **retrievable** nor
 **inferable**. Those are different problems, and only the first is solved by stripping

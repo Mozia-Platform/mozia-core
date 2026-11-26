@@ -1,4 +1,4 @@
-# Core 1.0 feature availability (REL-06)
+# Core feature availability
 
 What a Mozia Core 1.0 server serves, what it refuses, and how it says so. The rule: a
 feature this release does not serve is **refused with a documented error and no side

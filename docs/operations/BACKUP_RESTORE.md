@@ -177,6 +177,5 @@ REL-08 rehearsed this on disposable PostgreSQL 18 databases, which is not the su
 - Encrypted data was readable with the right key and refused under a wrong one.
 - 19 failure cases were exercised, including a `kill -9` during `pg_restore`.
 
-The evidence is in `release-readiness-01/evidence/rel08/`.
 [BACKUP_RESTORE_REHEARSAL.md](BACKUP_RESTORE_REHEARSAL.md) is the older,
 **destructive**, Docker-staging-only script; it is not the Core 1.0 procedure.

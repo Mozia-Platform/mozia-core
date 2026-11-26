@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs-site/public/brand/mozia-wordmark-panel.png">
-    <img src="docs-site/public/brand/mozia-wordmark.png" alt="Mozia" width="320">
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/mozia-wordmark-panel.png">
+    <img src=".github/assets/mozia-wordmark.png" alt="Mozia" width="320">
   </picture>
 </p>
 
@@ -21,7 +21,7 @@
 <p align="center">
   <a href="#quick-start">Quick Start</a> ·
   <a href="#features">Features</a> ·
-  <a href="docs-site/guide/quick-start.md">Documentation</a> ·
+  <a href="https://github.com/Mozia-Platform/mozia-docs/blob/main/docs/guide/quick-start.md">Documentation</a> ·
   <a href="#sdks-and-cli">SDKs and CLI</a> ·
   <a href="#license">License</a>
 </p>
@@ -30,8 +30,8 @@ Mozia Core gives your mobile and web apps a ready-made backend — apps, typed c
 app users, access rules, files and keys — that runs on **your** servers, against **your**
 PostgreSQL database. There is no hosted service between your users and their data.
 
-> **Mozia Core 1.1.0.** See [Release status](docs-site/guide/compatibility.md#release-status)
-> for what changed since 1.0.0, and [Supported features](docs-site/guide/features.md) for
+> **Mozia Core 1.1.0.** See [Release status](https://github.com/Mozia-Platform/mozia-docs/blob/main/docs/guide/compatibility.md#release-status)
+> for what changed since 1.0.0, and [Supported features](https://github.com/Mozia-Platform/mozia-docs/blob/main/docs/guide/features.md) for
 > exactly what is included.
 
 ## Features
@@ -48,13 +48,13 @@ PostgreSQL database. There is no hosted service between your users and their dat
 | **Dashboard** | Manage apps, collections, records, users, keys and sessions; first administrator created from the CLI |
 | **Operations** | Backup and restore, `mozia:deployment-check`, retention commands, per-collection partitions of `records` |
 
-**Beta:** [Realtime](docs-site/guide/realtime.md) (best effort, at most once; needs a
+**Beta:** [Realtime](https://github.com/Mozia-Platform/mozia-docs/blob/main/docs/guide/realtime.md) (best effort, at most once; needs a
 Pusher-protocol server such as Laravel Reverb) and search (substring match, not full-text).
 
 **Not included:** push delivery (`501 PUSH_UNAVAILABLE`), Cloud Code (`503
 CLOUD_CODE_DISABLED`), payments and billing, team membership on an app, and MySQL,
 MariaDB or SQLite in production. **Mozia Cloud**, a hosted service, is coming soon and is
-not available. Details: [Supported features](docs-site/guide/features.md).
+not available. Details: [Supported features](https://github.com/Mozia-Platform/mozia-docs/blob/main/docs/guide/features.md).
 
 ## Quick Start
 
@@ -103,11 +103,11 @@ Sign in at **http://127.0.0.1:8080/login** and create your first app. Its keys a
 **once**: copy the public client key for your app, and the server key (if you create one)
 for your backend only.
 
-From there, the [Quick Start guide](docs-site/guide/quick-start.md) walks through
+From there, the [Quick Start guide](https://github.com/Mozia-Platform/mozia-docs/blob/main/docs/guide/quick-start.md) walks through
 collections, records, app users, access rules, files and the deployment check. Running it
-for real: [Deployment](docs-site/guide/deployment.md),
-[Operations](docs-site/guide/operations.md) and
-[Backup and restore](docs-site/guide/backup-restore.md).
+for real: [Deployment](https://github.com/Mozia-Platform/mozia-docs/blob/main/docs/guide/deployment.md),
+[Operations](https://github.com/Mozia-Platform/mozia-docs/blob/main/docs/guide/operations.md) and
+[Backup and restore](https://github.com/Mozia-Platform/mozia-docs/blob/main/docs/guide/backup-restore.md).
 
 ## SDKs and CLI
 
@@ -117,28 +117,30 @@ for real: [Deployment](docs-site/guide/deployment.md),
 | React Native | `@mozia/react-native` | **0.2.0 on npm** |
 | CLI | `mozia-cli` | npm has the older **0.1.0**; 0.2.0 (one-time keys, `keys`, `collections permissions`) is pending |
 | Flutter, iOS, Android | — | Not published yet |
-| Any HTTP client | REST API | [API reference](docs-site/api/index.md) |
+| Any HTTP client | REST API | [API reference](https://github.com/Mozia-Platform/mozia-docs/blob/main/docs/api/index.md) |
 
-See [SDK status](docs-site/sdks/index.md) before installing.
+See [SDK status](https://github.com/Mozia-Platform/mozia-docs/blob/main/docs/sdks/index.md) before installing.
 
 ## Documentation
 
-The documentation ships in this repository: [`docs-site/`](docs-site/) is the developer
-guide (VitePress) and [`docs/`](docs/) holds the installation and operations references.
+The developer documentation lives in [**Mozia-Platform/mozia-docs**](https://github.com/Mozia-Platform/mozia-docs),
+the single source for guides, API, SDK and CLI reference; its site address will be announced
+with the first public release. This repository keeps [`docs/`](docs/): the tested installation
+contract ([`GETTING_STARTED.md`](docs/GETTING_STARTED.md)) and the operator runbooks.
 
 | Start here | Reference | Operate |
 | --- | --- | --- |
-| [Quick Start](docs-site/guide/quick-start.md) | [API reference](docs-site/api/index.md) | [Deployment](docs-site/guide/deployment.md) |
-| [Core concepts](docs-site/guide/concepts.md) | [Authentication](docs-site/guide/authentication.md) | [Operations](docs-site/guide/operations.md) |
-| [Example app](docs-site/guide/example-app.md) | [Data and queries](docs-site/guide/data.md) | [Backup and restore](docs-site/guide/backup-restore.md) |
-| [Supported features](docs-site/guide/features.md) | [Query semantics](docs/operations/QUERY_SEMANTICS_CONTRACT.md) | [Upgrades](docs/operations/UPGRADES.md) |
-| [Known limitations](docs-site/guide/limitations.md) | [Security](docs-site/guide/security.md) | [Troubleshooting](docs-site/guide/troubleshooting.md) |
+| [Quick Start](https://github.com/Mozia-Platform/mozia-docs/blob/main/docs/guide/quick-start.md) | [API reference](https://github.com/Mozia-Platform/mozia-docs/blob/main/docs/api/index.md) | [Deployment](https://github.com/Mozia-Platform/mozia-docs/blob/main/docs/guide/deployment.md) |
+| [Core concepts](https://github.com/Mozia-Platform/mozia-docs/blob/main/docs/guide/concepts.md) | [Authentication](https://github.com/Mozia-Platform/mozia-docs/blob/main/docs/guide/authentication.md) | [Operations](https://github.com/Mozia-Platform/mozia-docs/blob/main/docs/guide/operations.md) |
+| [Example app](https://github.com/Mozia-Platform/mozia-docs/blob/main/docs/guide/example-app.md) | [Data and queries](https://github.com/Mozia-Platform/mozia-docs/blob/main/docs/guide/data.md) | [Backup and restore](https://github.com/Mozia-Platform/mozia-docs/blob/main/docs/guide/backup-restore.md) |
+| [Supported features](https://github.com/Mozia-Platform/mozia-docs/blob/main/docs/guide/features.md) | [Query semantics](docs/operations/QUERY_SEMANTICS_CONTRACT.md) | [Upgrades](docs/operations/UPGRADES.md) |
+| [Known limitations](https://github.com/Mozia-Platform/mozia-docs/blob/main/docs/guide/limitations.md) | [Security](https://github.com/Mozia-Platform/mozia-docs/blob/main/docs/guide/security.md) | [Troubleshooting](https://github.com/Mozia-Platform/mozia-docs/blob/main/docs/guide/troubleshooting.md) |
 
 ## Compatibility
 
 | Component | Supported |
 | --- | --- |
-| Database | **PostgreSQL 16**, the only supported engine ([Compatibility](docs-site/guide/compatibility.md)) |
+| Database | **PostgreSQL 16**, the only supported engine ([Compatibility](https://github.com/Mozia-Platform/mozia-docs/blob/main/docs/guide/compatibility.md)) |
 | PHP | 8.2 or newer; tested on 8.2 and 8.4. The Docker image ships 8.3 |
 | Framework | Laravel 12 (locked at 12.71.0) |
 | Build | Node.js and npm for the Dashboard assets (CI uses Node.js 22); the Docker build brings its own |
@@ -157,7 +159,7 @@ keep working, and backups taken before the upgrade can contain their values.
 - Keep `APP_KEY` in your secrets backup, apart from database backups: a restore needs it.
 
 Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md). Hardening
-guidance: [Security](docs-site/guide/security.md).
+guidance: [Security](https://github.com/Mozia-Platform/mozia-docs/blob/main/docs/guide/security.md).
 
 ## Development
 
