@@ -429,13 +429,13 @@ echo "File uploaded, and an unauthenticated request for it is refused (401)."
 > **Publication status.** `mozia-cli` 0.1.0 on npm declares MIT in its metadata; the
 > licence is Apache-2.0, and 0.2.0 will be published under it.
 >
-> **Client SDKs do not offer push or cloud functions.** Core 1.0 serves those only to a
-> server key (`X-Mozia-Api-Key`), which must never ship in a client. In the 0.3.0 / 0.2.0
-> candidates, the client SDKs' `push` and `functions` methods fail locally with code
-> `CLIENT_UNSUPPORTED`, without sending a request.
+> **Client SDKs do not offer push or cloud functions.** Core serves those only to a server key
+> (`X-Mozia-Api-Key`), which must never ship in a client. In `@mozia/js` 0.3.0 and
+> `@mozia/react-native` 0.2.0, the client SDKs' `push` and `functions` methods fail locally with
+> code `CLIENT_UNSUPPORTED`, without sending a request.
 >
-> Live verification of every SDK against Core 1.0.0 on PostgreSQL 16 is pending
-> (MOZIA-SDK-REMEDIATION-01); see `docs-site/sdks/index.md`.
+> SDK status and references: the [SDK pages](https://github.com/Mozia-Platform/mozia-docs/blob/main/docs/sdks/index.md)
+> of the Mozia documentation.
 
 ### Example
 
