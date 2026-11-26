@@ -117,5 +117,5 @@ npm; the CLI, Flutter, iOS and Android SDKs are not published yet — see
 
 ## Scope
 
-Everything here describes **self-hosted Mozia Core**. Hosted and commercial functionality
-is a separate, private product and is not documented here.
+Everything here describes **self-hosted Mozia Core**. **Mozia Cloud** — coming soon, a
+hosted way to use Mozia; not available yet — is not documented here.

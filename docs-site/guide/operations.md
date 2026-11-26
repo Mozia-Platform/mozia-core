@@ -84,6 +84,44 @@ To end the older CLI sessions sooner, run
 `--days=0` expires them all immediately. You might do this because those tokens could have
 been obtained with a password alone.
 
+### Upgrading to 1.1.0: app keys
+
+Core 1.1.0 stores the keys it issues as a hash only. Its migration is additive: keys created
+before the upgrade keep their ids, types, scopes, expiry and revocation, and keep working.
+Rolling it back is refused once a hash-only key exists; restore the pre-upgrade backup
+instead. The full procedure is the repository's `docs/operations/API_KEYS_MIGRATION.md`.
+
+#### Legacy key values
+
+Keys created before 1.1.0 still have a **plaintext copy** of their value in the database
+(the key listing reports `hash_only: false`), and so does every backup that includes them.
+Remove the copies once clients have run on 1.1.0 for a release cycle:
+
+```bash
+php artisan mozia:keys:purge-plaintext       # dry run: counts only, changes nothing
+php artisan mozia:keys:purge-plaintext --force \
+  --confirm-database=<current database name> --backup=<verified mozia:backup directory>
+```
+
+- The dry run is the default. It prints the database it would change and counts; never a
+  value.
+- Executing needs all three: `--force`, the exact current database name, and a backup that
+  `mozia:backup-verify` accepts. Take that backup just before.
+- A row is cleared only when its value matches its stored hash; others are kept and
+  reported, and the command exits non-zero.
+- Keys keep working afterwards. Backups taken before the purge still hold the values: rotate
+  any secret key such a backup may have exposed.
+
+#### Request logs from before 1.1.0
+
+Before 1.1.0 the API request log (DevTools → API logs) stored the `X-Mozia-App-Key` header
+unredacted, so old rows can hold the values of public keys and of `file_key` and
+`webhook_key` keys sent in it. 1.1.0 redacts that header and every `mz_…` value. Old rows
+are not rewritten: remove them with [retention](#retention) by setting
+`MOZIA_RETENTION_API_REQUEST_LOGS_DAYS` and running
+`php artisan mozia:prune --category=api_request_logs`. Rotate a `file_key` or `webhook_key`
+that was sent in that header.
+
 ## Dashboard accounts
 
 - **More platform administrators:** `php artisan mozia:make-super-admin` (shell access

@@ -92,6 +92,9 @@ Keys are typed, and the type decides what the key may do.
 A public key is never authorised to write a record. Client writes need an app-user session
 token in addition to the public key; server-side writes use a secret key.
 
+A new app gets one public **Default client key**; a secret server key only when you ask for
+one ([Keys](/api/keys#keys-a-new-app-gets)).
+
 **A key's value is returned exactly once**, in the response that creates it, as `raw_key`.
 Listing keys returns metadata only. If you lose it, regenerate — which invalidates the
 old value.

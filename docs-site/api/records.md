@@ -34,6 +34,20 @@ curl -s -X POST http://127.0.0.1:8080/api/apps/1/collections/1/records \
 }
 ```
 
+## Update
+
+```bash
+curl -s -X PATCH http://127.0.0.1:8080/api/apps/1/collections/1/records/1 \
+  -H "X-Mozia-App-Key: KEY" -H "X-Mozia-Session-Token: TOKEN" \
+  -H 'Content-Type: application/json' -H 'Accept: application/json' \
+  -d '{"data":{"count":8}}'
+```
+
+`PUT` and `PATCH` are the same operation. The fields under `data` are **merged** into the
+record: fields you leave out keep their values, and `PUT` does not replace the record.
+Only the fields sent are validated against the schema. Send a field as `null` to clear it.
+The response is the whole updated record.
+
 ## Query
 
 `where` is a **JSON object** passed as a query parameter, JSON- and URL-encoded:

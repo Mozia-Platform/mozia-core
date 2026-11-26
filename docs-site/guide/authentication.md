@@ -61,6 +61,11 @@ X-Mozia-Session-Token: SESSION_TOKEN
 `GET /api/apps/{app}/auth/me` returns the current app user.
 `POST /api/apps/{app}/auth/logout` ends the session.
 
+A session token authenticates on its own: signup and login do not require an app key, and
+revoking or rotating an app key does not sign anyone out. To end a user's access, revoke
+their sessions, one at a time or with **Sign out everywhere**; the user can sign in again
+with their password. See [Sessions and keys](/guide/security#sessions-and-keys).
+
 ## Common errors
 
 | Status | `code` | Usually means |
