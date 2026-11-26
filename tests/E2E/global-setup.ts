@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { chromium } from '@playwright/test';
+import { integrationBaseUrl } from './base-url';
 
 /**
  * Provision the world the browser suite tests, and sign each role in once.
@@ -21,7 +22,14 @@ import { chromium } from '@playwright/test';
  * form still drive it for real.
  */
 export const FIXTURE_PATH = resolve('storage/e2e/fixture.json');
-export const ROLES = ['owner', 'manager', 'reader', 'nobody', 'outsider', 'support'] as const;
+export const ROLES = [
+    'owner',
+    'manager',
+    'reader',
+    'nobody',
+    'outsider',
+    'support',
+] as const;
 export type Role = (typeof ROLES)[number];
 
 export function statePath(role: Role): string {
@@ -29,15 +37,21 @@ export function statePath(role: Role): string {
 }
 
 export default async function globalSetup(): Promise<void> {
-    const output = execFileSync('php', ['artisan', '--env=integration', 'mozia:e2e-fixture', '--json'], {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    const output = execFileSync(
+        'php',
+        ['artisan', '--env=integration', 'mozia:e2e-fixture', '--json'],
+        {
+            encoding: 'utf8',
+            stdio: ['ignore', 'pipe', 'pipe'],
+        },
+    );
 
     const start = output.indexOf('{');
 
     if (start === -1) {
-        throw new Error(`mozia:e2e-fixture produced no JSON. Output was:\n${output}`);
+        throw new Error(
+            `mozia:e2e-fixture produced no JSON. Output was:\n${output}`,
+        );
     }
 
     const fixture = JSON.parse(output.slice(start)) as {
@@ -48,7 +62,7 @@ export default async function globalSetup(): Promise<void> {
     mkdirSync(dirname(FIXTURE_PATH), { recursive: true });
     writeFileSync(FIXTURE_PATH, JSON.stringify(fixture, null, 2));
 
-    const baseURL = process.env.MOZIA_INTEGRATION_BASE_URL ?? 'http://127.0.0.1:8088';
+    const baseURL = integrationBaseUrl();
     const browser = await chromium.launch();
 
     try {
@@ -58,10 +72,14 @@ export default async function globalSetup(): Promise<void> {
 
             await page.goto('/login');
             await page.getByLabel('Email address').fill(fixture.users[role]);
-            await page.getByLabel('Password', { exact: true }).fill(fixture.password);
+            await page
+                .getByLabel('Password', { exact: true })
+                .fill(fixture.password);
 
             await Promise.all([
-                page.waitForURL((url) => !url.pathname.startsWith('/login'), { timeout: 20_000 }),
+                page.waitForURL((url) => !url.pathname.startsWith('/login'), {
+                    timeout: 20_000,
+                }),
                 page.getByRole('button', { name: 'Log in' }).click(),
             ]);
 

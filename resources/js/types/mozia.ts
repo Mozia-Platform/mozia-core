@@ -181,13 +181,12 @@ export type IssuedAppKey = {
 export type AppSession = {
     id: number;
     app_id: number;
-    user_id: number;
-    user?: {
+    app_user_id: number;
+    app_user?: {
         id: number;
         name: string;
-        email: string;
+        email?: string;
     };
-    token: string;
     device_info: {
         device_name?: string;
         os?: string;
@@ -206,12 +205,12 @@ export type Installation = {
     app_id: number;
     device_token: string;
     device_type: string;
-    user_id: number | null;
-    user?: {
+    app_user_id: number | null;
+    app_user?: {
         id: number;
         name: string;
-        email: string;
-    };
+        email?: string;
+    } | null;
     app_version: string | null;
     locale: string | null;
     push_type: string | null;
