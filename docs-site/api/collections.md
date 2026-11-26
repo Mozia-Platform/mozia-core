@@ -33,6 +33,10 @@ A collection name is unique within its app, compared exactly (case-sensitive: `N
 answers `422 VALIDATION_ERROR` with `errors.name` ("A collection with this name already
 exists in this app.").
 
+A caller who may not change the app's collections (an app user, a public key, a member
+without `app.update`) gets `403` before the body is validated, so neither a taken name nor
+a relation's `target_collection` tells them which collections exist.
+
 Deleting a collection deletes its records in the same transaction; record version
 history is kept.
 
