@@ -112,6 +112,19 @@ test('the owner gets both lists and every capability flag', function () {
         ->and($props['installations']['data'])->toHaveCount(1);
 });
 
+test('each session row names its app user under app_user, which the page labels it by', function () {
+    [$app, $owner, $session] = sesstabFixture();
+
+    $props = sesstabProps($this->actingAs($owner)->get("/apps/{$app->id}/settings")->assertOk());
+    $row = $props['sessions']['data'][0];
+
+    // resources/js/types/mozia.ts AppSession reads app_user_id and app_user.name; the old
+    // user_id / user keys were never sent, so every row read "User #undefined".
+    expect($row['app_user_id'])->toBe($session->app_user_id)
+        ->and($row['app_user']['name'])->toBe('Sasha Sessiontab')
+        ->and($row)->not->toHaveKeys(['user', 'user_id', 'token', 'token_hash']);
+});
+
 test('a member with only sessions.read sees sessions but no revoke and no installations', function () {
     [$app] = sesstabFixture();
     $reader = sesstabMember($app, 'session-reader', [Permission::SessionsRead]);

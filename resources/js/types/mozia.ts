@@ -181,13 +181,12 @@ export type IssuedAppKey = {
 export type AppSession = {
     id: number;
     app_id: number;
-    user_id: number;
-    user?: {
+    app_user_id: number;
+    app_user?: {
         id: number;
         name: string;
-        email: string;
+        email?: string;
     };
-    token: string;
     device_info: {
         device_name?: string;
         os?: string;

@@ -1658,7 +1658,7 @@ function SessionsTab({
 }
 
 function sessionUserName(session: AppSession): string {
-    return session.user?.name ?? `User #${session.user_id}`;
+    return session.app_user?.name ?? `User #${session.app_user_id}`;
 }
 
 function SectionNoAccess({
