@@ -19,6 +19,10 @@ and nothing runs on a schedule until `MOZIA_RETENTION_SCHEDULE=true`.
 | `analytics` | app analytics events | **Product data** | **nothing** | kept forever |
 | `records`, `files`, `collections`, … | application data | User data | never by retention | — |
 
+Request-log rows written by Core 1.0.x can contain app-key values: the `X-Mozia-App-Key`
+header was not redacted then. Core 1.1.0 redacts it. Pruning `api_request_logs` is the way to
+remove the older rows ([API_KEYS_MIGRATION.md](API_KEYS_MIGRATION.md#request-logs-from-before-110)).
+
 Before REL-07B, `cleanExpired()` existed on the three app-credential services, but nothing
 called it, and each was one unbounded `DELETE`. They now delegate to the bounded pruner.
 No legal-hold mechanism exists in Core. Pruning therefore has nothing to honour, and an

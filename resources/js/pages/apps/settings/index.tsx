@@ -21,7 +21,12 @@ import {
     OneTimeKeyPanel,
 } from '@/components/mozia/one-time-key-panel';
 import AppLayout from '@/layouts/app-layout';
-import { ApiError, appKeysApi } from '@/services/api';
+import {
+    ApiError,
+    appKeysApi,
+    appSessionsApi,
+    installationsApi,
+} from '@/services/api';
 import type {
     AppKey,
     AppSession,
@@ -81,6 +86,15 @@ function apiHeaders(): Record<string, string> {
 
 type Tab = 'general' | 'keys' | 'sessions';
 
+/** What the signed-in member may do here; each flag mirrors the API's own gate. */
+type SettingsCan = {
+    manageKeys: boolean;
+    viewSessions: boolean;
+    revokeSessions: boolean;
+    viewInstallations: boolean;
+    deleteInstallations: boolean;
+};
+
 export default function AppSettings({
     app,
     keys,
@@ -92,7 +106,7 @@ export default function AppSettings({
     keys: { data: AppKey[] };
     sessions: { data: AppSession[] };
     installations: { data: Installation[] };
-    can: { manageKeys: boolean };
+    can: SettingsCan;
 }) {
     const appData = app.data;
     const [activeTab, setActiveTab] = useState<Tab>('general');
@@ -166,6 +180,7 @@ export default function AppSettings({
                         app={appData}
                         sessions={sessions.data}
                         installations={installations.data}
+                        can={can}
                     />
                 )}
             </div>
@@ -1411,45 +1426,48 @@ function RevokeKeyDialog({
 
 /* ─── Sessions & Installations Tab ───────────────────── */
 
+type SessionsTabCan = Pick<
+    SettingsCan,
+    | 'viewSessions'
+    | 'revokeSessions'
+    | 'viewInstallations'
+    | 'deleteInstallations'
+>;
+
+type PendingRemoval =
+    | { kind: 'session'; session: AppSession }
+    | { kind: 'installation'; installation: Installation };
+
 function SessionsTab({
     app,
     sessions,
     installations,
+    can,
 }: {
     app: MoziaApp;
     sessions: AppSession[];
     installations: Installation[];
+    can: SessionsTabCan;
 }) {
-    function handleRevokeSession(session: AppSession) {
-        if (!confirm('Revoke this session? The user will be logged out.')) {
-            return;
-        }
+    const [pending, setPending] = useState<PendingRemoval | null>(null);
+    const returnFocusRef = useRef<HTMLElement | null>(null);
 
-        fetch(`/api/apps/${app.id}/sessions/${session.id}/revoke`, {
-            method: 'POST',
-            headers: apiHeaders(),
-            credentials: 'same-origin',
-        })
-            .then(() => router.reload())
-            .catch(console.error);
+    function handleCloseAutoFocus(event: Event) {
+        event.preventDefault();
+
+        const target = returnFocusRef.current;
+
+        if (target && target.isConnected) {
+            target.focus();
+        }
     }
 
-    function handleDeleteInstallation(installation: Installation) {
-        if (
-            !confirm(
-                'Remove this installation? Push notifications will stop for this device.',
-            )
-        ) {
-            return;
-        }
-
-        fetch(`/api/apps/${app.id}/installations/${installation.id}`, {
-            method: 'DELETE',
-            headers: apiHeaders(),
-            credentials: 'same-origin',
-        })
-            .then(() => router.reload())
-            .catch(console.error);
+    function handleRemoved() {
+        const kind = pending?.kind;
+        setPending(null);
+        router.reload({
+            only: [kind === 'installation' ? 'installations' : 'sessions'],
+        });
     }
 
     return (
@@ -1461,13 +1479,20 @@ function SessionsTab({
                         <Monitor className="size-5" />
                         Active sessions
                     </CardTitle>
-                    <CardDescription>
-                        {sessions.length} active session
-                        {sessions.length !== 1 ? 's' : ''}
-                    </CardDescription>
+                    {can.viewSessions && (
+                        <CardDescription>
+                            {sessions.length} active session
+                            {sessions.length !== 1 ? 's' : ''}
+                        </CardDescription>
+                    )}
                 </CardHeader>
                 <CardContent>
-                    {sessions.length === 0 ? (
+                    {!can.viewSessions ? (
+                        <SectionNoAccess
+                            title="You don't have permission to view this app's sessions."
+                            description="Ask an app owner or admin for a role that includes viewing sessions."
+                        />
+                    ) : sessions.length === 0 ? (
                         <p className="py-4 text-center text-sm text-muted-foreground">
                             No active sessions.
                         </p>
@@ -1484,8 +1509,7 @@ function SessionsTab({
                                         </div>
                                         <div>
                                             <p className="text-sm font-medium">
-                                                {session.user?.name ??
-                                                    `User #${session.user_id}`}
+                                                {sessionUserName(session)}
                                             </p>
                                             <p className="text-xs text-muted-foreground">
                                                 {session.device_info
@@ -1523,15 +1547,23 @@ function SessionsTab({
                                                 Expired
                                             </Badge>
                                         )}
-                                        <Button
-                                            variant="destructive"
-                                            size="sm"
-                                            onClick={() =>
-                                                handleRevokeSession(session)
-                                            }
-                                        >
-                                            Revoke session
-                                        </Button>
+                                        {can.revokeSessions && (
+                                            <Button
+                                                variant="destructive"
+                                                size="sm"
+                                                aria-label={`Revoke session for ${sessionUserName(session)}`}
+                                                onClick={(e) => {
+                                                    returnFocusRef.current =
+                                                        e.currentTarget;
+                                                    setPending({
+                                                        kind: 'session',
+                                                        session,
+                                                    });
+                                                }}
+                                            >
+                                                Revoke session
+                                            </Button>
+                                        )}
                                     </div>
                                 </div>
                             ))}
@@ -1547,13 +1579,20 @@ function SessionsTab({
                         <Smartphone className="size-5" />
                         SDK installations
                     </CardTitle>
-                    <CardDescription>
-                        {installations.length} registered device
-                        {installations.length !== 1 ? 's' : ''}
-                    </CardDescription>
+                    {can.viewInstallations && (
+                        <CardDescription>
+                            {installations.length} registered device
+                            {installations.length !== 1 ? 's' : ''}
+                        </CardDescription>
+                    )}
                 </CardHeader>
                 <CardContent>
-                    {installations.length === 0 ? (
+                    {!can.viewInstallations ? (
+                        <SectionNoAccess
+                            title="You don't have permission to view this app's installations."
+                            description="Ask an app owner or admin for a role that includes viewing SDK installations."
+                        />
+                    ) : installations.length === 0 ? (
                         <p className="py-4 text-center text-sm text-muted-foreground">
                             No installations registered yet.
                         </p>
@@ -1589,24 +1628,168 @@ function SessionsTab({
                                             </p>
                                         </div>
                                     </div>
-                                    <Button
-                                        variant="destructive"
-                                        size="sm"
-                                        onClick={() =>
-                                            handleDeleteInstallation(
-                                                installation,
-                                            )
-                                        }
-                                    >
-                                        <Trash2 className="size-3.5" />
-                                        Remove device
-                                    </Button>
+                                    {can.deleteInstallations && (
+                                        <Button
+                                            variant="destructive"
+                                            size="sm"
+                                            aria-label={`Remove device (${installation.device_type})`}
+                                            onClick={(e) => {
+                                                returnFocusRef.current =
+                                                    e.currentTarget;
+                                                setPending({
+                                                    kind: 'installation',
+                                                    installation,
+                                                });
+                                            }}
+                                        >
+                                            <Trash2
+                                                className="size-3.5"
+                                                aria-hidden
+                                            />
+                                            Remove device
+                                        </Button>
+                                    )}
                                 </div>
                             ))}
                         </div>
                     )}
                 </CardContent>
             </Card>
+
+            {pending?.kind === 'session' && (
+                <ConfirmRemovalDialog
+                    title="Revoke this session?"
+                    description={`${sessionUserName(pending.session)} will be signed out on this device.`}
+                    confirmLabel="Revoke session"
+                    pendingLabel="Revoking…"
+                    failureTitle="The session wasn't revoked."
+                    onConfirm={() =>
+                        appSessionsApi.revoke(app.id, pending.session.id)
+                    }
+                    onClose={() => setPending(null)}
+                    onCloseAutoFocus={handleCloseAutoFocus}
+                    onDone={handleRemoved}
+                />
+            )}
+            {pending?.kind === 'installation' && (
+                <ConfirmRemovalDialog
+                    title="Remove this installation?"
+                    description="Push notifications will stop for this device."
+                    confirmLabel="Remove installation"
+                    pendingLabel="Removing…"
+                    failureTitle="The installation wasn't removed."
+                    onConfirm={() =>
+                        installationsApi.remove(app.id, pending.installation.id)
+                    }
+                    onClose={() => setPending(null)}
+                    onCloseAutoFocus={handleCloseAutoFocus}
+                    onDone={handleRemoved}
+                />
+            )}
         </div>
+    );
+}
+
+function sessionUserName(session: AppSession): string {
+    return session.user?.name ?? `User #${session.user_id}`;
+}
+
+function SectionNoAccess({
+    title,
+    description,
+}: {
+    title: string;
+    description: string;
+}) {
+    return (
+        <Alert role="status">
+            <ShieldAlert aria-hidden />
+            <AlertTitle className="line-clamp-none">{title}</AlertTitle>
+            <AlertDescription>
+                <p>{description}</p>
+            </AlertDescription>
+        </Alert>
+    );
+}
+
+function ConfirmRemovalDialog({
+    title,
+    description,
+    confirmLabel,
+    pendingLabel,
+    failureTitle,
+    onConfirm,
+    onClose,
+    onCloseAutoFocus,
+    onDone,
+}: {
+    title: string;
+    description: string;
+    confirmLabel: string;
+    pendingLabel: string;
+    failureTitle: string;
+    onConfirm: () => Promise<unknown>;
+    onClose: () => void;
+    onCloseAutoFocus: (event: Event) => void;
+    onDone: () => void;
+}) {
+    const [submitting, setSubmitting] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+
+    async function handleConfirm(e: FormEvent) {
+        e.preventDefault();
+        setSubmitting(true);
+        setError(null);
+
+        try {
+            await onConfirm();
+            onDone();
+        } catch (err) {
+            const failure = describeFailure(err, []);
+            setError(
+                failure.status === 403
+                    ? 'You don’t have permission to do this.'
+                    : (failure.message ?? 'The request failed.'),
+            );
+            setSubmitting(false);
+        }
+    }
+
+    return (
+        <Dialog
+            open
+            onOpenChange={(open) => {
+                if (!open && !submitting) onClose();
+            }}
+        >
+            <DialogContent onCloseAutoFocus={onCloseAutoFocus}>
+                <DialogHeader>
+                    <DialogTitle className="break-words">{title}</DialogTitle>
+                    <DialogDescription>{description}</DialogDescription>
+                </DialogHeader>
+                <form onSubmit={handleConfirm} className="space-y-4">
+                    {error && (
+                        <AlertError title={failureTitle} errors={[error]} />
+                    )}
+                    <DialogFooter>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            disabled={submitting}
+                            onClick={onClose}
+                        >
+                            Cancel
+                        </Button>
+                        <Button
+                            type="submit"
+                            variant="destructive"
+                            disabled={submitting}
+                        >
+                            {submitting ? pendingLabel : confirmLabel}
+                        </Button>
+                    </DialogFooter>
+                </form>
+            </DialogContent>
+        </Dialog>
     );
 }

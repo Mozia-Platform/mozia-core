@@ -3,6 +3,11 @@
 **Goal:** sign in, create a note, query it back, handle a rejection, clean up —
 in one file you can run with `node`.
 
+**Before you start:** this page uses the `notes` collection from the
+[Example app](../guide/example-app), where app users may create, read, update and delete,
+and an app user who can sign in. With the narrower grants of the
+[Quick Start](../guide/quick-start) (read and create only), the final delete is refused.
+
 ## Install
 
 `npm install @mozia/js` installs **0.3.0**, the version this page documents. See

@@ -1,4 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
+import { integrationBaseUrl } from './tests/E2E/base-url';
 
 /**
  * QA-03 — browser tests against a real Mozia deployment.
@@ -17,7 +18,7 @@ import { defineConfig, devices } from '@playwright/test';
  * silently change what it is testing.
  */
 
-const baseURL = process.env.MOZIA_INTEGRATION_BASE_URL ?? 'http://127.0.0.1:8088';
+const baseURL = integrationBaseUrl();
 
 export default defineConfig({
     testDir: './tests/E2E',
@@ -33,7 +34,11 @@ export default defineConfig({
     expect: { timeout: 10_000 },
     globalSetup: './tests/E2E/global-setup.ts',
     reporter: process.env.CI
-        ? [['list'], ['html', { open: 'never', outputFolder: 'storage/e2e/report' }], ['json', { outputFile: 'storage/e2e/results.json' }]]
+        ? [
+              ['list'],
+              ['html', { open: 'never', outputFolder: 'storage/e2e/report' }],
+              ['json', { outputFile: 'storage/e2e/results.json' }],
+          ]
         : [['list']],
     outputDir: 'storage/e2e/artifacts',
     use: {
