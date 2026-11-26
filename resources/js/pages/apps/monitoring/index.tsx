@@ -94,7 +94,7 @@ export default function MonitoringPage({
     return (
         <AppLayout breadcrumbs={breadcrumbs}>
             <Head title={`${appData.name} - Monitoring`} />
-            <div className="flex h-full flex-1 flex-col gap-6 p-6">
+            <div className="flex h-full min-w-0 flex-1 flex-col gap-6 p-4 sm:p-6 lg:p-8">
                 <div className="flex items-center justify-between">
                     <div>
                         <h1 className="text-2xl font-bold">Monitoring</h1>
@@ -330,7 +330,7 @@ export default function MonitoringPage({
                                 </p>
                             </div>
                         ) : (
-                            <div className="overflow-x-auto rounded-lg border">
+                            <div className="overflow-x-auto rounded-xl border bg-card">
                                 <table className="w-full text-sm">
                                     <thead>
                                         <tr className="border-b bg-muted/50">

@@ -4,7 +4,10 @@ import {
     ArrowUpDown,
     Check,
     ChevronDown,
+    Globe,
+    Lock,
     Pencil,
+    Trash2,
     X,
 } from 'lucide-react';
 import { type FormEvent, useCallback, useState } from 'react';
@@ -158,9 +161,11 @@ export function RecordTable({
 
     if (records.length === 0) {
         return (
-            <div className="rounded-lg border border-dashed p-8 text-center">
-                <p className="text-muted-foreground">
-                    No records found in this collection.
+            <div className="rounded-xl border border-dashed bg-card px-6 py-10 text-center">
+                <p className="font-semibold">No records yet</p>
+                <p className="mt-1 text-sm text-muted-foreground">
+                    Add the first record with Add record, or create records
+                    through the API or an SDK.
                 </p>
             </div>
         );
@@ -198,24 +203,35 @@ export function RecordTable({
                 </DropdownMenu>
             </div>
 
-            <div className="overflow-x-auto rounded-lg border">
+            <div className="overflow-x-auto rounded-xl border bg-card">
                 <table className="w-full text-sm">
-                    <thead>
-                        <tr className="border-b bg-muted/50">
-                            <th className="px-4 py-3 text-left font-medium">
+                    <thead className="text-ink-2">
+                        <tr className="border-b bg-muted/60">
+                            <th className="h-11 px-4 text-right font-semibold">
                                 ID
                             </th>
                             {displayKeys.map((key) => (
                                 <th
                                     key={key}
-                                    className="px-4 py-3 text-left font-medium"
+                                    className={`h-11 px-4 font-semibold ${
+                                        schemaMap.get(key)?.type === 'number'
+                                            ? 'text-right'
+                                            : 'text-left'
+                                    }`}
+                                    aria-sort={
+                                        sortField === key
+                                            ? sortOrder === 'desc'
+                                                ? 'descending'
+                                                : 'ascending'
+                                            : undefined
+                                    }
                                 >
                                     <button
                                         type="button"
                                         onClick={() =>
                                             onSort ? handleSort(key) : undefined
                                         }
-                                        className={`flex items-center gap-1 ${
+                                        className={`inline-flex items-center gap-1.5 rounded-sm whitespace-nowrap ${
                                             onSort
                                                 ? 'cursor-pointer hover:text-foreground'
                                                 : ''
@@ -223,8 +239,8 @@ export function RecordTable({
                                     >
                                         {key}
                                         {schemaMap.has(key) && (
-                                            <span className="font-normal text-muted-foreground">
-                                                ({schemaMap.get(key)!.type})
+                                            <span className="font-mono text-xs font-normal text-muted-foreground">
+                                                {schemaMap.get(key)!.type}
                                             </span>
                                         )}
                                         {onSort && (
@@ -243,14 +259,16 @@ export function RecordTable({
                                     </button>
                                 </th>
                             ))}
-                            <th className="px-4 py-3 text-left font-medium">
+                            <th className="h-11 px-4 text-left font-semibold">
                                 ACL
                             </th>
-                            <th className="px-4 py-3 text-left font-medium">
+                            <th className="h-11 px-4 text-left font-semibold">
                                 Created
                             </th>
                             {onRecordDeleted && (
-                                <th className="w-12 px-4 py-3" />
+                                <th className="h-11 w-12 px-4">
+                                    <span className="sr-only">Actions</span>
+                                </th>
                             )}
                         </tr>
                     </thead>
@@ -258,7 +276,7 @@ export function RecordTable({
                         {records.map((record) => (
                             <tr
                                 key={record.id}
-                                className={`border-b transition-colors hover:bg-muted/25 ${
+                                className={`border-b transition-colors last:border-b-0 hover:bg-accent/70 ${
                                     onRecordClick ? 'cursor-pointer' : ''
                                 }`}
                                 onClick={() =>
@@ -267,13 +285,18 @@ export function RecordTable({
                                         : onRecordClick?.(record)
                                 }
                             >
-                                <td className="px-4 py-3 font-mono text-xs">
+                                <td className="h-11 px-4 text-right font-mono text-xs text-muted-foreground">
                                     {record.id}
                                 </td>
                                 {displayKeys.map((key) => (
                                     <td
                                         key={key}
-                                        className="max-w-[200px] px-4 py-2"
+                                        className={`h-11 max-w-[240px] px-4 py-1.5 ${
+                                            schemaMap.get(key)?.type ===
+                                            'number'
+                                                ? 'text-right'
+                                                : ''
+                                        }`}
                                     >
                                         {editingCell?.recordId === record.id &&
                                         editingCell?.field === key ? (
@@ -302,7 +325,7 @@ export function RecordTable({
                                                     className="size-8"
                                                     disabled={saving}
                                                 >
-                                                    <Check className="size-4 text-green-600" />
+                                                    <Check className="size-4 text-success" />
                                                 </Button>
                                                 <Button
                                                     type="button"
@@ -316,7 +339,12 @@ export function RecordTable({
                                             </form>
                                         ) : (
                                             <div
-                                                className="group flex items-center gap-1"
+                                                className={`group flex items-center gap-1 ${
+                                                    schemaMap.get(key)?.type ===
+                                                    'number'
+                                                        ? 'justify-end'
+                                                        : ''
+                                                }`}
                                                 onClick={(e) =>
                                                     e.stopPropagation()
                                                 }
@@ -335,8 +363,9 @@ export function RecordTable({
                                                                 key,
                                                             )
                                                         }
-                                                        className="text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:text-foreground"
+                                                        className="rounded-sm text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100"
                                                         title="Edit"
+                                                        aria-label={`Edit ${key} of record ${record.id}`}
                                                     >
                                                         <Pencil className="size-3.5" />
                                                     </button>
@@ -345,40 +374,38 @@ export function RecordTable({
                                         )}
                                     </td>
                                 ))}
-                                <td className="px-4 py-3">
+                                <td className="h-11 px-4">
                                     {record.acl ? (
-                                        <Badge
-                                            variant="outline"
-                                            className="text-xs"
-                                        >
+                                        <Badge variant="warning">
+                                            <Lock aria-hidden />
                                             Restricted
                                         </Badge>
                                     ) : (
-                                        <Badge
-                                            variant="secondary"
-                                            className="text-xs"
-                                        >
+                                        <Badge variant="neutral">
+                                            <Globe aria-hidden />
                                             Public
                                         </Badge>
                                     )}
                                 </td>
-                                <td className="px-4 py-3 text-xs text-muted-foreground">
+                                <td className="h-11 px-4 text-xs whitespace-nowrap text-muted-foreground">
                                     {new Date(
                                         record.created_at,
                                     ).toLocaleDateString()}
                                 </td>
                                 {onRecordDeleted && (
-                                    <td className="px-4 py-3">
+                                    <td className="h-11 px-2">
                                         <Button
                                             variant="ghost"
                                             size="icon"
-                                            className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                                            className="size-8 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                                            title="Delete record"
+                                            aria-label={`Delete record ${record.id}`}
                                             onClick={(e) => {
                                                 e.stopPropagation();
                                                 handleDelete(record);
                                             }}
                                         >
-                                            <X className="size-4" />
+                                            <Trash2 className="size-4" />
                                         </Button>
                                     </td>
                                 )}

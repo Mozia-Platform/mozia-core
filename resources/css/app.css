@@ -9,13 +9,19 @@
 
 @theme {
     --font-sans:
-        'Instrument Sans', ui-sans-serif, system-ui, sans-serif,
-        'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol',
+        Manrope, ui-sans-serif, system-ui, -apple-system, 'Segoe UI',
+        sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol',
         'Noto Color Emoji';
+    --font-mono:
+        'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
-    --radius-lg: var(--radius);
-    --radius-md: calc(var(--radius) - 2px);
-    --radius-sm: calc(var(--radius) - 4px);
+    /* Radii by hierarchy (brand spec section 4): 6px inputs and badges,
+       8px buttons, 12px cards and tables, 16px dialogs and hero panels. */
+    --radius-sm: 0.25rem;
+    --radius-md: 0.375rem;
+    --radius-lg: 0.5rem;
+    --radius-xl: 0.75rem;
+    --radius-2xl: 1rem;
 
     --color-background: var(--background);
     --color-foreground: var(--foreground);
@@ -28,22 +34,37 @@
 
     --color-primary: var(--primary);
     --color-primary-foreground: var(--primary-foreground);
+    --color-primary-hover: var(--primary-hover);
 
     --color-secondary: var(--secondary);
     --color-secondary-foreground: var(--secondary-foreground);
 
     --color-muted: var(--muted);
     --color-muted-foreground: var(--muted-foreground);
+    --color-ink-2: var(--ink-2);
 
     --color-accent: var(--accent);
     --color-accent-foreground: var(--accent-foreground);
 
     --color-destructive: var(--destructive);
     --color-destructive-foreground: var(--destructive-foreground);
+    --color-on-destructive: var(--on-destructive);
+
+    --color-success: var(--success);
+    --color-success-soft: var(--success-soft);
+    --color-warning: var(--warning);
+    --color-warning-soft: var(--warning-soft);
+    --color-info-soft: var(--info-soft);
+    --color-link: var(--link);
 
     --color-border: var(--border);
+    --color-divider: var(--divider);
     --color-input: var(--input);
     --color-ring: var(--ring);
+
+    --color-code: var(--code);
+    --color-code-foreground: var(--code-foreground);
+    --color-code-muted: var(--code-muted);
 
     --color-chart-1: var(--chart-1);
     --color-chart-2: var(--chart-2);
@@ -57,79 +78,119 @@
     --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
     --color-sidebar-accent: var(--sidebar-accent);
     --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+    --color-sidebar-active: var(--sidebar-active);
+    --color-sidebar-active-foreground: var(--sidebar-active-foreground);
     --color-sidebar-border: var(--sidebar-border);
     --color-sidebar-ring: var(--sidebar-ring);
 }
 
+/*
+ * Mozia brand tokens (MOZIA_UNIFIED_BRAND_DESIGN_SPEC section 2).
+ * Measured from the approved artwork: blue #0157FB, navy #051A47, off-white #FBFBFC.
+ * Neutrals are brand-tinted, never zinc or neutral grey.
+ */
 :root {
-    --background: oklch(1 0 0);
-    --foreground: oklch(0.145 0 0);
-    --card: oklch(1 0 0);
-    --card-foreground: oklch(0.145 0 0);
-    --popover: oklch(1 0 0);
-    --popover-foreground: oklch(0.145 0 0);
-    --primary: oklch(0.205 0 0);
-    --primary-foreground: oklch(0.985 0 0);
-    --secondary: oklch(0.97 0 0);
-    --secondary-foreground: oklch(0.205 0 0);
-    --muted: oklch(0.97 0 0);
-    --muted-foreground: oklch(0.556 0 0);
-    --accent: oklch(0.97 0 0);
-    --accent-foreground: oklch(0.205 0 0);
-    --destructive: oklch(0.577 0.245 27.325);
-    --destructive-foreground: oklch(0.577 0.245 27.325);
-    --border: oklch(0.922 0 0);
-    --input: oklch(0.922 0 0);
-    --ring: oklch(0.87 0 0);
-    --chart-1: oklch(0.646 0.222 41.116);
-    --chart-2: oklch(0.6 0.118 184.704);
-    --chart-3: oklch(0.398 0.07 227.392);
-    --chart-4: oklch(0.828 0.189 84.429);
-    --chart-5: oklch(0.769 0.188 70.08);
-    --radius: 0.625rem;
-    --sidebar: oklch(0.985 0 0);
-    --sidebar-foreground: oklch(0.145 0 0);
-    --sidebar-primary: oklch(0.205 0 0);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.97 0 0);
-    --sidebar-accent-foreground: oklch(0.205 0 0);
-    --sidebar-border: oklch(0.922 0 0);
-    --sidebar-ring: oklch(0.87 0 0);
+    --background: #fbfbfc; /* bg */
+    --foreground: #0c1733; /* ink-1 */
+    --card: #ffffff; /* surface */
+    --card-foreground: #0c1733;
+    --popover: #ffffff; /* surface-raised */
+    --popover-foreground: #0c1733;
+    --primary: #0157fb; /* blue-500, white text 5.59:1 */
+    --primary-foreground: #ffffff;
+    --primary-hover: #0f54e0; /* blue-600 */
+    --secondary: #f3f5f9; /* bg-alt */
+    --secondary-foreground: #0c1733;
+    --muted: #f3f5f9;
+    --muted-foreground: #5f6b87; /* ink-3, 5.2:1 */
+    --ink-2: #3e4a66;
+    --accent: #eef4ff; /* blue-50 */
+    --accent-foreground: #0c1733;
+    --destructive: #c42534; /* danger, white on it 5.7:1 */
+    --destructive-foreground: #c42534;
+    --on-destructive: #ffffff;
+    --success: #0b7a55;
+    --success-soft: #e6f4ee;
+    --warning: #9a5b00;
+    --warning-soft: #fdf3e3;
+    --info-soft: #eef4ff;
+    --link: #0157fb;
+    --border: #d6dbe7;
+    --divider: #e2e6ef;
+    --input: #7c88a2; /* border-input, 3.4:1 (WCAG 1.4.11) */
+    --ring: #0157fb;
+    --code: #051a47; /* navy-950 in both themes */
+    --code-foreground: #e8edf7;
+    --code-muted: #8290ac;
+    --chart-1: #0157fb;
+    --chart-2: #6f9dfd;
+    --chart-3: #051a47;
+    --chart-4: #0b7a55;
+    --chart-5: #9a5b00;
+    --radius: 0.5rem;
+    --sidebar: #f3f5f9; /* bg-alt */
+    --sidebar-foreground: #0c1733;
+    --sidebar-primary: #0157fb;
+    --sidebar-primary-foreground: #ffffff;
+    --sidebar-accent: #e7ebf3;
+    --sidebar-accent-foreground: #0c1733;
+    --sidebar-active: #dce7ff; /* blue-100 */
+    --sidebar-active-foreground: #0b47c4; /* blue-700 */
+    --sidebar-border: #e2e6ef;
+    --sidebar-ring: #0157fb;
+    --shadow-raised:
+        0 1px 2px rgb(5 26 71 / 0.06), 0 8px 24px rgb(5 26 71 / 0.08);
 }
 
 .dark {
-    --background: oklch(0.145 0 0);
-    --foreground: oklch(0.985 0 0);
-    --card: oklch(0.145 0 0);
-    --card-foreground: oklch(0.985 0 0);
-    --popover: oklch(0.145 0 0);
-    --popover-foreground: oklch(0.985 0 0);
-    --primary: oklch(0.985 0 0);
-    --primary-foreground: oklch(0.205 0 0);
-    --secondary: oklch(0.269 0 0);
-    --secondary-foreground: oklch(0.985 0 0);
-    --muted: oklch(0.269 0 0);
-    --muted-foreground: oklch(0.708 0 0);
-    --accent: oklch(0.269 0 0);
-    --accent-foreground: oklch(0.985 0 0);
-    --destructive: oklch(0.396 0.141 25.723);
-    --destructive-foreground: oklch(0.637 0.237 25.331);
-    --border: oklch(0.269 0 0);
-    --input: oklch(0.269 0 0);
-    --ring: oklch(0.439 0 0);
-    --chart-1: oklch(0.488 0.243 264.376);
-    --chart-2: oklch(0.696 0.17 162.48);
-    --chart-3: oklch(0.769 0.188 70.08);
-    --chart-4: oklch(0.627 0.265 303.9);
-    --chart-5: oklch(0.645 0.246 16.439);
-    --sidebar: oklch(0.205 0 0);
-    --sidebar-foreground: oklch(0.985 0 0);
-    --sidebar-primary: oklch(0.985 0 0);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.269 0 0);
-    --sidebar-accent-foreground: oklch(0.985 0 0);
-    --sidebar-border: oklch(0.269 0 0);
-    --sidebar-ring: oklch(0.439 0 0);
+    --background: #0a1225;
+    --foreground: #e8edf7;
+    --card: #101a33;
+    --card-foreground: #e8edf7;
+    --popover: #14203d;
+    --popover-foreground: #e8edf7;
+    --primary: #6f9dfd; /* blue-300, navy text 6.4:1 */
+    --primary-foreground: #051a47;
+    --primary-hover: #8db3fe; /* blue-200 */
+    --secondary: #14203d;
+    --secondary-foreground: #e8edf7;
+    --muted: #14203d;
+    --muted-foreground: #8290ac; /* ink-3 */
+    --ink-2: #a9b4cc;
+    --accent: #17264a;
+    --accent-foreground: #e8edf7;
+    --destructive: #ff7a84;
+    --destructive-foreground: #ff7a84;
+    --on-destructive: #051a47;
+    --success: #3dd39a;
+    --success-soft: rgb(61 211 154 / 0.12);
+    --warning: #f5b54a;
+    --warning-soft: rgb(245 181 74 / 0.12);
+    --info-soft: rgb(111 157 253 / 0.12);
+    --link: #6f9dfd;
+    --border: #27385c;
+    --divider: #1d2c4d;
+    --input: #566c9c;
+    --ring: #8db3fe;
+    --code: #051a47;
+    --code-foreground: #e8edf7;
+    --code-muted: #8290ac;
+    --chart-1: #6f9dfd;
+    --chart-2: #3dd39a;
+    --chart-3: #f5b54a;
+    --chart-4: #a7c6fe;
+    --chart-5: #ff7a84;
+    --sidebar: #080f1e;
+    --sidebar-foreground: #e8edf7;
+    --sidebar-primary: #6f9dfd;
+    --sidebar-primary-foreground: #051a47;
+    --sidebar-accent: #14203d;
+    --sidebar-accent-foreground: #e8edf7;
+    --sidebar-active: rgb(111 157 253 / 0.16);
+    --sidebar-active-foreground: #a7c6fe;
+    --sidebar-border: #1d2c4d;
+    --sidebar-ring: #8db3fe;
+    --shadow-raised: 0 8px 24px rgb(0 0 0 / 0.35);
 }
 
 @layer base {
@@ -137,8 +198,63 @@
         @apply border-border;
     }
 
+    html {
+        color-scheme: light;
+    }
+
+    html.dark {
+        color-scheme: dark;
+    }
+
     body {
-        @apply bg-background text-foreground;
+        @apply bg-background font-medium text-foreground;
+    }
+
+    /* Tables (spec section 5): ink-2 header text, tabular numbers. */
+    th {
+        color: var(--ink-2);
+    }
+
+    td {
+        font-variant-numeric: tabular-nums;
+    }
+
+    code,
+    kbd,
+    pre,
+    samp {
+        font-family: var(--font-mono);
+    }
+
+    /* One keyboard focus style everywhere: 2px ring + 2px offset in the page
+       background. Components that draw their own ring keep it. */
+    :where(
+        a,
+        button,
+        input,
+        select,
+        textarea,
+        summary,
+        [tabindex]
+    ):focus-visible {
+        outline: 2px solid var(--ring);
+        outline-offset: 2px;
+    }
+
+    /* Hover and press: 150ms ease-out (spec section 6). */
+    :where(a, button) {
+        transition-timing-function: cubic-bezier(0, 0, 0.2, 1);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+            animation-duration: 0.01ms !important;
+            animation-iteration-count: 1 !important;
+            transition-duration: 0ms !important;
+            scroll-behavior: auto !important;
+        }
     }
 }
 

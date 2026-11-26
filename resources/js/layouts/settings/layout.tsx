@@ -23,7 +23,7 @@ const sidebarNavItems: NavItem[] = [
         icon: null,
     },
     {
-        title: 'Two-Factor Auth',
+        title: 'Two-factor authentication',
         href: show(),
         icon: null,
     },

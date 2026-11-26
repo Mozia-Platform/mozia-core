@@ -56,9 +56,11 @@ function buildSnippet(
         typeof window !== 'undefined'
             ? window.location.origin
             : 'https://your-server.com';
-    const collectionLine = collection
-        ? `const COLLECTION_ID = ${collection.id}; // "${collection.name}"`
-        : "const COLLECTION_ID = 1; // replace with your collection's id (Collections page)";
+    // Comments sit on their own line so every line fits the code block at
+    // desktop and tablet widths; narrower screens scroll inside the block.
+    const collectionLines = collection
+        ? `// The "${collection.name}" collection.\nconst COLLECTION_ID = ${collection.id};`
+        : "// Your collection's id, from the Collections page.\nconst COLLECTION_ID = 1;";
 
     return `import { Mozia } from '@mozia/js';
 
@@ -69,7 +71,7 @@ const mozia = new Mozia({
 });
 
 const APP_ID = ${appId};
-${collectionLine}
+${collectionLines}
 
 const { data } = await mozia.auth.login(APP_ID, {
   email: 'user@example.com',
@@ -77,16 +79,18 @@ const { data } = await mozia.auth.login(APP_ID, {
 });
 const client = mozia.withSession(data.session_token);
 
-const { data: records } = await client.records.query(APP_ID, COLLECTION_ID, {
-  limit: 10,
-});
+const { data: records } = await client.records.query(
+  APP_ID,
+  COLLECTION_ID,
+  { limit: 10 },
+);
 `;
 }
 
 const breadcrumbs: BreadcrumbItem[] = [
     { title: 'Dashboard', href: '/dashboard' },
     { title: 'Apps', href: '/apps' },
-    { title: 'Create App', href: '/apps/create' },
+    { title: 'Create app', href: '/apps/create' },
 ];
 
 export default function AppsCreate({ templates }: { templates: Template[] }) {
@@ -195,22 +199,23 @@ export default function AppsCreate({ templates }: { templates: Template[] }) {
 
     return (
         <AppLayout breadcrumbs={breadcrumbs}>
-            <Head title="Create App" />
-            <div className="mx-auto flex max-w-2xl flex-col gap-6 p-6">
+            <Head title="Create app" />
+            <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 p-4 sm:p-6 lg:p-8">
                 {step === 'form' && (
                     <>
-                        <div className="flex items-center gap-4">
+                        <div className="flex items-start gap-3">
                             <Button variant="ghost" size="icon" asChild>
-                                <Link href="/apps">
+                                <Link href="/apps" aria-label="Back to apps">
                                     <ArrowLeft className="size-4" />
                                 </Link>
                             </Button>
                             <div>
-                                <h1 className="text-2xl font-bold">
-                                    Create New App
+                                <h1 className="text-2xl leading-tight font-bold tracking-[-0.02em]">
+                                    Create app
                                 </h1>
-                                <p className="text-muted-foreground">
-                                    Choose a template and configure your app
+                                <p className="mt-1 text-muted-foreground">
+                                    Name your app and choose where its schema
+                                    starts.
                                 </p>
                             </div>
                         </div>
@@ -220,12 +225,12 @@ export default function AppsCreate({ templates }: { templates: Template[] }) {
                                 <CardHeader>
                                     <CardTitle>App details</CardTitle>
                                     <CardDescription>
-                                        Name and describe your application
+                                        You can change both later in Settings.
                                     </CardDescription>
                                 </CardHeader>
-                                <CardContent className="space-y-4">
+                                <CardContent className="space-y-5">
                                     <div className="space-y-2">
-                                        <Label htmlFor="name">App Name</Label>
+                                        <Label htmlFor="name">App name</Label>
                                         <Input
                                             id="name"
                                             value={name}
@@ -238,7 +243,10 @@ export default function AppsCreate({ templates }: { templates: Template[] }) {
                                     </div>
                                     <div className="space-y-2">
                                         <Label htmlFor="description">
-                                            Description (optional)
+                                            Description{' '}
+                                            <span className="font-normal text-muted-foreground">
+                                                (optional)
+                                            </span>
                                         </Label>
                                         <Input
                                             id="description"
@@ -293,58 +301,83 @@ export default function AppsCreate({ templates }: { templates: Template[] }) {
 
                             <Card>
                                 <CardHeader>
-                                    <CardTitle>Template</CardTitle>
+                                    <CardTitle id="template-label">
+                                        Template
+                                    </CardTitle>
                                     <CardDescription>
-                                        Start with a pre-configured schema or
-                                        blank
+                                        Start blank or with ready-made
+                                        collections.
                                     </CardDescription>
                                 </CardHeader>
                                 <CardContent>
-                                    <div className="grid gap-3 sm:grid-cols-2">
-                                        {templates.map((t) => (
-                                            <button
-                                                key={t.id}
-                                                type="button"
-                                                onClick={() =>
-                                                    setTemplateId(t.id)
-                                                }
-                                                className={`flex flex-col items-start rounded-lg border p-4 text-left transition-colors ${
-                                                    templateId === t.id
-                                                        ? 'border-primary bg-primary/5'
-                                                        : 'border-border hover:bg-muted/50'
-                                                }`}
-                                            >
-                                                <span className="font-medium">
-                                                    {t.name}
-                                                </span>
-                                                <span className="text-sm text-muted-foreground">
-                                                    {t.description}
-                                                </span>
-                                                {t.collections.length > 0 && (
-                                                    <span className="mt-1 text-xs text-muted-foreground">
-                                                        Collections:{' '}
-                                                        {t.collections.join(
-                                                            ', ',
-                                                        )}
+                                    <div
+                                        role="group"
+                                        aria-labelledby="template-label"
+                                        className="grid gap-3 sm:grid-cols-2"
+                                    >
+                                        {templates.map((t) => {
+                                            const selected =
+                                                templateId === t.id;
+
+                                            return (
+                                                <button
+                                                    key={t.id}
+                                                    type="button"
+                                                    aria-pressed={selected}
+                                                    onClick={() =>
+                                                        setTemplateId(t.id)
+                                                    }
+                                                    className={`relative flex flex-col items-start gap-1 rounded-xl border p-4 text-left transition-colors duration-150 ease-out ${
+                                                        selected
+                                                            ? 'border-primary bg-accent ring-1 ring-primary'
+                                                            : 'border-border bg-card hover:border-input hover:bg-accent/60'
+                                                    }`}
+                                                >
+                                                    {selected && (
+                                                        <Check
+                                                            className="absolute top-3 right-3 size-4 text-link"
+                                                            aria-hidden
+                                                        />
+                                                    )}
+                                                    <span className="pr-6 font-semibold">
+                                                        {t.name}
                                                     </span>
-                                                )}
-                                            </button>
-                                        ))}
+                                                    <span className="text-sm text-muted-foreground">
+                                                        {t.description}
+                                                    </span>
+                                                    {t.collections.length >
+                                                        0 && (
+                                                        <span className="mt-1 font-mono text-xs text-muted-foreground">
+                                                            {t.collections.join(
+                                                                ', ',
+                                                            )}
+                                                        </span>
+                                                    )}
+                                                </button>
+                                            );
+                                        })}
                                     </div>
                                 </CardContent>
                             </Card>
 
                             {error && (
-                                <p className="text-sm text-destructive">
+                                <p
+                                    role="alert"
+                                    className="text-sm font-medium text-destructive"
+                                >
                                     {error}
                                 </p>
                             )}
 
-                            <div className="flex gap-3">
-                                <Button type="submit" disabled={!name.trim()}>
-                                    Create App
+                            <div className="flex flex-wrap gap-3">
+                                <Button
+                                    type="submit"
+                                    size="lg"
+                                    disabled={!name.trim()}
+                                >
+                                    Create app
                                 </Button>
-                                <Button variant="outline" asChild>
+                                <Button variant="outline" size="lg" asChild>
                                     <Link href="/apps">Cancel</Link>
                                 </Button>
                             </div>
@@ -353,32 +386,33 @@ export default function AppsCreate({ templates }: { templates: Template[] }) {
                 )}
 
                 {step === 'creating' && (
-                    <Card>
-                        <CardContent className="flex flex-col items-center justify-center py-12">
-                            <Loader2 className="size-12 animate-spin text-primary" />
-                            <p className="mt-4 text-muted-foreground">
-                                Creating app, keys, and collections…
-                            </p>
-                        </CardContent>
-                    </Card>
+                    <div
+                        role="status"
+                        className="flex flex-col items-center justify-center rounded-xl border bg-card py-14"
+                    >
+                        <Loader2 className="size-10 animate-spin text-link" />
+                        <p className="mt-4 text-muted-foreground">
+                            Creating the app, its keys and collections…
+                        </p>
+                    </div>
                 )}
 
                 {step === 'success' && result && (
                     <>
-                        <div className="flex items-center gap-4">
-                            <div className="flex size-12 shrink-0 items-center justify-center rounded-full bg-primary/10">
+                        <div className="flex items-start gap-4">
+                            <div className="flex size-11 shrink-0 items-center justify-center rounded-full bg-success-soft">
                                 <Check
-                                    className="size-6 text-primary"
+                                    className="size-5 text-success"
                                     aria-hidden
                                 />
                             </div>
                             <div className="min-w-0">
-                                <h1 className="text-2xl font-bold">
+                                <h1 className="text-2xl leading-tight font-bold tracking-[-0.02em]">
                                     App created
                                 </h1>
-                                <p className="break-words text-muted-foreground">
+                                <p className="mt-1 break-words text-muted-foreground">
                                     {result.app.name} is ready. Store its keys
-                                    below — each value is shown only once.
+                                    below: each value is shown only once.
                                 </p>
                             </div>
                         </div>
@@ -386,10 +420,10 @@ export default function AppsCreate({ templates }: { templates: Template[] }) {
                         {result.collectionError && (
                             <div
                                 role="alert"
-                                className="flex gap-2 rounded-lg border border-destructive/40 p-4 text-sm"
+                                className="flex gap-2 rounded-xl bg-warning-soft p-4 text-sm"
                             >
                                 <TriangleAlert
-                                    className="mt-0.5 size-4 shrink-0 text-destructive"
+                                    className="mt-0.5 size-4 shrink-0 text-warning"
                                     aria-hidden
                                 />
                                 <p>
@@ -432,8 +466,10 @@ export default function AppsCreate({ templates }: { templates: Template[] }) {
                                 </CardTitle>
                                 <CardDescription>
                                     Sign a user in and query records with{' '}
-                                    <code className="font-mono">@mozia/js</code>
-                                    . It uses the public client key only — never
+                                    <code className="font-mono text-[0.8125rem] text-foreground">
+                                        @mozia/js
+                                    </code>
+                                    . It uses the public client key only: never
                                     put a server key in client code.
                                 </CardDescription>
                             </CardHeader>
@@ -441,14 +477,14 @@ export default function AppsCreate({ templates }: { templates: Template[] }) {
                                 <pre
                                     aria-labelledby={snippetLabelId}
                                     tabIndex={0}
-                                    className="max-w-full overflow-x-auto rounded-lg bg-muted p-4 font-mono text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                                    className="max-w-full overflow-x-auto rounded-xl bg-code p-4 font-mono text-[0.8125rem] leading-relaxed text-code-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none"
                                 >
                                     <code ref={snippetRef}>{snippet}</code>
                                 </pre>
                                 {!result.clientKey?.rawKey && (
                                     <p className="text-xs text-muted-foreground">
                                         Replace{' '}
-                                        <code className="font-mono">
+                                        <code className="font-mono text-foreground">
                                             {CLIENT_KEY_PLACEHOLDER}
                                         </code>{' '}
                                         with the client key you stored.
@@ -463,13 +499,18 @@ export default function AppsCreate({ templates }: { templates: Template[] }) {
                         </Card>
 
                         <div className="flex flex-wrap gap-3">
-                            <Button asChild>
+                            <Button asChild size="lg">
                                 <Link href={`/apps/${result.app.id}`}>
-                                    Open App
+                                    Open app
                                 </Link>
                             </Button>
-                            <Button variant="outline" asChild>
-                                <Link href="/apps">Back to Apps</Link>
+                            <Button variant="outline" size="lg" asChild>
+                                <Link href={`/apps/${result.app.id}/settings`}>
+                                    Open settings
+                                </Link>
+                            </Button>
+                            <Button variant="ghost" size="lg" asChild>
+                                <Link href="/apps">Back to apps</Link>
                             </Button>
                         </div>
                     </>
@@ -481,8 +522,8 @@ export default function AppsCreate({ templates }: { templates: Template[] }) {
 
 function StoredKeyNote({ label }: { label: string }) {
     return (
-        <p className="flex items-center gap-2 rounded-lg border p-4 text-sm text-muted-foreground">
-            <Check className="size-4 shrink-0" aria-hidden />
+        <p className="flex items-center gap-2 rounded-xl border bg-card p-4 text-sm text-muted-foreground">
+            <Check className="size-4 shrink-0 text-success" aria-hidden />
             {label} stored. Its value is no longer shown; rotate it in Settings
             if you lose it.
         </p>

@@ -6,6 +6,15 @@
  * and sampling the PNGs returns the same three values. Where a measured colour does
  * not carry enough contrast for a given surface, a tint or shade of it is used --
  * the logo itself is never recoloured.
+ *
+ * The token names and values below follow MOZIA_UNIFIED_BRAND_DESIGN_SPEC.md
+ * (§2 colour, §3 type, §4 shape, §5 components, §6 motion), which the website and
+ * the Core dashboard copy as well. Every text/background pair introduced here was
+ * measured (WCAG 2.x relative luminance); the ratio is noted next to the pair.
+ *
+ * Fonts: Manrope and JetBrains Mono are loaded from Bunny Fonts by a <link> in
+ * .vitepress/config.mjs (no npm dependency, no Google request). Until they load,
+ * or if they never do, the system stacks below take over.
  */
 
 :root {
@@ -14,26 +23,124 @@
   --mz-navy: #051a47;
   --mz-off-white: #fbfbfc;
 
-  /* Brand ramp. -2 and -3 are darker, for hover and for the filled button, which
-     needs more than #0157FB gives against white. */
+  /* Typography. */
+  --vp-font-family-base: Manrope, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --vp-font-family-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Brand ramp. -2 and -3 are darker. --vp-c-brand-1 drives links and active
+     states: #0F54E0 (spec blue-600) rather than the measured #0157FB, because
+     links also sit on tinted surfaces -- 6.03:1 on the page, 5.72:1 on the
+     sidebar, 5.65:1 on the blue-50 active pill -- where #0157FB would leave
+     almost no margin (5.12:1 on the sidebar). */
   --vp-c-brand-1: #0f54e0;
   --vp-c-brand-2: #0b47c4;
   --vp-c-brand-3: #0939a3;
   --vp-c-brand-soft: rgba(1, 87, 251, 0.12);
 
   /* Semantic surfaces: a hint of the brand navy rather than neutral grey. */
+  --vp-c-bg: var(--mz-off-white);
+  --vp-c-bg-elv: #ffffff;
   --vp-c-bg-soft: #f7f8fb;
   --vp-c-bg-alt: #f3f5f9;
   --vp-c-divider: #e2e6ef;
   --vp-c-border: #d6dbe7;
+  --vp-c-gutter: #e2e6ef;
+  --mz-surface: #ffffff;
+
+  /* Ink. The stock greys put tertiary text at 3.0:1; these are the spec's
+     ink-1/2/3: 17.1:1, 8.6:1 and 5.2:1 on the page, all AA. */
+  --vp-c-text-1: #0c1733;
+  --vp-c-text-2: #3e4a66;
+  --vp-c-text-3: #5f6b87;
+
+  /* The theme's "default" greys (alt button, inline code, info block) as
+     brand-tinted neutrals. ink-1 on gray-3 is 14.9:1, on gray-2 13.9:1. */
+  --vp-c-gray-1: #d3dae8;
+  --vp-c-gray-2: #dfe4ee;
+  --vp-c-gray-3: #e8ecf3;
+  --vp-c-gray-soft: rgba(62, 74, 102, 0.08);
+
+  /* Semantic colours (spec §2). Used for callout titles and links inside
+     callouts; each is measured on its own callout tint below. */
+  --vp-c-tip-1: var(--vp-c-brand-1);
+  --vp-c-success-1: #0b7a55;
+  --vp-c-warning-1: #9a5b00;
+  --vp-c-warning-2: #b06a00;
+  --vp-c-warning-soft: rgba(154, 91, 0, 0.12);
+  --vp-c-danger-1: #c42534;
+  --vp-c-danger-2: #a81f2c;
+  --vp-c-danger-soft: rgba(196, 37, 52, 0.1);
+
+  /* Primary button: the measured brand blue itself. White on #0157FB is
+     5.59:1; hover is one step darker (#0F54E0, 6.24:1), active another
+     (#0B47C4, 7.74:1). */
+  --vp-button-brand-bg: var(--mz-blue);
+  --vp-button-brand-border: var(--mz-blue);
+  --vp-button-brand-text: #ffffff;
+  --vp-button-brand-hover-bg: #0f54e0;
+  --vp-button-brand-hover-border: #0f54e0;
+  --vp-button-brand-hover-text: #ffffff;
+  --vp-button-brand-active-bg: #0b47c4;
+  --vp-button-brand-active-border: #0b47c4;
+  --vp-button-brand-active-text: #ffffff;
+
+  /* Secondary button: surface plus a hairline border (spec §5). */
+  --vp-button-alt-bg: var(--mz-surface);
+  --vp-button-alt-border: var(--vp-c-border);
+  --vp-button-alt-text: var(--vp-c-text-1);
+  --vp-button-alt-hover-bg: var(--vp-c-bg-alt);
+  --vp-button-alt-hover-border: #c3cada;
+  --vp-button-alt-hover-text: var(--vp-c-text-1);
+  --vp-button-alt-active-bg: var(--vp-c-gray-3);
+  --vp-button-alt-active-border: #c3cada;
+  --vp-button-alt-active-text: var(--vp-c-text-1);
+
+  /* Code. Blocks sit on white: the stock github-light Shiki theme was tuned for
+     white, and on a tinted grey its comment and keyword colours drop below
+     4.5:1 (#D73A49 is 4.19:1 on #F3F5F9, 4.53:1 on white). The brand tint goes
+     on the frame instead. Inline code reads as code, not as a link: ink-1 text,
+     where the stock theme used the link blue. */
+  --vp-code-color: var(--vp-c-text-1);
+  --vp-code-bg: rgba(12, 23, 51, 0.05);
+  --vp-code-block-bg: var(--mz-surface);
+  --vp-code-block-divider-color: var(--vp-c-divider);
+  --vp-code-copy-code-bg: var(--vp-c-bg-alt);
+  --vp-code-copy-code-hover-bg: var(--mz-surface);
+  --mz-code-frame: var(--vp-c-border);
+
+  /* Callouts (custom blocks). Body text is ink-1 on every tint (15.7:1 or
+     better); the title carries the semantic colour plus its own word. */
+  --vp-custom-block-font-size: 15px;
+  --vp-custom-block-info-bg: var(--vp-c-bg-alt);
+  --vp-custom-block-info-border: var(--vp-c-border);
+  --vp-custom-block-info-code-bg: rgba(12, 23, 51, 0.06);
+  --vp-custom-block-details-border: var(--vp-c-border);
+  --vp-custom-block-tip-bg: #eef4ff; /* title #0F54E0: 5.65:1 */
+  --vp-custom-block-tip-border: #c9dafe;
+  --vp-custom-block-tip-code-bg: rgba(1, 87, 251, 0.08);
+  --vp-custom-block-warning-bg: #fff6e5; /* title #9A5B00: 5.06:1 */
+  --vp-custom-block-warning-border: #f0d7a6;
+  --vp-custom-block-warning-code-bg: rgba(154, 91, 0, 0.1);
+  --vp-custom-block-danger-bg: #fdeeef; /* title #C42534: 5.09:1 */
+  --vp-custom-block-danger-border: #f4c5ca;
+  --vp-custom-block-danger-code-bg: rgba(196, 37, 52, 0.08);
+  --vp-custom-block-info-text: var(--vp-c-text-1);
+  --vp-custom-block-tip-text: var(--vp-c-text-1);
+  --vp-custom-block-warning-text: var(--vp-c-text-1);
+  --vp-custom-block-danger-text: var(--vp-c-text-1);
+
+  /* Sidebar: the active page gets a blue-50 pill (brand-1 on it: 5.65:1). */
+  --mz-sidebar-active-bg: #eef4ff;
+  --mz-row-hover: #eef4ff;
 
   /* Focus ring, stated once and reused. */
   --mz-focus: var(--mz-blue);
 
-  /* The hero headline is three short clauses; let it read as three beats. */
-  --vp-home-hero-name-color: var(--vp-c-brand-1);
-  --vp-home-hero-name-font-size: 3rem;
-  --vp-home-hero-name-letter-spacing: -0.02em;
+  /* The hero headline is the official tagline, three short sentences of equal
+     weight: no gradient, no one-word accent. Navy on the off-white page
+     (16.3:1). */
+  --mz-hero-ink: var(--mz-navy);
+  --vp-home-hero-name-color: var(--mz-hero-ink);
 }
 
 .dark {
@@ -47,10 +154,31 @@
   /* Surfaces built on the measured navy rather than neutral grey, so the icon's
      own navy elements sit on something related. */
   --vp-c-bg: #0a1225;
+  --vp-c-bg-elv: #14203d;
   --vp-c-bg-alt: #080f1e;
   --vp-c-bg-soft: #101a33;
   --vp-c-divider: #1d2c4d;
   --vp-c-border: #27385c;
+  --vp-c-gutter: #080f1e;
+  --mz-surface: #101a33;
+
+  /* Ink: 15.9:1, 9.0:1 and 5.8:1 on the page. */
+  --vp-c-text-1: #e8edf7;
+  --vp-c-text-2: #a9b4cc;
+  --vp-c-text-3: #8290ac;
+
+  --vp-c-gray-1: #34497a;
+  --vp-c-gray-2: #27385c;
+  --vp-c-gray-3: #1d2c4d; /* ink-1 on it: 11.8:1 */
+  --vp-c-gray-soft: rgba(130, 144, 172, 0.14);
+
+  --vp-c-success-1: #3dd39a;
+  --vp-c-warning-1: #f5b54a;
+  --vp-c-warning-2: #f8c875;
+  --vp-c-warning-soft: rgba(245, 181, 74, 0.14);
+  --vp-c-danger-1: #ff7a84;
+  --vp-c-danger-2: #ff9aa2;
+  --vp-c-danger-soft: rgba(255, 122, 132, 0.14);
 
   --mz-focus: #8db3fe;
 
@@ -68,21 +196,297 @@
   --vp-button-brand-active-bg: #5c8dfc;
   --vp-button-brand-active-border: #5c8dfc;
   --vp-button-brand-active-text: var(--mz-navy);
+
+  /* Secondary: dark surface (ink-1 14.7:1) with a border; hover one step
+     lighter (13.7:1). */
+  --vp-button-alt-bg: var(--mz-surface);
+  --vp-button-alt-border: #34497a;
+  --vp-button-alt-hover-bg: #14203d;
+  --vp-button-alt-hover-border: #4a5f8f;
+  --vp-button-alt-active-bg: #1d2c4d;
+  --vp-button-alt-active-border: #4a5f8f;
+
+  /* Dark code keeps github-dark on the recessed surface (its text 15.0:1). */
+  --vp-code-bg: rgba(130, 144, 172, 0.14);
+  --vp-code-block-bg: var(--vp-c-bg-alt);
+  --vp-code-copy-code-bg: var(--mz-surface);
+  --vp-code-copy-code-hover-bg: #14203d;
+  --mz-code-frame: var(--vp-c-divider);
+
+  /* Callout tints are 10% of the semantic colour over the page; titles
+     measured on the result: tip #8DB3FE 7.7:1, warning #F5B54A 8.7:1, danger
+     #FF7A84 6.6:1; ink-1 body 13.5:1 or better. */
+  --vp-custom-block-info-bg: var(--mz-surface);
+  --vp-custom-block-info-border: var(--vp-c-border);
+  --vp-custom-block-info-code-bg: rgba(130, 144, 172, 0.16);
+  --vp-custom-block-tip-bg: rgba(111, 157, 253, 0.1);
+  --vp-custom-block-tip-border: rgba(111, 157, 253, 0.32);
+  --vp-custom-block-tip-code-bg: rgba(111, 157, 253, 0.14);
+  --vp-custom-block-warning-bg: rgba(245, 181, 74, 0.1);
+  --vp-custom-block-warning-border: rgba(245, 181, 74, 0.32);
+  --vp-custom-block-warning-code-bg: rgba(245, 181, 74, 0.14);
+  --vp-custom-block-danger-bg: rgba(255, 122, 132, 0.1);
+  --vp-custom-block-danger-border: rgba(255, 122, 132, 0.32);
+  --vp-custom-block-danger-code-bg: rgba(255, 122, 132, 0.14);
+
+  /* brand-1 on the active pill: 5.9:1. */
+  --mz-sidebar-active-bg: rgba(111, 157, 253, 0.14);
+  --mz-row-hover: rgba(111, 157, 253, 0.08);
+
+  /* Off-white on the navy hero band: 16.3:1. */
+  --mz-hero-ink: var(--mz-off-white);
+}
+
+/* ------------------------------------------------------------------
+   Typography (spec §3)
+   ------------------------------------------------------------------ */
+
+body {
+  font-feature-settings: 'kern';
+  text-rendering: optimizeLegibility;
+}
+
+.vp-doc h1,
+.vp-doc h2,
+.vp-doc h3,
+.vp-doc h4 {
+  color: var(--vp-c-text-1);
+  font-weight: 700;
+}
+
+/* Manrope ships 400-800 as static weights, so the spec's 750 renders as 800;
+   it is written as 800 to say what actually draws. */
+.vp-doc h1 {
+  font-size: 2rem;
+  line-height: 1.15;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+}
+@media (min-width: 768px) {
+  .vp-doc h1 { font-size: 2.25rem; }
+}
+
+.vp-doc h2 {
+  font-size: 1.5rem;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+}
+@media (min-width: 768px) {
+  .vp-doc h2 { font-size: 1.75rem; line-height: 1.2; }
+}
+
+.vp-doc h3 {
+  font-size: 1.25rem;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+}
+
+/* Prose: 16px with a 1.7 line-height, the measure kept under ~72ch by the
+   theme's own content width. */
+.vp-doc p,
+.vp-doc li {
+  line-height: 1.7;
+}
+
+.vp-doc strong {
+  font-weight: 700;
+}
+
+/* Navigation and sidebar text is UI text: medium weight. */
+.VPNavBarMenuLink,
+.VPNavBarMenuGroup .text {
+  font-weight: 500;
+}
+.VPNavBarTitle .title {
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+/* ------------------------------------------------------------------
+   Links, inline code, code blocks
+   ------------------------------------------------------------------ */
+
+.vp-doc a {
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+}
+.vp-doc a:hover {
+  text-decoration-thickness: 2px;
 }
 
 /* Inline code reads as code, not as a link. */
 .vp-doc :not(pre) > code {
-  background: var(--vp-c-bg-soft);
+  background: var(--vp-code-bg);
   border: 1px solid var(--vp-c-divider);
   border-radius: 5px;
   font-size: 0.85em;
+  padding: 2px 5px;
 }
+/* A code span inside a link takes the link colour, so it still reads as one. */
+.vp-doc a > code {
+  color: var(--vp-code-link-color);
+}
+
+/* Code blocks: 12px radius and a hairline frame in the brand neutrals; the
+   Shiki colours themselves are left alone. */
+@media (min-width: 640px) {
+  .vp-doc div[class*='language-'],
+  .vp-block {
+    border-radius: 12px;
+  }
+}
+.vp-doc div[class*='language-'] {
+  border: 1px solid var(--mz-code-frame);
+}
+@media (max-width: 639px) {
+  /* Full-bleed on a phone, as the theme draws it: only the top and bottom
+     edges are framed. */
+  .vp-doc div[class*='language-'] {
+    border-left: 0;
+    border-right: 0;
+  }
+}
+.vp-doc div[class*='language-'] > span.lang {
+  font-family: var(--vp-font-family-base);
+  font-weight: 500;
+}
+
+/* github-dark draws comments in #6A737D, which is 3.97:1 on the dark code
+   surface. Comments carry real content in these docs (what a line does), so
+   they take the spec's comment colour, #8290AC (5.95:1). Only that one
+   colour is remapped; every other token keeps its Shiki value. */
+.dark .vp-doc [class*='language-'] span[style*='--shiki-dark:#6A737D'] {
+  color: #8290ac !important;
+}
+
+/* ------------------------------------------------------------------
+   Buttons (spec §5: 8px radius)
+   ------------------------------------------------------------------ */
+
+.VPButton {
+  border-radius: 8px !important;
+  font-weight: 600 !important;
+  transition:
+    color 150ms ease-out,
+    border-color 150ms ease-out,
+    background-color 150ms ease-out !important;
+}
+.VPButton.medium {
+  line-height: 42px !important;
+  padding: 0 20px !important;
+}
+
+/* ------------------------------------------------------------------
+   Callouts (::: tip / info / warning / danger)
+   ------------------------------------------------------------------ */
+
+.custom-block {
+  border-radius: 12px;
+  padding: 14px 18px 6px;
+  line-height: 1.65;
+}
+.custom-block .custom-block-title {
+  font-weight: 700;
+}
+.custom-block.tip .custom-block-title { color: var(--vp-c-brand-1); }
+.custom-block.warning .custom-block-title { color: var(--vp-c-warning-1); }
+.custom-block.danger .custom-block-title { color: var(--vp-c-danger-1); }
+.custom-block.info .custom-block-title { color: var(--vp-c-text-1); }
+.dark .custom-block.tip .custom-block-title { color: #8db3fe; }
+
+/* Code inside a callout stays ink, like inline code elsewhere. */
+.custom-block.info code,
+.custom-block.tip code,
+.custom-block.warning code,
+.custom-block.danger code {
+  color: var(--vp-c-text-1);
+}
+.custom-block.info a > code,
+.custom-block.tip a > code,
+.custom-block.warning a > code,
+.custom-block.danger a > code {
+  color: inherit;
+}
+
+/* ------------------------------------------------------------------
+   Tables (spec §5): a framed 12px box, bg-alt header, row hover,
+   tabular numbers. The table stays display:block with its own
+   horizontal scroll, so a wide table never widens the page.
+   ------------------------------------------------------------------ */
+
+.vp-doc table {
+  width: fit-content;
+  max-width: 100%;
+  border: 1px solid var(--vp-c-border);
+  border-radius: 12px;
+  border-collapse: separate;
+  border-spacing: 0;
+  background: var(--mz-surface);
+  font-variant-numeric: tabular-nums;
+}
+.vp-doc tr,
+.vp-doc tr:nth-child(2n) {
+  background-color: transparent;
+  border-top: 0;
+  transition: background-color 150ms ease-out;
+}
+.vp-doc tbody tr:hover {
+  background-color: var(--mz-row-hover);
+}
+.vp-doc th,
+.vp-doc td {
+  border: 0;
+  border-top: 1px solid var(--vp-c-divider);
+  padding: 10px 16px;
+  line-height: 1.5;
+}
+.vp-doc th + th,
+.vp-doc td + td {
+  border-left: 1px solid var(--vp-c-divider);
+}
+.vp-doc thead th {
+  border-top: 0;
+  background-color: var(--vp-c-bg-alt);
+  color: var(--vp-c-text-2);
+  font-weight: 600;
+}
+.dark .vp-doc thead th {
+  background-color: #14203d;
+}
+.vp-doc td code,
+.vp-doc th code {
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------------------
+   Sidebar and navigation
+   ------------------------------------------------------------------ */
 
 /* The active nav item should be obvious at a glance. */
 .VPNavBarMenuLink.active,
 .VPSidebarItem.is-active > .item > .link > .text {
   color: var(--vp-c-brand-1);
   font-weight: 600;
+}
+
+/* The active page sits on a soft pill; the pill is drawn in the item's own
+   padding, so the text does not move. */
+.VPSidebarItem.level-1 > .item {
+  margin: 0 -10px;
+  padding: 0 10px;
+  width: calc(100% + 20px);
+  border-radius: 6px;
+  transition: background-color 150ms ease-out;
+}
+.VPSidebarItem.level-1.is-link > .item:hover {
+  background-color: var(--vp-c-gray-soft);
+}
+.VPSidebarItem.level-1.is-active > .item,
+.VPSidebarItem.level-1.is-active > .item:hover {
+  background-color: var(--mz-sidebar-active-bg);
+}
+.VPSidebarItem.level-0 > .item .text {
+  color: var(--vp-c-text-1);
 }
 
 /* ------------------------------------------------------------------
@@ -92,12 +496,69 @@
    already renders.
    ------------------------------------------------------------------ */
 
+/* The hero headline is the tagline alone, set as three beats: the box is
+   sized so each sentence takes its own line at every width ("Your Database."
+   is the widest; "Your Backend. Your" does not fit). */
+.VPHero .heading .text {
+  max-width: 7.6em;
+  margin-left: 0;
+  font-size: 2.25rem;
+  line-height: 1.08;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: var(--mz-hero-ink);
+}
+.VPHero.has-image .heading .text {
+  margin: 0 auto;
+}
+@media (min-width: 640px) {
+  .VPHero .heading .text { font-size: 3rem; line-height: 1.06; }
+}
+@media (min-width: 960px) {
+  .VPHero .heading .text { font-size: 3.5rem; line-height: 1.04; }
+  .VPHero.has-image .heading .text { margin: 0; }
+}
+
+.VPHero .tagline {
+  max-width: 34rem;
+  padding-top: 16px;
+  font-size: 1.125rem;
+  line-height: 1.6;
+  color: var(--vp-c-text-2);
+}
+.VPHero.has-image .tagline { margin: 0 auto; }
+@media (min-width: 960px) {
+  .VPHero.has-image .tagline { margin: 0; }
+}
+
+.VPHero .actions {
+  padding-top: 28px;
+}
+
+/* Dark mode: the hero sits on the brand navy band (spec §2, navy-950). The
+   band runs under the transparent top navigation, so the page opens on navy
+   and settles to the dark surface below the fold. */
+.dark .VPHome .VPHero {
+  background-color: var(--mz-navy);
+  border-bottom: 1px solid var(--vp-c-divider);
+}
+/* Light mode: a hairline under the hero separates it from the lede. */
+.VPHome .VPHero {
+  border-bottom: 1px solid var(--vp-c-divider);
+  margin-bottom: 40px;
+}
+/* On the navy band the navy tile would lose its outline; a hairline ring
+   around the image (not on the artwork) keeps the tile's shape visible. */
+.dark .VPHero .VPImage {
+  box-shadow: 0 0 0 1px rgba(251, 251, 252, 0.14);
+}
+
 /* The lede sits directly under the hero and should read as one breath,
    not as body copy. */
 .mz-lede {
   max-width: 46rem;
   margin: 0 0 1rem;
-  font-size: 1.05rem;
+  font-size: 1.0625rem;
   line-height: 1.7;
   color: var(--vp-c-text-2);
 }
@@ -108,7 +569,7 @@
 .vp-doc img[src*="/images/"] {
   border: 1px solid var(--vp-c-divider);
   border-radius: 10px;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 6%), 0 8px 24px rgb(0 0 0 / 6%);
+  box-shadow: 0 1px 2px rgb(5 26 71 / 6%), 0 8px 24px rgb(5 26 71 / 8%);
 }
 .dark .vp-doc img[src*="/images/"] {
   box-shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 8px 24px rgb(0 0 0 / 30%);
@@ -138,8 +599,11 @@
 .dark .mz-warn { background: #332611; color: #f0c173; }
 .dark .mz-no { background: #371c19; color: #f3a097; }
 
-/* The stack table is a chooser, so let the first column lead. */
-.mz-stack table { width: 100%; }
+/* The stack table is a chooser, so let the first column lead. It fills the
+   column: the wrapper is the scroll container, so on a phone the table
+   scrolls inside it instead of widening the page. */
+.mz-stack { overflow-x: auto; }
+.mz-stack table { display: table; width: 100%; max-width: none; }
 .mz-stack td:first-child,
 .mz-stack th:first-child { white-space: nowrap; }
 
@@ -157,15 +621,17 @@
   position: relative;
   margin: 0;
   padding: 0.9rem 1rem 0.9rem 3rem;
-  border: 1px solid var(--vp-c-divider);
-  border-radius: 10px;
-  background: var(--vp-c-bg-soft);
+  border: 1px solid var(--vp-c-border);
+  border-radius: 12px;
+  background: var(--mz-surface);
 }
+/* White on brand-1 (#0F54E0) is 6.24:1; in dark mode the lifted brand-1 takes
+   navy text instead (6.4:1). */
 .mz-steps ol li::before {
   content: counter(mz-step);
   position: absolute;
   left: 0.9rem;
-  top: 0.85rem;
+  top: 0.95rem;
   width: 1.5rem;
   height: 1.5rem;
   border-radius: 50%;
@@ -176,6 +642,10 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+.dark .mz-steps ol li::before {
+  color: var(--mz-navy);
 }
 @media (min-width: 720px) {
   .mz-steps ol { grid-template-columns: 1fr 1fr; }
@@ -219,6 +689,21 @@
   }
 }
 
+/* Between the phone and desktop layouts the stock hero pulls the image up
+   by 108px (a margin sized for its 392px box), so the 200px tile slid under
+   the navigation and over the first line of the headline. Stack it in
+   normal flow instead, a little smaller, with a gap before the headline. */
+@media (min-width: 640px) and (max-width: 959px) {
+  .VPHome .VPHero .image { margin: -24px 0 28px; }
+  .VPHome .VPHero .image-container,
+  .VPHome .VPHero .image-src {
+    width: 160px;
+    height: 160px;
+    max-width: 160px;
+    max-height: 160px;
+  }
+}
+
 @media (max-width: 639px) {
   /* The stock hero reserves a fixed 320px box for the mark, so a 76px logo
      sits in the middle of 244px of nothing and pushes the headline and both
@@ -240,20 +725,31 @@
     transform: none;
   }
 
-  /* The hero headline is three sentences; at phone width the stock size
-     wraps to five or six lines and pushes the buttons off-screen. */
-  .VPHero .name { font-size: 2.1rem; line-height: 1.15; }
-  .VPHero .text { font-size: 1.75rem; line-height: 1.2; }
-  .VPHero .tagline { font-size: 1rem; line-height: 1.55; margin-top: 0.75rem; }
+  /* The headline is three sentences, one per line (see above). */
+  .VPHero .heading .text { font-size: 2.25rem; line-height: 1.1; }
+  .VPHero .tagline { font-size: 1rem; line-height: 1.55; padding-top: 12px; }
+  .VPHero .actions { padding-top: 24px; }
 
   /* Two full-width actions, stacked. Avoids a half-width button orphaned
-     on its own row. */
+     on its own row. 44px tall: the mobile tap minimum. */
   .VPHero .actions { flex-direction: column; gap: 0.6rem; }
   .VPHero .actions .action { flex: 1 1 auto; width: 100%; }
-  .VPHero .actions .action .VPButton { width: 100%; text-align: center; }
+  .VPHero .actions .action .VPButton {
+    width: 100%;
+    text-align: center;
+    line-height: 44px !important;
+  }
 
   .VPHero .image { margin-bottom: 0.5rem; }
   .mz-lede { font-size: 1rem; }
+
+  /* Callouts and tables keep a 16px inner rhythm on a phone. */
+  .custom-block { padding: 12px 16px 4px; }
+  .vp-doc th,
+  .vp-doc td { padding: 9px 12px; }
+  /* Three columns of the stack chooser fit a 390px phone with 10px cells. */
+  .mz-stack th,
+  .mz-stack td { padding: 9px 10px; }
 }
 
 /* A code block scrolls inside its own box. Without this the longest line
@@ -266,12 +762,34 @@
   white-space: pre;
 }
 
-/* Focus must stay visible everywhere, including on the hero buttons. */
+/* ------------------------------------------------------------------
+   Focus and motion
+   ------------------------------------------------------------------ */
+
+/* Focus must stay visible everywhere, including on the hero buttons: the
+   spec ring, 2px plus a 2px offset, keyboard only. */
 .VPButton:focus-visible,
 .vp-doc a:focus-visible,
 .VPNavBarMenuLink:focus-visible,
-.copy:focus-visible {
+.VPSidebarItem .link:focus-visible,
+.VPLink:focus-visible,
+.copy:focus-visible,
+.VPDocAsideOutline a:focus-visible,
+.VPNavBarSearch button:focus-visible,
+.VPSwitch:focus-visible,
+summary:focus-visible {
   outline: 2px solid var(--mz-focus);
   outline-offset: 2px;
   border-radius: 6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
 }

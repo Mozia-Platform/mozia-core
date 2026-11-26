@@ -216,10 +216,10 @@ export default function RecordsIndex({
     return (
         <AppLayout breadcrumbs={breadcrumbs}>
             <Head title={`${collectionData.name} Records - ${appData.name}`} />
-            <div className="flex h-full flex-1 flex-col gap-6 p-6">
+            <div className="flex h-full min-w-0 flex-1 flex-col gap-6 p-4 sm:p-6 lg:p-8">
                 <SectionHeader
                     title={collectionData.name}
-                    description={`${displayRecords.length} records`}
+                    description={`${displayRecords.length} ${displayRecords.length === 1 ? 'record' : 'records'}`}
                     actions={
                         <div className="flex items-center gap-2">
                             <Button
@@ -228,7 +228,7 @@ export default function RecordsIndex({
                                     setShowQueryBuilder(!showQueryBuilder)
                                 }
                             >
-                                {showQueryBuilder ? 'Hide Filter' : 'Filter'}
+                                {showQueryBuilder ? 'Hide filter' : 'Filter'}
                             </Button>
                             <Dialog
                                 open={isOpen}
@@ -237,12 +237,12 @@ export default function RecordsIndex({
                                 <DialogTrigger asChild>
                                     <Button>
                                         <Plus className="size-4" />
-                                        Add Record
+                                        Add record
                                     </Button>
                                 </DialogTrigger>
                                 <DialogContent className="sm:max-w-2xl">
                                     <DialogHeader>
-                                        <DialogTitle>Create Record</DialogTitle>
+                                        <DialogTitle>Add record</DialogTitle>
                                         <DialogDescription>
                                             {hasSchema
                                                 ? `Fill in the schema fields for ${collectionData.name}.`
@@ -317,7 +317,7 @@ export default function RecordsIndex({
                                                             e.target.value,
                                                         )
                                                     }
-                                                    className="min-h-[150px] w-full rounded-md border border-input bg-background p-3 font-mono text-sm"
+                                                    className="min-h-[150px] w-full rounded-md border border-input bg-card p-3 font-mono text-sm"
                                                 />
                                             </div>
                                         )}
@@ -333,7 +333,7 @@ export default function RecordsIndex({
                                         >
                                             {creating
                                                 ? 'Creating…'
-                                                : 'Create Record'}
+                                                : 'Create record'}
                                         </Button>
                                     </form>
                                 </DialogContent>
@@ -346,7 +346,7 @@ export default function RecordsIndex({
                     <Card>
                         <CardHeader>
                             <CardTitle className="text-base">
-                                Query Filter
+                                Query filter
                             </CardTitle>
                         </CardHeader>
                         <CardContent>
@@ -359,7 +359,10 @@ export default function RecordsIndex({
                 )}
 
                 {qb.error && (
-                    <div className="rounded-lg border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive">
+                    <div
+                        role="alert"
+                        className="rounded-lg border border-destructive/50 bg-destructive/10 p-3 text-sm font-medium text-destructive"
+                    >
                         {qb.error}
                     </div>
                 )}
@@ -427,12 +430,12 @@ export default function RecordsIndex({
                     {selectedRecord && (
                         <TabGroup className="w-full">
                             <TabList className="mb-4 flex gap-1 rounded-lg border border-border p-1">
-                                <Tab className="rounded-md px-3 py-2 text-sm font-medium transition-colors outline-none data-[selected]:bg-primary data-[selected]:text-primary-foreground">
+                                <Tab className="rounded-md px-3 py-2 text-sm font-medium transition-colors outline-none data-[focus]:ring-2 data-[focus]:ring-ring data-[selected]:bg-primary data-[selected]:text-primary-foreground">
                                     Data
                                 </Tab>
-                                <Tab className="flex items-center gap-1 rounded-md px-3 py-2 text-sm font-medium transition-colors outline-none data-[selected]:bg-primary data-[selected]:text-primary-foreground">
+                                <Tab className="flex items-center gap-1 rounded-md px-3 py-2 text-sm font-medium transition-colors outline-none data-[focus]:ring-2 data-[focus]:ring-ring data-[selected]:bg-primary data-[selected]:text-primary-foreground">
                                     <History className="size-3.5" />
-                                    Version History
+                                    Version history
                                 </Tab>
                             </TabList>
                             <TabPanels>
@@ -608,7 +611,7 @@ function renderFieldInput({
                 id={`record-field-${field.name}`}
                 value={String(value ?? '')}
                 onChange={(e) => onValueChange(e.target.value)}
-                className="min-h-[120px] w-full rounded-md border border-input bg-background p-3 text-sm"
+                className="min-h-[120px] w-full rounded-md border border-input bg-card p-3 text-sm"
                 placeholder={field.name}
             />
         );
@@ -620,7 +623,7 @@ function renderFieldInput({
                 id={`record-field-${field.name}`}
                 value={String(value ?? '')}
                 onChange={(e) => onValueChange(e.target.value)}
-                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                className="w-full rounded-md border border-input bg-card px-3 py-2 text-sm"
             >
                 <option value="">Select a value</option>
                 <option value="true">true</option>
@@ -635,7 +638,7 @@ function renderFieldInput({
                 id={`record-field-${field.name}`}
                 value={jsonValue}
                 onChange={(e) => onJsonValueChange(e.target.value)}
-                className="min-h-[120px] w-full rounded-md border border-input bg-background p-3 font-mono text-sm"
+                className="min-h-[120px] w-full rounded-md border border-input bg-card p-3 font-mono text-sm"
                 placeholder={field.type === 'array' ? '[]' : '{}'}
             />
         );
@@ -659,7 +662,7 @@ function renderFieldInput({
                             ),
                         )
                     }
-                    className="min-h-[140px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                    className="min-h-[140px] w-full rounded-md border border-input bg-card px-3 py-2 text-sm"
                 >
                     {relationOptions.map((option) => (
                         <option key={option.id} value={option.id}>
@@ -675,7 +678,7 @@ function renderFieldInput({
                 id={`record-field-${field.name}`}
                 value={String(value ?? '')}
                 onChange={(e) => onValueChange(e.target.value)}
-                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                className="w-full rounded-md border border-input bg-card px-3 py-2 text-sm"
             >
                 <option value="">Select a related record</option>
                 {relationOptions.map((option) => (

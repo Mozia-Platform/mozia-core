@@ -18,13 +18,6 @@ import { usePlatformFeatures } from '@/hooks/use-platform-features';
 import AppLayout from '@/layouts/app-layout';
 import type { BreadcrumbItem, MoziaApp } from '@/types';
 import { Badge } from '@/ui/badge';
-import {
-    Card,
-    CardContent,
-    CardDescription,
-    CardHeader,
-    CardTitle,
-} from '@/ui/card';
 
 export default function AppShow({ app }: { app: { data: MoziaApp } }) {
     const appData = app.data;
@@ -44,7 +37,7 @@ export default function AppShow({ app }: { app: { data: MoziaApp } }) {
         },
         {
             title: 'Collections',
-            description: 'Data schemas and collections',
+            description: 'Data schemas and records',
             icon: Database,
             href: `/apps/${appData.id}/collections`,
             count: appData.collections_count,
@@ -68,31 +61,31 @@ export default function AppShow({ app }: { app: { data: MoziaApp } }) {
             href: `/apps/${appData.id}/realtime`,
         },
         {
-            title: 'Push Notifications',
+            title: 'Push notifications',
             description: 'Send push to devices',
             icon: Bell,
             href: `/apps/${appData.id}/push`,
         },
         {
-            title: 'Cloud Functions',
+            title: 'Cloud functions',
             description: 'Server-side logic',
             icon: Cloud,
             href: `/apps/${appData.id}/cloud-code/functions`,
         },
         {
-            title: 'Cloud Hooks',
+            title: 'Cloud hooks',
             description: 'Event-driven triggers',
             icon: Webhook,
             href: `/apps/${appData.id}/cloud-code/hooks`,
         },
         {
-            title: 'App Users',
-            description: 'SDK/mobile users',
+            title: 'App users',
+            description: 'People who sign in to this app through the SDKs',
             icon: Users,
             href: `/apps/${appData.id}/users`,
         },
         {
-            title: 'Query Playground',
+            title: 'Query playground',
             description: 'Test queries interactively',
             icon: Terminal,
             href: `/apps/${appData.id}/devtools/query-playground`,
@@ -113,98 +106,104 @@ export default function AppShow({ app }: { app: { data: MoziaApp } }) {
 
     // REL-06: no tile for a feature this server does not serve.
     const hidden = new Set<string>([
-        ...(features.push ? [] : ['Push Notifications']),
-        ...(features.cloudCode ? [] : ['Cloud Functions', 'Cloud Hooks']),
-        ...(features.devtools ? [] : ['Query Playground']),
+        ...(features.push ? [] : ['Push notifications']),
+        ...(features.cloudCode ? [] : ['Cloud functions', 'Cloud hooks']),
+        ...(features.devtools ? [] : ['Query playground']),
     ]);
     const available = sections.filter((section) => !hidden.has(section.title));
+
+    const members = appData.users_count ?? 0;
 
     return (
         <AppLayout breadcrumbs={breadcrumbs}>
             <Head title={appData.name} />
-            <div className="flex h-full flex-1 flex-col gap-6 p-6">
-                <div className="flex items-start justify-between">
-                    <div>
-                        <div className="flex items-center gap-3">
-                            <h1 className="text-2xl font-bold">
+            <div className="flex h-full flex-1 flex-col gap-8 p-4 sm:p-6 lg:p-8">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-3">
+                            <h1 className="text-2xl leading-tight font-bold tracking-[-0.02em]">
                                 {appData.name}
                             </h1>
-                            <Badge variant="secondary">{appData.slug}</Badge>
+                            <Badge
+                                variant="neutral"
+                                className="font-mono font-medium"
+                            >
+                                {appData.slug}
+                            </Badge>
                         </div>
                         <p className="mt-1 text-muted-foreground">
                             {appData.description || 'No description'}
                         </p>
                     </div>
-                    <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                        <Users className="size-4" />
-                        <span>{appData.users_count ?? 0} members</span>
-                        <Layers className="ml-3 size-4" />
-                        <span>Owner: {appData.owner?.name || 'You'}</span>
-                    </div>
-                </div>
-
-                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                    {available.map((section) => (
-                        <Link key={section.title} href={section.href}>
-                            <Card className="transition-shadow hover:shadow-md">
-                                <CardHeader>
-                                    <div className="flex items-center gap-3">
-                                        <div className="flex size-10 items-center justify-center rounded-lg bg-primary/10">
-                                            <section.icon className="size-5 text-primary" />
-                                        </div>
-                                        <div>
-                                            <CardTitle className="text-base">
-                                                {section.title}
-                                            </CardTitle>
-                                            {section.count !== undefined && (
-                                                <Badge
-                                                    variant="outline"
-                                                    className="mt-1"
-                                                >
-                                                    {section.count}
-                                                </Badge>
-                                            )}
-                                        </div>
-                                    </div>
-                                </CardHeader>
-                                <CardContent>
-                                    <CardDescription>
-                                        {section.description}
-                                    </CardDescription>
-                                </CardContent>
-                            </Card>
-                        </Link>
-                    ))}
-                </div>
-
-                <Card>
-                    <CardHeader>
-                        <CardTitle className="flex items-center gap-2">
-                            <Key className="size-5" />
-                            Quick Start
-                        </CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                        <div className="rounded-lg bg-muted p-4 font-mono text-sm">
-                            <p className="text-muted-foreground">
-                                # Create a record via API
-                            </p>
-                            <p>
-                                curl -X POST /api/apps/{appData.id}
-                                /collections/&#123;id&#125;/records \
-                            </p>
-                            <p className="pl-4">
-                                -H &quot;Authorization: Bearer YOUR_TOKEN&quot;
-                                \
-                            </p>
-                            <p className="pl-4">
-                                -d &#39;&#123;&quot;data&quot;:
-                                &#123;&quot;title&quot;: &quot;Hello
-                                World&quot;&#125;&#125;&#39;
-                            </p>
+                    <dl className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm text-muted-foreground">
+                        <div className="flex items-center gap-1.5">
+                            <Users className="size-4" aria-hidden />
+                            <dt className="sr-only">Members</dt>
+                            <dd className="tabular-nums">
+                                {members} {members === 1 ? 'member' : 'members'}
+                            </dd>
                         </div>
-                    </CardContent>
-                </Card>
+                        <div className="flex items-center gap-1.5">
+                            <Layers className="size-4" aria-hidden />
+                            <dt>Owner</dt>
+                            <dd className="font-medium text-foreground">
+                                {appData.owner?.name || 'You'}
+                            </dd>
+                        </div>
+                    </dl>
+                </div>
+
+                <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                    {available.map((section) => (
+                        <li key={section.title}>
+                            <Link
+                                href={section.href}
+                                className="group flex h-full items-start gap-3 rounded-xl border bg-card p-4 transition-colors duration-150 ease-out hover:border-input hover:bg-accent"
+                            >
+                                <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-info-soft text-link">
+                                    <section.icon className="size-5" />
+                                </span>
+                                <span className="min-w-0">
+                                    <span className="flex items-baseline gap-2 font-semibold">
+                                        {section.title}
+                                        {section.count !== undefined && (
+                                            <span className="text-sm font-medium text-muted-foreground tabular-nums">
+                                                {section.count}
+                                            </span>
+                                        )}
+                                    </span>
+                                    <span className="mt-0.5 block text-sm text-muted-foreground">
+                                        {section.description}
+                                    </span>
+                                </span>
+                            </Link>
+                        </li>
+                    ))}
+                </ul>
+
+                <section aria-labelledby="quick-start">
+                    <h2
+                        id="quick-start"
+                        className="mb-1 flex items-center gap-2 text-base font-bold tracking-[-0.01em]"
+                    >
+                        <Key className="size-4 text-muted-foreground" />
+                        Quick start
+                    </h2>
+                    <p className="mb-3 text-sm text-muted-foreground">
+                        Create a record over the REST API.
+                    </p>
+                    <pre className="overflow-x-auto rounded-xl bg-code p-4 font-mono text-[0.8125rem] leading-relaxed text-code-foreground">
+                        <code>
+                            <span className="text-code-muted">
+                                # Create a record via API
+                            </span>
+                            {`
+curl -X POST /api/apps/${appData.id}/collections/{id}/records \\
+  -H "Authorization: Bearer YOUR_TOKEN" \\
+  -d '{"data": {"title": "Hello World"}}'`}
+                        </code>
+                    </pre>
+                </section>
             </div>
         </AppLayout>
     );

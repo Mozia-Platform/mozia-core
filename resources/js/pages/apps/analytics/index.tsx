@@ -53,7 +53,7 @@ export default function AnalyticsIndex({
     return (
         <AppLayout breadcrumbs={breadcrumbs}>
             <Head title={`${appData.name} - Analytics`} />
-            <div className="flex h-full flex-1 flex-col gap-6 p-6">
+            <div className="flex h-full min-w-0 flex-1 flex-col gap-6 p-4 sm:p-6 lg:p-8">
                 <div>
                     <h1 className="text-2xl font-bold">Analytics</h1>
                     <p className="text-muted-foreground">
@@ -152,7 +152,7 @@ export default function AnalyticsIndex({
                             </p>
                         </div>
                     ) : (
-                        <div className="overflow-x-auto rounded-lg border">
+                        <div className="overflow-x-auto rounded-xl border bg-card">
                             <table className="w-full text-sm">
                                 <thead>
                                     <tr className="border-b bg-muted/50">

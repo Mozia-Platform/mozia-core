@@ -109,7 +109,7 @@ export function VirtualizedDataTable<T extends Record<string, unknown>>({
                                         data-index={virtualRow.index}
                                         ref={virtualizer.measureElement}
                                         className={cn(
-                                            'border-b transition-colors hover:bg-muted/25',
+                                            'border-b transition-colors hover:bg-accent/70',
                                             onRowClick && 'cursor-pointer',
                                         )}
                                         style={{

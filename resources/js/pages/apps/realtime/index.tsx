@@ -7,6 +7,7 @@ import { SubscriptionTable } from '@/realtime/SubscriptionTable';
 import { realtimeApi } from '@/services/api';
 import { useRealtimeStore } from '@/stores/realtimeStore';
 import type { BreadcrumbItem, MoziaApp } from '@/types';
+import { Badge } from '@/ui/badge';
 import { Button } from '@/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/ui/card';
 import { Input } from '@/ui/input';
@@ -80,14 +81,18 @@ export default function RealtimePage({ app, collections }: Props) {
     return (
         <AppLayout breadcrumbs={breadcrumbs}>
             <Head title={`${appData.name} - Realtime`} />
-            <div className="flex h-full flex-1 flex-col gap-6 p-6">
+            <div className="flex h-full min-w-0 flex-1 flex-col gap-6 p-4 sm:p-6 lg:p-8">
                 <SectionHeader
                     title="Realtime"
                     description="Live query subscriptions and event streaming"
                     actions={
                         <div className="flex items-center gap-2">
-                            <Radio className="size-4 animate-pulse text-green-500" />
-                            <span className="text-sm text-muted-foreground">
+                            <Badge variant="info">Beta</Badge>
+                            <Radio
+                                className="size-4 text-muted-foreground"
+                                aria-hidden
+                            />
+                            <span className="text-sm text-muted-foreground tabular-nums">
                                 {subscriptions.length} active
                             </span>
                         </div>
@@ -98,7 +103,7 @@ export default function RealtimePage({ app, collections }: Props) {
                 <Card>
                     <CardHeader>
                         <CardTitle className="text-base">
-                            Subscribe to Collection
+                            Subscribe to a collection
                         </CardTitle>
                     </CardHeader>
                     <CardContent className="space-y-4">

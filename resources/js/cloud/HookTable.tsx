@@ -32,7 +32,7 @@ export function HookTable({ hooks, collections }: HookTableProps) {
     }
 
     return (
-        <div className="overflow-x-auto rounded-lg border">
+        <div className="overflow-x-auto rounded-xl border bg-card">
             <table className="w-full text-sm">
                 <thead>
                     <tr className="border-b bg-muted/50">
@@ -54,7 +54,7 @@ export function HookTable({ hooks, collections }: HookTableProps) {
                     {hooks.map((hook) => (
                         <tr
                             key={hook.id}
-                            className="border-b transition-colors hover:bg-muted/25"
+                            className="border-b transition-colors hover:bg-accent/70"
                         >
                             <td className="px-4 py-3 font-medium">
                                 {collectionMap[hook.collection_id] ??

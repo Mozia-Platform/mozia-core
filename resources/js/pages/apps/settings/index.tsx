@@ -2,6 +2,7 @@ import { Head, router, useForm } from '@inertiajs/react';
 import {
     Check,
     ChevronRight,
+    Clock,
     Key,
     Monitor,
     RefreshCw,
@@ -118,32 +119,41 @@ export default function AppSettings({
     ];
 
     const tabs: { key: Tab; label: string; icon: typeof Settings }[] = [
-        { key: 'general', label: 'General Settings', icon: Settings },
+        { key: 'general', label: 'General', icon: Settings },
         { key: 'keys', label: 'Security & Keys', icon: Key },
-        { key: 'sessions', label: 'Sessions & Installations', icon: Monitor },
+        { key: 'sessions', label: 'Sessions and installations', icon: Monitor },
     ];
 
     return (
         <AppLayout breadcrumbs={breadcrumbs}>
             <Head title={`${appData.name} – Settings`} />
-            <div className="flex h-full flex-1 flex-col gap-6 p-6">
+            <div className="flex h-full flex-1 flex-col gap-6 p-4 sm:p-6 lg:p-8">
                 <div>
-                    <h1 className="text-2xl font-bold">App Settings</h1>
-                    <p className="text-muted-foreground">
-                        Manage settings for {appData.name}
+                    <h1 className="text-2xl leading-tight font-bold tracking-[-0.02em]">
+                        Settings
+                    </h1>
+                    <p className="mt-1 text-muted-foreground">
+                        Name, keys and sessions for {appData.name}.
                     </p>
                 </div>
 
                 {/* Tab Navigation */}
-                <div className="flex gap-1 rounded-lg border bg-muted/50 p-1">
+                <div
+                    role="tablist"
+                    aria-label="Settings sections"
+                    className="flex max-w-full gap-1 overflow-x-auto rounded-lg border bg-muted p-1 sm:w-fit"
+                >
                     {tabs.map((tab) => (
                         <button
                             key={tab.key}
+                            type="button"
+                            role="tab"
+                            aria-selected={activeTab === tab.key}
                             onClick={() => setActiveTab(tab.key)}
-                            className={`flex items-center gap-2 rounded-md px-4 py-2 text-sm font-medium transition-colors ${
+                            className={`flex shrink-0 items-center gap-2 rounded-md px-3.5 py-2 text-sm font-semibold whitespace-nowrap transition-colors duration-150 ease-out max-sm:min-h-11 ${
                                 activeTab === tab.key
-                                    ? 'bg-background text-foreground shadow-sm'
-                                    : 'text-muted-foreground hover:text-foreground'
+                                    ? 'bg-card text-foreground shadow-xs ring-1 ring-border'
+                                    : 'text-muted-foreground hover:bg-card/60 hover:text-foreground'
                             }`}
                         >
                             <tab.icon className="size-4" />
@@ -212,7 +222,7 @@ function GeneralSettingsTab({ app }: { app: MoziaApp }) {
     return (
         <Card>
             <CardHeader>
-                <CardTitle>General Information</CardTitle>
+                <CardTitle>General</CardTitle>
                 <CardDescription>
                     Update your application name and description.
                 </CardDescription>
@@ -220,7 +230,7 @@ function GeneralSettingsTab({ app }: { app: MoziaApp }) {
             <CardContent>
                 <form onSubmit={handleSubmit} className="max-w-lg space-y-4">
                     <div className="space-y-2">
-                        <Label htmlFor="app-name">App Name</Label>
+                        <Label htmlFor="app-name">Name</Label>
                         <Input
                             id="app-name"
                             value={data.name}
@@ -253,10 +263,13 @@ function GeneralSettingsTab({ app }: { app: MoziaApp }) {
                     </div>
                     <div className="flex items-center gap-3">
                         <Button type="submit" disabled={processing}>
-                            Save Changes
+                            Save changes
                         </Button>
                         {saved && (
-                            <span className="flex items-center gap-1 text-sm text-green-600 dark:text-green-400">
+                            <span
+                                role="status"
+                                className="flex items-center gap-1 text-sm font-semibold text-success"
+                            >
                                 <Check className="size-4" /> Saved
                             </span>
                         )}
@@ -526,7 +539,7 @@ function KeysTab({
                     variant="outline"
                     size="sm"
                     aria-label={`Revoke ${name}`}
-                    className="text-destructive hover:text-destructive"
+                    className="text-destructive hover:bg-destructive/10 hover:text-destructive"
                     onClick={(e) => {
                         rememberTrigger(e);
                         setRevokeTarget(key);
@@ -555,7 +568,8 @@ function KeysTab({
                             </h2>
                         </CardTitle>
                         <CardDescription>
-                            Public keys identify your app in browsers and mobile
+                            SDKs and API clients use these keys to reach this
+                            app. Public keys can ship in browser and mobile
                             apps. Server keys are secrets for your backend only.
                             Key values are shown once, when a key is created or
                             rotated.
@@ -571,7 +585,7 @@ function KeysTab({
                             }}
                         >
                             <Key className="size-4" aria-hidden />
-                            Generate New Key
+                            Generate key
                         </Button>
                         {busy && (
                             <p className="text-xs text-muted-foreground">
@@ -695,11 +709,11 @@ function KeysTab({
 /** The numeric App ID: an identifier, not a credential, so every member sees it. */
 function AppIdBox({ appId }: { appId: number }) {
     return (
-        <div className="rounded-lg border bg-muted/40 p-4 text-sm">
-            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                <span className="font-medium">App ID</span>
+        <div className="rounded-xl border bg-muted/60 p-4 text-sm">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="font-semibold">App ID</span>
                 <code className="font-mono">{appId}</code>
-                <Badge variant="outline">Identifier</Badge>
+                <Badge variant="neutral">Identifier</Badge>
             </div>
             <p className="mt-1 text-xs text-muted-foreground">
                 Pass this number as <code>appId</code> to the SDKs, for example{' '}
@@ -782,7 +796,7 @@ function KeyList({
 }) {
     if (keys.length === 0) {
         return empty ? (
-            <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
+            <p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
                 {empty}
             </p>
         ) : null;
@@ -800,7 +814,8 @@ function KeyList({
 function KeyStatusBadge({ appKey }: { appKey: AppKey }) {
     if (appKey.status === 'revoked') {
         return (
-            <Badge variant="outline" className="text-muted-foreground">
+            <Badge variant="neutral">
+                <XCircle aria-hidden />
                 Revoked
             </Badge>
         );
@@ -808,13 +823,19 @@ function KeyStatusBadge({ appKey }: { appKey: AppKey }) {
 
     if (appKey.status === 'expired') {
         return (
-            <Badge variant="outline" className="text-muted-foreground">
+            <Badge variant="neutral">
+                <Clock aria-hidden />
                 Expired
             </Badge>
         );
     }
 
-    return <Badge variant="outline">Active</Badge>;
+    return (
+        <Badge variant="success">
+            <span aria-hidden className="size-1.5 rounded-full bg-current" />
+            Active
+        </Badge>
+    );
 }
 
 function KeyRow({ appKey, actions }: { appKey: AppKey; actions: ReactNode }) {
@@ -823,22 +844,24 @@ function KeyRow({ appKey, actions }: { appKey: AppKey; actions: ReactNode }) {
 
     return (
         <li
-            className={`rounded-lg border p-4 ${
-                inactive ? 'bg-muted/40' : 'bg-card'
+            className={`rounded-xl border p-4 ${
+                inactive ? 'bg-muted/60' : 'bg-card'
             }`}
         >
             <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                 <div className="min-w-0 flex-1 space-y-2">
                     <div className="flex flex-wrap items-center gap-2">
                         <span
-                            className={`font-medium break-words ${
+                            className={`text-sm font-semibold break-words ${
                                 unnamed ? 'text-muted-foreground' : ''
                             } ${inactive ? 'line-through decoration-muted-foreground/60' : ''}`}
                         >
                             {keyDisplayName(appKey)}
                         </span>
                         <KeyKindBadge appKey={appKey} />
-                        {appKey.is_master && <Badge>Full access</Badge>}
+                        {appKey.is_master && (
+                            <Badge variant="neutral">Master</Badge>
+                        )}
                         <KeyStatusBadge appKey={appKey} />
                     </div>
                     <p className="text-xs text-muted-foreground">
@@ -847,7 +870,7 @@ function KeyRow({ appKey, actions }: { appKey: AppKey; actions: ReactNode }) {
                             ' · Identifier, not a credential'}
                     </p>
                     {appKey.is_master && (
-                        <p className="text-xs font-medium text-destructive">
+                        <p className="text-xs font-semibold text-warning">
                             Full access, bypasses access rules. Use only on a
                             trusted server.
                         </p>
@@ -1012,9 +1035,11 @@ function GenerateKeyDialog({
         >
             <DialogContent onCloseAutoFocus={onCloseAutoFocus}>
                 <DialogHeader>
-                    <DialogTitle>Generate app key</DialogTitle>
+                    <DialogTitle>Generate a key</DialogTitle>
                     <DialogDescription>
-                        The key value is shown once, right after it is created.
+                        Public keys (Client, JavaScript, .NET) are for browser
+                        and mobile apps. Every other type is a secret server
+                        key. The value is shown once, right after it is created.
                     </DialogDescription>
                 </DialogHeader>
                 <form onSubmit={handleSubmit} className="space-y-4" noValidate>
@@ -1069,21 +1094,21 @@ function GenerateKeyDialog({
                             {selected.hint}
                         </p>
                         {typeError && (
-                            <p className="text-sm text-destructive">
+                            <p className="text-sm font-medium text-destructive">
                                 {typeError}
                             </p>
                         )}
                         {keyType === 'master_key' && (
                             <div
                                 role="note"
-                                className="flex gap-2 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm"
+                                className="flex gap-2 rounded-lg bg-warning-soft p-3 text-sm"
                             >
                                 <ShieldAlert
-                                    className="mt-0.5 size-4 shrink-0 text-destructive"
+                                    className="mt-0.5 size-4 shrink-0 text-warning"
                                     aria-hidden
                                 />
                                 <p>
-                                    <span className="font-medium text-destructive">
+                                    <span className="font-semibold text-warning">
                                         A master key bypasses all access rules.
                                     </span>{' '}
                                     Anyone holding it can read, change and
@@ -1118,14 +1143,17 @@ function GenerateKeyDialog({
                             &ldquo;Production API&rdquo;.
                         </p>
                         {nameError && (
-                            <p className="text-sm text-destructive">
+                            <p className="text-sm font-medium text-destructive">
                                 {nameError}
                             </p>
                         )}
                     </div>
                     <div className="space-y-2">
                         <Label htmlFor="generate-key-expiry">
-                            Expiration (optional)
+                            Expires{' '}
+                            <span className="font-normal text-muted-foreground">
+                                (optional)
+                            </span>
                         </Label>
                         <Input
                             id="generate-key-expiry"
@@ -1135,7 +1163,7 @@ function GenerateKeyDialog({
                             onChange={(e) => setExpiresAt(e.target.value)}
                         />
                         {expiryError && (
-                            <p className="text-sm text-destructive">
+                            <p className="text-sm font-medium text-destructive">
                                 {expiryError}
                             </p>
                         )}
@@ -1449,7 +1477,7 @@ function SessionsTab({
                 <CardHeader>
                     <CardTitle className="flex items-center gap-2">
                         <Monitor className="size-5" />
-                        Active Sessions
+                        Active sessions
                     </CardTitle>
                     {can.viewSessions && (
                         <CardDescription>
@@ -1473,13 +1501,13 @@ function SessionsTab({
                             {sessions.map((session) => (
                                 <div
                                     key={session.id}
-                                    className="flex items-center justify-between rounded-lg border p-4"
+                                    className="flex flex-col gap-3 rounded-lg border p-4 sm:flex-row sm:items-center sm:justify-between"
                                 >
-                                    <div className="flex items-center gap-4">
-                                        <div className="flex size-10 items-center justify-center rounded-lg bg-muted">
+                                    <div className="flex min-w-0 items-center gap-4">
+                                        <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
                                             <Monitor className="size-5 text-muted-foreground" />
                                         </div>
-                                        <div>
+                                        <div className="min-w-0 [overflow-wrap:anywhere]">
                                             <p className="text-sm font-medium">
                                                 {sessionUserName(session)}
                                             </p>
@@ -1502,16 +1530,20 @@ function SessionsTab({
                                             </p>
                                         </div>
                                     </div>
-                                    <div className="flex items-center gap-2">
+                                    <div className="flex shrink-0 flex-wrap items-center gap-2 pl-14 sm:pl-0">
                                         {session.is_active ? (
                                             <Badge
                                                 variant="outline"
-                                                className="border-green-200 text-green-600 dark:border-green-800 dark:text-green-400"
+                                                className="border-transparent bg-success-soft text-success"
                                             >
+                                                <span
+                                                    aria-hidden
+                                                    className="size-1.5 rounded-full bg-current"
+                                                />
                                                 Active
                                             </Badge>
                                         ) : (
-                                            <Badge variant="outline">
+                                            <Badge variant="neutral">
                                                 Expired
                                             </Badge>
                                         )}
@@ -1529,7 +1561,7 @@ function SessionsTab({
                                                     });
                                                 }}
                                             >
-                                                Revoke
+                                                Revoke session
                                             </Button>
                                         )}
                                     </div>
@@ -1545,7 +1577,7 @@ function SessionsTab({
                 <CardHeader>
                     <CardTitle className="flex items-center gap-2">
                         <Smartphone className="size-5" />
-                        SDK Installations
+                        SDK installations
                     </CardTitle>
                     {can.viewInstallations && (
                         <CardDescription>
@@ -1569,14 +1601,14 @@ function SessionsTab({
                             {installations.map((installation) => (
                                 <div
                                     key={installation.id}
-                                    className="flex items-center justify-between rounded-lg border p-4"
+                                    className="flex flex-col gap-3 rounded-lg border p-4 sm:flex-row sm:items-center sm:justify-between"
                                 >
-                                    <div className="flex items-center gap-4">
-                                        <div className="flex size-10 items-center justify-center rounded-lg bg-muted">
+                                    <div className="flex min-w-0 items-center gap-4">
+                                        <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
                                             <Smartphone className="size-5 text-muted-foreground" />
                                         </div>
-                                        <div>
-                                            <p className="flex items-center gap-2 text-sm font-medium">
+                                        <div className="min-w-0 [overflow-wrap:anywhere]">
+                                            <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
                                                 <Badge variant="secondary">
                                                     {installation.device_type.toUpperCase()}
                                                 </Badge>
@@ -1584,7 +1616,7 @@ function SessionsTab({
                                                     installation,
                                                 )}
                                             </p>
-                                            <code className="block max-w-xs truncate font-mono text-xs text-muted-foreground">
+                                            <code className="block max-w-full truncate font-mono text-xs text-muted-foreground sm:max-w-xs">
                                                 {installation.device_token}
                                             </code>
                                             <p className="text-xs text-muted-foreground">
@@ -1601,7 +1633,8 @@ function SessionsTab({
                                         <Button
                                             variant="destructive"
                                             size="sm"
-                                            aria-label={`Remove ${installation.device_type} installation`}
+                                            className="ml-14 self-start sm:ml-0 sm:self-auto"
+                                            aria-label={`Remove device (${installation.device_type})`}
                                             onClick={(e) => {
                                                 returnFocusRef.current =
                                                     e.currentTarget;
@@ -1615,6 +1648,7 @@ function SessionsTab({
                                                 className="size-3.5"
                                                 aria-hidden
                                             />
+                                            Remove device
                                         </Button>
                                     )}
                                 </div>

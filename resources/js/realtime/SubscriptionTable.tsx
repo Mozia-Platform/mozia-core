@@ -28,7 +28,7 @@ export function SubscriptionTable({
     }
 
     return (
-        <div className="overflow-x-auto rounded-lg border">
+        <div className="overflow-x-auto rounded-xl border bg-card">
             <table className="w-full text-sm">
                 <thead>
                     <tr className="border-b bg-muted/50">

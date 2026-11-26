@@ -53,11 +53,11 @@ export default function AppUsersPage({ app, appUsers, can }: Props) {
 
     return (
         <AppLayout breadcrumbs={breadcrumbs}>
-            <Head title={`${appData.name} - App Users`} />
-            <div className="flex h-full flex-1 flex-col gap-6 p-6">
+            <Head title={`${appData.name} - App users`} />
+            <div className="flex h-full min-w-0 flex-1 flex-col gap-6 p-4 sm:p-6 lg:p-8">
                 <SectionHeader
-                    title="App Users"
-                    description={`SDK/mobile users for ${appData.name}`}
+                    title="App users"
+                    description={`People who sign in to ${appData.name} through the SDKs or the REST API.`}
                 />
 
                 <div aria-live="polite">
@@ -75,26 +75,26 @@ export default function AppUsersPage({ app, appUsers, can }: Props) {
                     <EmptyState
                         icon={Users}
                         title="No app users yet"
-                        description="Users will appear here when they register via the SDK."
+                        description="App users appear here once they sign up from your app through an SDK or the REST API auth endpoints."
                     />
                 ) : (
-                    <div className="overflow-x-auto rounded-lg border">
+                    <div className="overflow-x-auto rounded-xl border bg-card">
                         <table className="w-full text-sm">
                             <thead>
-                                <tr className="border-b bg-muted/50">
-                                    <th className="px-4 py-3 text-left font-medium">
+                                <tr className="border-b bg-muted/60">
+                                    <th className="h-11 px-4 text-left font-semibold">
                                         ID
                                     </th>
-                                    <th className="px-4 py-3 text-left font-medium">
+                                    <th className="h-11 px-4 text-left font-semibold">
                                         Name
                                     </th>
-                                    <th className="px-4 py-3 text-left font-medium">
+                                    <th className="h-11 px-4 text-left font-semibold">
                                         Email
                                     </th>
-                                    <th className="px-4 py-3 text-left font-medium">
+                                    <th className="h-11 px-4 text-left font-semibold">
                                         Verified
                                     </th>
-                                    <th className="px-4 py-3 text-left font-medium">
+                                    <th className="h-11 px-4 text-left font-semibold">
                                         Registered
                                     </th>
                                     {canRevokeSessions && (
@@ -110,9 +110,9 @@ export default function AppUsersPage({ app, appUsers, can }: Props) {
                                 {users.map((user) => (
                                     <tr
                                         key={user.id}
-                                        className="border-b transition-colors hover:bg-muted/25"
+                                        className="border-b transition-colors last:border-b-0 hover:bg-accent/70"
                                     >
-                                        <td className="px-4 py-3 font-mono text-xs">
+                                        <td className="px-4 py-3 font-mono text-xs text-muted-foreground">
                                             {user.id}
                                         </td>
                                         <td className="px-4 py-3 font-medium">
@@ -122,17 +122,23 @@ export default function AppUsersPage({ app, appUsers, can }: Props) {
                                             {user.email}
                                         </td>
                                         <td className="px-4 py-3">
-                                            <Badge
-                                                variant={
-                                                    user.email_verified_at
-                                                        ? 'default'
-                                                        : 'secondary'
-                                                }
-                                            >
-                                                {user.email_verified_at
-                                                    ? 'Verified'
-                                                    : 'Pending'}
-                                            </Badge>
+                                            {user.email_verified_at ? (
+                                                <Badge variant="success">
+                                                    <span
+                                                        aria-hidden
+                                                        className="size-1.5 rounded-full bg-current"
+                                                    />
+                                                    Verified
+                                                </Badge>
+                                            ) : (
+                                                <Badge variant="neutral">
+                                                    <span
+                                                        aria-hidden
+                                                        className="size-1.5 rounded-full bg-current"
+                                                    />
+                                                    Not verified
+                                                </Badge>
+                                            )}
                                         </td>
                                         <td className="px-4 py-3 text-xs text-muted-foreground">
                                             {new Date(

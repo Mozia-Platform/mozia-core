@@ -3,9 +3,10 @@ layout: home
 title: Mozia — Your Backend. Your Database. Your Hosting.
 titleTemplate: false
 hero:
-  name: Mozia
+  # The official tagline is the headline, on its own: three sentences of equal
+  # weight. The product name lives in the line below and in the navigation.
   text: Your Backend. Your Database. Your Hosting.
-  tagline: Build freely. Deploy on your terms. An open-source Backend-as-a-Service you run yourself.
+  tagline: Mozia is an open-source Backend-as-a-Service you run yourself. Build freely, deploy on your terms.
   image:
     src: /brand/mozia-icon-bg.png
     alt: ''
@@ -32,7 +33,7 @@ API on infrastructure you control. No hosted service is required, and none is as
 The dashboard that ships with Core: apps, collections, records and keys, with the record
 ACL shown on every row.
 
-![The Mozia dashboard showing a notes collection with three records, their fields, and a Restricted ACL badge on each row](/images/records-table.png)
+![The Mozia dashboard's records page for the notes collection of a demo app: three records with their body, done, priority and title fields, each marked with a Restricted ACL badge](/images/records-table.png)
 
 ## Build with your stack
 

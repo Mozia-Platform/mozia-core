@@ -50,19 +50,31 @@ export function FileUpload({
     }
 
     return (
-        <form onSubmit={handleSubmit} className="flex items-center gap-3">
+        <form
+            onSubmit={handleSubmit}
+            className="flex flex-wrap items-center gap-3 rounded-xl border bg-card p-4"
+        >
+            <label htmlFor="file-upload-input" className="sr-only">
+                File to upload
+            </label>
             <Input
+                id="file-upload-input"
                 ref={fileInputRef}
                 type="file"
                 onChange={(e) => setData('file', e.target.files?.[0] ?? null)}
                 className="max-w-xs"
             />
-            <Button type="submit" disabled={processing || !data.file} size="sm">
+            <Button type="submit" disabled={processing || !data.file}>
                 <Upload className="size-4" />
                 Upload
             </Button>
             {errors.file && (
-                <span className="text-sm text-destructive">{errors.file}</span>
+                <span
+                    role="alert"
+                    className="text-sm font-medium text-destructive"
+                >
+                    {errors.file}
+                </span>
             )}
         </form>
     );

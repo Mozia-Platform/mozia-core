@@ -97,7 +97,7 @@ export default function TimeTravelPage({ app, collections }: Props) {
     return (
         <AppLayout breadcrumbs={breadcrumbs}>
             <Head title={`${appData.name} - Time Travel`} />
-            <div className="flex h-full flex-1 flex-col gap-6 p-6">
+            <div className="flex h-full min-w-0 flex-1 flex-col gap-6 p-4 sm:p-6 lg:p-8">
                 <SectionHeader
                     title="Time Travel Data Explorer"
                     description="View past states of any record"

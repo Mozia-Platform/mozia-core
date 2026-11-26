@@ -3,6 +3,7 @@ import {
     Check,
     Copy,
     KeyRound,
+    Lock,
     ShieldAlert,
     TriangleAlert,
 } from 'lucide-react';
@@ -205,11 +206,11 @@ export function OneTimeKeyPanel({
     return (
         <section
             aria-labelledby={headingId}
-            className="space-y-4 rounded-lg border-2 border-primary/40 bg-card p-4 text-card-foreground shadow-sm sm:p-5"
+            className="space-y-4 rounded-xl border-2 border-primary/40 bg-card p-4 text-card-foreground shadow-xs sm:p-5"
         >
             <div className="flex items-start gap-3">
-                <div className="flex size-9 shrink-0 items-center justify-center rounded-md bg-muted">
-                    <KeyRound className="size-4" aria-hidden />
+                <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent">
+                    <KeyRound className="size-4 text-link" aria-hidden />
                 </div>
                 <div className="min-w-0 flex-1 space-y-1">
                     <h3
@@ -236,14 +237,14 @@ export function OneTimeKeyPanel({
             {secret ? (
                 <div
                     role="note"
-                    className="flex gap-2 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm"
+                    className="flex gap-2 rounded-lg bg-warning-soft p-3 text-sm"
                 >
                     <ShieldAlert
-                        className="mt-0.5 size-4 shrink-0 text-destructive"
+                        className="mt-0.5 size-4 shrink-0 text-warning"
                         aria-hidden
                     />
                     <div className="space-y-1">
-                        <p className="font-medium text-destructive">
+                        <p className="font-semibold text-warning">
                             Server key — never put it in a browser or mobile
                             app.
                         </p>
@@ -263,7 +264,7 @@ export function OneTimeKeyPanel({
             )}
 
             <div className="space-y-2">
-                <label htmlFor={inputId} className="text-sm font-medium">
+                <label htmlFor={inputId} className="text-sm font-semibold">
                     Key value
                 </label>
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
@@ -275,7 +276,7 @@ export function OneTimeKeyPanel({
                         spellCheck={false}
                         autoComplete="off"
                         onFocus={(e) => e.currentTarget.select()}
-                        className="h-9 w-full min-w-0 flex-1 rounded-md border border-input bg-muted px-3 font-mono text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                        className="h-9 w-full min-w-0 flex-1 rounded-md border border-input bg-muted px-3 font-mono text-sm outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background max-sm:h-11"
                     />
                     <CopyButton value={rawKey} onFailure={selectValue} />
                 </div>
@@ -304,19 +305,17 @@ export function OneTimeKeyPanel({
 /** Public / Secret / Identifier badge shared by the panel and key rows. */
 export function KeyKindBadge({ appKey }: { appKey: AppKey }) {
     if (appKey.is_identifier) {
-        return <Badge variant="outline">Identifier</Badge>;
+        return <Badge variant="neutral">Identifier</Badge>;
     }
 
     if (appKey.is_secret) {
         return (
-            <Badge
-                variant="outline"
-                className="border-destructive/50 text-destructive"
-            >
+            <Badge variant="warning">
+                <Lock aria-hidden />
                 Secret
             </Badge>
         );
     }
 
-    return <Badge variant="secondary">Public</Badge>;
+    return <Badge variant="info">Public</Badge>;
 }
