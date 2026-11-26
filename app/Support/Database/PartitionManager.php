@@ -21,32 +21,83 @@ class PartitionManager
     }
 
     /**
+     * Seconds the partition DDL may wait for its lock on `records`, and may run in total.
+     * CREATE TABLE ... PARTITION OF takes an ACCESS EXCLUSIVE lock on the parent and checks
+     * records_default; bounded, a busy table costs a retry instead of stalling record traffic.
+     */
+    protected const LOCK_TIMEOUT = '3s';
+
+    protected const STATEMENT_TIMEOUT = '15s';
+
+    /**
      * Create a partition for a collection.
      *
-     * @param  \Illuminate\Database\Connection|null  $connection  Use a separate connection to avoid sharing an aborted transaction (e.g. in tests).
+     * PostgreSQL cannot bind parameters in DDL (a bound `FOR VALUES IN (?)` failed every
+     * time with 42P18 "could not determine data type of parameter $1"), so the collection
+     * id is inlined as an integer. A collection whose rows already sit in records_default
+     * is skipped: attaching its partition would fail on those rows, and moving them is a
+     * data migration this method never performs. The DDL runs in its own savepoint on the
+     * caller's connection, so a failure never aborts the caller's transaction, and with
+     * lock and statement timeouts. Failures are logged as errors and reported as 'failed'.
+     *
+     * @param  \Illuminate\Database\Connection|null  $connection  The connection to use (default connection when null).
+     * @return string 'created', 'exists', 'skipped' (rows in records_default), 'failed' or 'unsupported'
      */
-    public function createPartition(Collection $collection, $connection = null): void
+    public function createPartition(Collection $collection, $connection = null): string
     {
         if (! $this->isSupported()) {
-            return;
+            return 'unsupported';
         }
 
         $db = $connection ?? DB::connection();
 
-        $name = $this->partitionName($collection->id);
+        $id = (int) $collection->id;
+        $name = $this->partitionName($id);
 
         if ($this->partitionExists($name, $db)) {
-            return;
+            return 'exists';
+        }
+
+        if ($this->partitionExists('records_default', $db) && $db->table('records_default')->where('collection_id', $id)->exists()) {
+            Log::error("Partition {$name} not created: records of collection {$id} are already in records_default. They stay there and remain readable; giving the collection its own partition needs a data migration.");
+
+            return 'skipped';
         }
 
         try {
-            $db->statement(
-                "CREATE TABLE IF NOT EXISTS {$name} PARTITION OF records FOR VALUES IN (?)",
-                [$collection->id],
-            );
+            $db->transaction(function () use ($db, $name, $id): void {
+                $db->statement("SET LOCAL lock_timeout = '".self::LOCK_TIMEOUT."'");
+                $db->statement("SET LOCAL statement_timeout = '".self::STATEMENT_TIMEOUT."'");
+                $db->statement("CREATE TABLE IF NOT EXISTS {$name} PARTITION OF records FOR VALUES IN ({$id})");
+            });
         } catch (\Throwable $e) {
-            Log::warning("Failed to create partition {$name}: {$e->getMessage()}");
+            Log::error("Failed to create partition {$name}: {$e->getMessage()}");
+
+            return 'failed';
         }
+
+        return 'created';
+    }
+
+    /**
+     * Collections that have no partition of their own, so their rows live in
+     * records_default. Counts only.
+     *
+     * @return int|null null when partitioning does not apply (not PostgreSQL)
+     */
+    public function collectionsWithoutPartition(): ?int
+    {
+        if (! $this->isSupported()) {
+            return null;
+        }
+
+        return (int) DB::scalar(
+            "SELECT count(*) FROM collections c
+              WHERE NOT EXISTS (
+                    SELECT 1 FROM pg_inherits i JOIN pg_class p ON p.oid = i.inhrelid
+                     WHERE i.inhparent = 'records'::regclass
+                       AND p.relname = 'records_collection_' || c.id)"
+        );
     }
 
     /**
