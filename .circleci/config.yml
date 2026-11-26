@@ -375,7 +375,8 @@ jobs:
           destination: extended-production-install-php<< parameters.php >>
 
   # G7 foreign-key upgrade (600,000 records), G8 backup/restore with pg_dump 16, G11 queue,
-  # scheduler and retention. One job: they share the install and the PG16 client tools.
+  # scheduler and retention, G14 per-collection partitions. One job: they share the install
+  # and the PG16 client tools.
   extended-data-gates:
     parameters: *php-version
     docker:
@@ -400,9 +401,41 @@ jobs:
       - qualification-gate:
           title: G11 queue, scheduler and retention
           script: g11-queue-scheduler.sh
+      - qualification-gate:
+          title: G14 per-collection partitions (creation, diagnostics, lock timeout, scan cost)
+          script: g14-partitions.sh
       - store_artifacts:
           path: test-results
           destination: extended-data-gates-php<< parameters.php >>
+
+  # G15: the production Docker image at runtime -- queue workers and scheduler as www-data,
+  # one shared laravel.log, partitions through the worker, backup and restore inside the
+  # image. One run: the image carries its own PHP. Built on a VM; no Docker layer caching.
+  extended-docker-runtime:
+    machine:
+      # Pinned like the Docker images above; listed as supported on 2026-11-26.
+      image: ubuntu-2404:2026.10.1
+    resource_class: medium
+    steps:
+      - checkout
+      - run:
+          name: Build the production image (umask 022, as a release build)
+          no_output_timeout: 20m
+          command: |
+            set -euo pipefail
+            umask 022
+            docker build --pull -t mozq-core:g15 .
+            docker image ls mozq-core:g15
+      - run:
+          name: G15 Docker image at runtime
+          no_output_timeout: 20m
+          environment:
+            MOZQ_DISPOSABLE: 'yes'
+            MOZQ_IMAGE: mozq-core:g15
+          command: bash scripts/qualification/g15-docker-runtime.sh
+      - store_artifacts:
+          path: test-results
+          destination: extended-docker-runtime
 
   # G13 two-client realtime with Reverb, and the nginx + php-fpm upload gateway.
   extended-realtime-gateway:
@@ -609,6 +642,10 @@ workflows:
       - extended-integration:
           name: extended-integration-run-php<< matrix.php >>
           matrix: *both-php
+          requires:
+            - approve-extended-gates
+      # G15: the Docker image at runtime (once; the image has its own PHP).
+      - extended-docker-runtime:
           requires:
             - approve-extended-gates
       # G12: the full Playwright project (all specs, the smoke specs included).

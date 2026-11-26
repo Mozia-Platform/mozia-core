@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Str;
 use Modules\Analytics\app\Models\Analytic;
 use Modules\APIKeys\app\Models\ApiKey;
 use Modules\Collections\app\Models\Collection;
@@ -64,6 +65,44 @@ class App extends Model
         static::created(function (App $app): void {
             AppRole::seedDefaults($app);
         });
+    }
+
+    /**
+     * The slug an app name maps to before any collision suffix: Str::slug() of the name,
+     * "app" when nothing of the name survives slugging, capped at the column length.
+     */
+    public static function baseSlug(string $name): string
+    {
+        return substr(Str::slug($name) ?: 'app', 0, 255);
+    }
+
+    /**
+     * The stem a collision suffix is appended to ("<stem>-xxxxxx" fits the column).
+     */
+    public static function slugStem(string $base): string
+    {
+        return rtrim(substr($base, 0, 248), '-');
+    }
+
+    /**
+     * Whether an active app already uses this name, compared by base slug ("My App" and
+     * "my-app" are the same name). An app whose slug got a collision suffix (because a
+     * deleted app holds its base slug) still counts under its name. Deleted apps never do.
+     */
+    public static function nameTaken(string $name, ?int $ignoreId = null): bool
+    {
+        $base = static::baseSlug($name);
+        $stem = static::slugStem($base);
+
+        return static::query()
+            ->when($ignoreId !== null, fn ($query) => $query->whereKeyNot($ignoreId))
+            ->where(fn ($query) => $query
+                ->where('slug', $base)
+                ->orWhere(fn ($query) => $query
+                    ->where('slug', 'like', $stem.'-%')
+                    ->whereRaw('length(slug) = ?', [strlen($stem) + 7])))
+            ->get(['id', 'name', 'slug'])
+            ->contains(fn (App $app): bool => $app->slug === $base || static::baseSlug($app->name) === $base);
     }
 
     /**
