@@ -115,7 +115,7 @@ for real: [Deployment](https://github.com/Mozia-Platform/mozia-docs/blob/main/do
 | --- | --- | --- |
 | JavaScript / TypeScript | `@mozia/js` | **0.3.0 on npm** |
 | React Native | `@mozia/react-native` | **0.2.0 on npm** |
-| CLI | `mozia-cli` | npm has the older **0.1.0**; 0.2.0 (one-time keys, `keys`, `collections permissions`) is pending |
+| CLI | `mozia-cli` | **0.2.0 on npm** (`npm install -g mozia-cli@0.2.0`) |
 | Flutter, iOS, Android | — | Not published yet |
 | Any HTTP client | REST API | [API reference](https://github.com/Mozia-Platform/mozia-docs/blob/main/docs/api/index.md) |
 
