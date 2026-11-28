@@ -333,3 +333,114 @@ test('relations to app users keep the existence check (residual, documented)', f
         ->assertStatus(422)
         ->assertJsonPath('errors', ['data.user_ref' => ['The user_ref relation references missing app users.']]);
 });
+
+/*
+|--------------------------------------------------------------------------
+| Edges of "missing": deleted, foreign and misplaced ids; repeats and mixes
+|--------------------------------------------------------------------------
+*/
+
+test('soft-deleted, other-app and other-collection ids answer like a missing one', function (string $method, string $case): void {
+    $f = f6rFixture();
+
+    $target = match ($case) {
+        'soft-deleted, was readable' => f6rOwned($f['app'], $f['conversations'], $f['carol'], ['title' => 'gone']),
+        'soft-deleted, was unreadable' => f6rOwned($f['app'], $f['conversations'], $f['alice'], ['title' => 'gone']),
+        'conversation of another app' => (function (): Record {
+            $other = App::factory()->create();
+
+            return Record::factory()->create([
+                'app_id' => $other->id,
+                'collection_id' => Collection::factory()->create([
+                    'app_id' => $other->id,
+                    'name' => 'conversations',
+                    'app_user_permissions' => ['create' => true, 'read' => true],
+                ])->id,
+                'data' => ['title' => 'elsewhere'],
+                'acl' => null,
+            ]);
+        })(),
+        // Carol's own probe: readable, but not a conversation.
+        'record of another collection' => $f['probe'],
+    };
+
+    if (str_starts_with($case, 'soft-deleted')) {
+        $target->delete();
+    }
+
+    [$existing, $missing] = f6rProbe($f, $method, ['conv_ref' => 'ID'], $target->id, $f['missing']);
+
+    $missing->assertStatus(422)
+        ->assertJsonPath('errors', ['data.conv_ref' => ['The conv_ref relation references missing records in conversations.']]);
+    expect($existing->getContent())->toBe($missing->getContent());
+})->with('f6r writes')->with([
+    'soft-deleted, was readable',
+    'soft-deleted, was unreadable',
+    'conversation of another app',
+    'record of another collection',
+]);
+
+test('many mode: repeated, mixed and string ids answer like missing ones', function (string $method, string $shape): void {
+    $f = f6rFixture();
+
+    $value = match ($shape) {
+        'repeated' => ['ID', 'ID', $f['mine']->id],
+        'next to a missing id' => ['ID', $f['missing'] + 1],
+        'next to a soft-deleted id' => ['ID', tap(f6rOwned($f['app'], $f['conversations'], $f['carol'], ['title' => 'gone']))->delete()->id],
+    };
+
+    [$existing, $missing] = f6rProbe($f, $method, ['conv_refs' => $value], $f['hidden']->id, $f['missing']);
+
+    $missing->assertStatus(422)
+        ->assertJsonPath('errors', ['data.conv_refs' => ['The conv_refs relation references missing records in conversations.']]);
+    expect($existing->getContent())->toBe($missing->getContent());
+
+    $asStrings = fn (int $id) => $this->postJson(
+        f6rUrl($f['app'], $f['probes']),
+        ['data' => ['conv_refs' => [(string) $id, (string) $f['mine']->id]]],
+        $f['headers'],
+    );
+    expect($asStrings($f['hidden']->id)->getContent())->toBe($asStrings($f['missing'])->getContent());
+})->with('f6r writes')->with(['repeated', 'next to a missing id', 'next to a soft-deleted id']);
+
+/*
+|--------------------------------------------------------------------------
+| The override value
+|--------------------------------------------------------------------------
+*/
+
+test('the override turns the guard off only for an explicit off value', function (?string $value, bool $enabled): void {
+    $name = 'MOZIA_RECORDS_RELATION_REQUIRE_READABLE';
+
+    try {
+        if ($value === null) {
+            putenv($name);
+            unset($_ENV[$name], $_SERVER[$name]);
+        } else {
+            putenv("{$name}={$value}");
+            $_ENV[$name] = $value;
+            $_SERVER[$name] = $value;
+        }
+
+        $config = require base_path('config/mozia.php');
+
+        expect($config['records']['relation_require_readable'])->toBe($enabled);
+    } finally {
+        putenv($name);
+        unset($_ENV[$name], $_SERVER[$name]);
+    }
+})->with([
+    'unset' => [null, true],
+    'empty' => ['', true],
+    'true' => ['true', true],
+    '1' => ['1', true],
+    'null' => ['null', true],
+    'an unrecognised value' => ['disabled', true],
+    'false' => ['false', false],
+    'FALSE' => ['FALSE', false],
+    '0' => ['0', false],
+    'off' => ['off', false],
+    'Off' => ['Off', false],
+    'no' => ['no', false],
+    'NO' => ['NO', false],
+]);

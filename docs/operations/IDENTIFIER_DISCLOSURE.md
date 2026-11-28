@@ -38,7 +38,17 @@ the schema validator about that payload, so the response is the one a deleted ta
 gets, byte for byte: 422 `VALIDATION_ERROR`, key `data.<field>`, message
 `The <field> relation references missing records in <target>.`, other fields' errors
 included, in the same order. This applies to create, `PUT` and `PATCH`, `mode: one` and
-`mode: many`.
+`mode: many`, numeric-string ids, repeated ids, and a list that mixes readable, unreadable
+and missing ids. Soft-deleted records, records of another app and records of another
+collection were already "missing" to the validator and still are, for every principal.
+
+The two paths also cost the same: an unreadable target and a missing one each take one
+target-collection lookup and one record fetch in the guard, then one validator pass. That
+is equal work, not a constant-time guarantee.
+
+This is the default in 1.1.1. It is global: there is no per-field or per-collection
+switch, and no allow-list. Per-relation policies (for example a `relation_requires_read`
+flag on a field) are Core 1.2.0 work, decided in ADR 0001.
 
 Not affected:
 
@@ -49,24 +59,39 @@ Not affected:
 
 ## What changes for an app
 
-An app user can no longer point a relation at a record they cannot read. This hits two
-designs:
+An app user can no longer point a relation at a record they cannot read. A target in a
+collection app users may read, with no read ACL on the record (the usual shape of a
+catalog such as `products` or `categories`), is readable and keeps working. This hits
+three designs:
 
 - the target collection is not readable by app users (`app_user_permissions.read` is not
   `true`), for example `orders.product → products` where products are read through a
   public key or a function
+- the target collection lets app users `create` but not `read` (a write-only inbox), and
+  a later record relates to an entry the same user created there
 - a collaborator re-sends a whole record that holds a relation to a record only the owner
   can read. A partial `PATCH` that leaves the field out is fine
 
 Fix it by granting app users read on the target, or by leaving the relation out of the
-write. To restore the old contract, and the oracle with it:
+write.
+
+### Compatibility override (reopens the vulnerability)
 
 ```
 MOZIA_RECORDS_RELATION_REQUIRE_READABLE=false
 ```
 
-(`config('mozia.records.relation_require_readable')`). Only `false`, `0`, `off` or `no`
-turns it off. Unset, empty or anything else leaves it on.
+(`config('mozia.records.relation_require_readable')`). Only `false`, `0`, `off` or `no`,
+in any case, turns it off. Unset, empty, `true` or anything else leaves it on, so a typo
+fails safe. Run `php artisan config:clear` (or re-cache) after changing it.
+
+**Turning it off reopens both problems this section closes, for every app on the
+server:** any app user can again tell an existing record they cannot read from a missing
+one (the identifier oracle), and can again attach a record to a parent they cannot read
+(F3). It is a temporary bridge for a deployment whose clients must reference records they
+cannot read, not a setting to leave on. Prefer granting `read` on the target collection,
+or writing the relation from a server key. Core does not log or display the override
+today; check the value as part of a release review.
 
 SDKs see an ordinary 422 field error on `data.<field>`, which `@mozia/js` already
 surfaces.

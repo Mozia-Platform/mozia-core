@@ -29,7 +29,9 @@ use Modules\Records\app\Services\RecordAuthorizationService;
  * Keys and dashboard principals are untouched, and so are relations to app_users, which
  * have no notion of "readable" (docs/operations/IDENTIFIER_DISCLOSURE.md).
  * `mozia.records.relation_require_readable = false` restores the existence-only check,
- * and with it the oracle.
+ * and with it the oracle and the F3 attach-to-an-unreadable-parent path: a compatibility
+ * override that reopens the vulnerability, global by design. Per-relation policies are
+ * Core 1.2.0 (ADR 0001).
  */
 class RelationAccessGuard
 {

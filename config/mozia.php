@@ -188,17 +188,29 @@ return [
     ],
 
     /*
-     * F6: an app user's relation to a record they cannot read (the target collection's
-     * app-user `read` gate, then the record ACL) is refused exactly like a relation to a
-     * missing record: 422 "The {field} relation references missing records in {target}."
-     * Setting this to false restores the existence-only check, and with it the oracle:
-     * an app user can again tell an existing unreadable record from a missing one.
-     * Only "false", "0", "off" or "no" turns it off; unset, empty or anything else
-     * leaves it on. Keys, dashboard users and relations to app_users are unaffected
+     * F6 (1.1.1 default: on): an app user's relation to a record they cannot read (the
+     * target collection's app-user `read` gate, then the record ACL) is refused exactly
+     * like a relation to a missing record: 422 "The {field} relation references missing
+     * records in {target}."
+     *
+     * COMPATIBILITY OVERRIDE -- turning this off REOPENS the vulnerability: an app user can
+     * again tell an existing unreadable record from a missing one (identifier oracle) and
+     * attach records to parents they cannot read (F3). Use it only as a temporary bridge
+     * for an app whose clients must reference records they cannot read, and grant read on
+     * the target instead as soon as possible. Per-relation policies belong to 1.2.0.
+     *
+     * Only "false", "0", "off" or "no" (any case) turns it off; unset, empty or anything
+     * else leaves it on. Keys, dashboard users and relations to app_users are unaffected
      * either way. See docs/operations/IDENTIFIER_DISCLOSURE.md.
      */
     'records' => [
-        'relation_require_readable' => ! in_array(env('MOZIA_RECORDS_RELATION_REQUIRE_READABLE', true), [false, '0', 'off', 'no'], true),
+        'relation_require_readable' => ! in_array(
+            is_string($requireReadable = env('MOZIA_RECORDS_RELATION_REQUIRE_READABLE', true))
+                ? strtolower(trim($requireReadable))
+                : $requireReadable,
+            [false, '0', 'off', 'no'],
+            true,
+        ),
     ],
 
 ];
