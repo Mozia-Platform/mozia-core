@@ -30,8 +30,9 @@ Mozia Core gives your mobile and web apps a ready-made backend — apps, typed c
 app users, access rules, files and keys — that runs on **your** servers, against **your**
 PostgreSQL database. There is no hosted service between your users and their data.
 
-> **Mozia Core 1.1.0.** See [Release status](https://mozia.zossia.com/docs/guide/compatibility#release-status)
-> for what changed since 1.0.0, and [Supported features](https://mozia.zossia.com/docs/guide/features) for
+> **Mozia Core 1.1.1.** See [Release status](https://mozia.zossia.com/docs/guide/compatibility#release-status)
+> for what changed since 1.0.0, [Known limitations](docs/operations/FEATURE_AVAILABILITY.md#known-limitations-in-core-111)
+> for what Core does not do, and [Supported features](https://mozia.zossia.com/docs/guide/features) for
 > exactly what is included.
 
 ## Features
@@ -39,9 +40,9 @@ PostgreSQL database. There is no hosted service between your users and their dat
 | Area | What you get |
 | --- | --- |
 | **Apps** | Multiple apps per installation, each with its own users, data, keys and settings |
-| **Data** | Collections with typed fields and schema validation (`schema.strict` rejects undeclared fields), JSON records, version history |
+| **Data** | Collections with typed fields and schema validation (`schema.strict` rejects undeclared fields), JSON records; version history for DevTools only (not an audit trail) |
 | **Queries** | Filters, typed equality, null semantics, ordering, offset and cursor pagination, bounded `$regex` |
-| **Access control** | Closed by default: collection grants, record ACLs, field-level hiding, roles |
+| **Access control** | Closed by default: collection grants, record ACLs, field-level hiding; roles for Dashboard members (app users have no roles or groups) |
 | **App users** | Signup, login, sessions, password reset, email verification, sign out everywhere |
 | **Keys** | Typed app keys, stored as hashes and shown once; rotation and revocation; `keys.manage` permission |
 | **Files** | Upload, download and delete, up to 50 MiB per file, on local disk or S3-compatible storage |
@@ -52,8 +53,9 @@ PostgreSQL database. There is no hosted service between your users and their dat
 Pusher-protocol server such as Laravel Reverb) and search (substring match, not full-text).
 
 **Not included:** push delivery (`501 PUSH_UNAVAILABLE`), Cloud Code (`503
-CLOUD_CODE_DISABLED`), payments and billing, team membership on an app, and MySQL,
-MariaDB or SQLite in production. **Mozia Cloud**, a hosted service, is coming soon and is
+CLOUD_CODE_DISABLED`), outbound webhooks, payments and billing, team membership on an app,
+app-user roles or groups, disabling or deleting app users, and MySQL, MariaDB or SQLite in
+production. App-user signup is always open. **Mozia Cloud**, a hosted service, is coming soon and is
 not available. Details: [Supported features](https://mozia.zossia.com/docs/guide/features).
 
 ## Quick Start
@@ -62,7 +64,7 @@ You need Docker and git. There is **no published image** (nothing on Docker Hub 
 so you build it from source; PHP, Composer and Node run inside the build.
 
 ```bash
-git clone --branch v1.1.0 https://github.com/Mozia-Platform/mozia-core.git
+git clone --branch v1.1.1 https://github.com/Mozia-Platform/mozia-core.git
 cd mozia-core
 docker build --file Dockerfile --tag mozia-core:local .
 ```
@@ -156,6 +158,10 @@ keep working, and backups taken before the upgrade can contain their values.
 - Only the public client key belongs in a browser or mobile app. Server, master, webhook and
   file keys are **server-side only**: anything shipped in an app bundle can be read out of it.
 - Keep `APP_KEY` in your secrets backup, apart from database backups: a restore needs it.
+- What each key type may read and write: [App keys](docs/APP_KEYS.md). A non-master server
+  key cannot read records created by app users.
+- Core enforces collection grants, record ACLs and field privacy. Memberships, workflows and
+  other app policy are yours: see [Developer responsibilities and trusted backends](docs/TRUSTED_BACKEND.md).
 
 Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md). Hardening
 guidance: [Security](https://mozia.zossia.com/docs/guide/security).

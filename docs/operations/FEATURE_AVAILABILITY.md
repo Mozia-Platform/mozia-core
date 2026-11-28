@@ -17,13 +17,18 @@ operation down with it.
 | Feature | Status | Default | When unavailable |
 |---|---|---|---|
 | Collections, records, queries, files | Supported | on | — |
-| App users, sessions, roles, record ACL, field visibility, app keys | Supported | on | — |
+| App users, sessions, record ACL, field visibility, app keys | Supported | on | — |
+| Dashboard members and their roles | Supported | on | — |
+| App-user roles or groups | Not included | — | ACL `roles` entries name dashboard roles only; for app users they grant nothing |
 | Dashboard, first-admin bootstrap (`mozia:bootstrap-admin`) | Supported | on | — |
 | Dashboard self-registration | Supported, opt-in | **off** | `/register` answers 404 (REL-05) |
-| Realtime subscriptions | Conditional | derived | `POST /realtime/subscribe` → **503 `REALTIME_UNAVAILABLE`** |
+| Realtime subscriptions | Conditional, **Beta** | derived | `POST /realtime/subscribe` → **503 `REALTIME_UNAVAILABLE`** |
+| Search (`GET /apps/{app}/search`) | Supported, **Beta** | **on**, no switch | — (see [Known limitations](#known-limitations-in-core-111)) |
 | DevTools | Conditional, opt-in | **off** | API → **404 `DEVTOOLS_DISABLED`**; pages → 404 |
+| Record version history | DevTools only | written always; readable only with DevTools on | not an audit trail (see [Known limitations](#known-limitations-in-core-111)) |
 | Push notifications | Disabled | — | `POST /push/send` → **501 `PUSH_UNAVAILABLE`** |
 | Cloud Code (functions and hooks) | Disabled | — | create, edit, activate, invoke → **503 `CLOUD_CODE_DISABLED`** |
+| Outbound webhooks | Not included | — | no routes; the `webhook_key` key type authorizes nothing |
 | Payments (Stripe plugin) | Not included, opt-in | **off** | routes absent → 404 `NOT_FOUND` |
 | Billing and quotas | Not included | off | no routes → 404 `NOT_FOUND` |
 
@@ -142,6 +147,134 @@ piece. `mozia:deployment-check` fails when payments are enabled but the SDK is m
 Core binds no-op quota services and exposes no billing routes. `MOZIA_HOSTED=true` refuses to
 boot without the private package. `BILLING_ENABLED=true` without a billing provider fails
 `mozia:deployment-check`.
+
+## Known limitations in Core 1.1.1
+
+What Core 1.1.1 does **not** do, or does only partly. Each item is current behaviour, not a
+plan. Design around these; [TRUSTED_BACKEND.md](../TRUSTED_BACKEND.md) shows the pattern
+for policies Core does not enforce itself.
+
+<!-- 1.1.2: coordinator updates this section for the runtime items that ship in 1.1.2 (A1 search, A2 on_delete, and any of A3, A7, A9, A11, R6 that land). -->
+
+### App users
+
+- **Signup is open and cannot be turned off.** `POST /apps/{app}/auth/signup` needs no
+  key, is always on, and has no per-app switch or allow-list. Anyone who knows the app id
+  can create an account. A grant to "all app users" (a collection's
+  `app_user_permissions`, `read.public: true`, or a record with no `read` grant) is
+  therefore a grant to anyone who signs up.
+- **Email verification is not required to act.** Verification exists
+  (`verify-email`, `resend-verification`), but login and every app-user request work
+  without it.
+- **No disable, ban or delete.** There is no API or Dashboard action to disable, ban or
+  delete an app user. The only control is "sign out everywhere"
+  (`POST /apps/{app}/app-users/{appUser}/sessions/revoke`), and the user can sign in again
+  afterwards.
+- **No app-user roles or groups.** App users have no role or group. In a record ACL,
+  `read.roles`, `write.roles` and `field_access.*.roles` name **dashboard** roles and are
+  evaluated for dashboard members only; for app users they grant nothing (fail closed).
+  The app roles managed under `/apps/{app}/roles` are dashboard-member roles. To share a
+  record with several app users, list each id under `read.app_users` / `write.app_users`.
+
+### Keys
+
+- **Non-master secret keys cannot read app-user records.** A `rest_api_key` or an `admin`,
+  `read` or `write` API key reads only records whose ACL has **no** `read` grant. Since
+  1.1.1 (F4) every record an app user creates carries a `read` grant, so these keys get
+  `404` for every app-user-created record. Only the master key reads every record. The same
+  keys may still update and delete such records, and the update response returns the
+  record. Details: [APP_KEYS.md](../APP_KEYS.md).
+- **Keys do not read `read.public: true` over REST, but receive it over realtime.** REST,
+  listing, search and `?include=` hide an explicitly public record from public and
+  non-master keys. A key's realtime subscription, however, is delivered records with
+  `read.public: true`.
+- **`webhook_key` does nothing.** It is a key type with no capabilities; there is no
+  outbound webhook feature.
+
+### Data model and integrity
+
+- **No server-only or immutable fields.** A collection schema has no field-level access
+  setting. `field_access.readonly_fields` is set per record and per user, is silently
+  stripped rather than rejected, and the record's creator can rewrite the whole ACL,
+  including that map. The only values Core stamps itself are `created_by`, `created_at`
+  and `updated_at`.
+- **Readers cannot see who wrote a record.** `created_by` is returned only to the
+  record's creator, secret and master keys, and dashboard members who may change the ACL.
+  An "author" or "sender" field inside `data` is whatever the writing client sent.
+- **No concurrency control.** There is no record version, ETag or `If-Match`, and no row
+  lock: two concurrent updates to one record can lose one of them (last writer wins on a
+  stale base, for `data` and for the whole ACL). There is no batch API, no multi-record
+  transaction, no atomic increment and no unique constraint on `data` fields. One request
+  that changes `data` and `acl` of one record is applied atomically.
+- **Relation `on_delete` is not enforced in 1.1.1.** `restrict`, `nullify` and `cascade`
+  are accepted, validated, stored and offered in the Dashboard, but deleting a record never
+  reads them: `restrict` does not block the delete, `cascade` deletes nothing, `nullify`
+  clears nothing. Related ids are left dangling, and `?include=` resolves them to `null`.
+  <!-- 1.1.2: A2 on_delete -- coordinator fills the 1.1.2 behaviour (refused or enforced). -->
+- **Record `data` maps whose keys are all numeric come back as lists** over REST (see the
+  1.1.1 release notes).
+
+### Version history
+
+Every create, update and delete queues a `record_versions` row, but the row is **not
+reliable as an audit trail**: its `actor_id` is the record's `created_by`, not the
+principal who made the change, so a change by a collaborator or a key is attributed to the
+creator (or to nobody), and because the row is written later by a queued listener it can
+hold a later state than the write it describes. It is readable only through DevTools, which
+are off by default (`MOZIA_DEVTOOLS_ENABLED=false`).
+
+### Cloud Code, push and webhooks
+
+No server-side code runs inside Core. Functions and hooks are disabled (503
+`CLOUD_CODE_DISABLED`), and an active hook left from an older release blocks every write to
+its collection (see [Cloud Code](#cloud-code-disabled)). Push sending answers 501. There
+are no outbound webhooks. A write-time business rule (validation, a server-assigned value,
+a workflow step) has to live in your own backend, as the only writer of that collection.
+
+### Realtime
+
+Beta. Delivery is best effort and at most once, with no replay, buffering or ordering
+guarantee (see [Realtime](#realtime-conditional)). A revoked session or key stops delivery
+without an event to the client. Treat events as hints and re-query.
+
+### Search
+
+Search is on by default and has no switch to turn it off. It matches a substring of the
+record's JSON text (`%` and `_` in the term act as wildcards), and the route has no SDK rate
+limit. Each page is cut from all matches **before** records the caller may not read are
+removed, so a page can come back shorter than `limit`; the gaps can reveal that records the
+caller cannot read match a term. Do not rely on search for collections whose records hold
+text that some readers of the collection must not learn.
+<!-- 1.1.2: A1 search -- coordinator replaces this paragraph with the 1.1.2 behaviour (ACL scope before paging, escaping, throttling, switch) once it ships. -->
+
+### Identifiers and names
+
+- A relation to `app_users` answers `201` for an existing app-user id and `422` for a
+  missing one, and `?include=` on it returns that user's display name, to app users and to
+  public keys. An app user who can write such a field can list the app's user names.
+- File upload ACLs validate `app_users` ids the same way, which is a second existence check.
+- Signup ("This email is already registered for this app.") and
+  `resend-verification` (different messages for unknown, unverified and verified
+  addresses) reveal whether an email address has an account.
+<!-- 1.1.2: A3 -- coordinator updates if the R4 oracle fixes ship. -->
+
+### Field privacy
+
+- A query or sort on a field that any record in the collection hides from the caller is
+  refused with 422. The check reads every record of the collection, including ones the
+  caller cannot read, so one record that hides a field from another user blocks that user's
+  filtering and sorting on the field across the collection, and a 422 can reveal that such
+  a record exists.
+
+### Routes without an SDK rate limit
+
+Besides those listed in the 1.1.1 release notes (`auth/logout`, `auth/me`, the `/apps`
+management API, `GET /api/user`, `DELETE /api/cli/token`): `GET /apps/{app}/search`,
+`GET /apps/{app}/analytics/export`, `GET /apps/{app}/rate-limit/config`, the public plugin
+catalog `GET /api/plugins`, and the Dashboard's `POST /forgot-password`, whose answer also
+tells whether an operator account exists for an email address. Put edge rate limits in
+front of them.
+<!-- 1.1.2: A11 -- coordinator updates if the throttle set ships. -->
 
 ## Error contract
 

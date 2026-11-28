@@ -38,6 +38,9 @@ Each ACL side now names a principal by the key for its own id space:
 | `dashboard_users` | `users.id` | explicit; dashboard-scoped grants |
 | `users` | — | **legacy and ambiguous: grants nobody** |
 
+`roles` names **dashboard** roles. App users have no roles or groups, so a `roles` entry, in
+`read`, `write` or `field_access`, never grants or restricts an app user.
+
 The same three keys appear inside `field_access.hidden_fields` and
 `field_access.readonly_fields`, but the legacy key behaves **differently** there — see
 *Grants and restrictions fail closed in opposite directions* below.
