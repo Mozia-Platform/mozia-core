@@ -99,7 +99,8 @@ After deploying:
   `php artisan queue:restart`. Realtime jobs queued by 1.1.0 still deliver; they are
   de-duplicated by content instead of by event id.
 - **Re-run the legacy ACL audit** if any app was written to between the audit and the
-  upgrade. Nothing is changed automatically.
+  upgrade, and after restoring any backup taken before remediation. Nothing is changed
+  automatically.
 
 ### Legacy ACL audit (required before upgrading)
 
@@ -109,9 +110,26 @@ After deploying:
 - has an ACL that names **no reader**: no ACL, JSON `null`, `{}`, or no `read` key (for example
   `write` or `field_access` only), or `read: null`.
 
-Core 1.1.0 and 1.1.1 both treat such a record as readable by every app user of the
-collection. Records written by keys or the dashboard without a `read` grant are public by
-design and are not part of this audit.
+Core 1.1.0 and 1.1.1 both treat such a record as public by omission. It is readable by:
+- every app user the collection lets read (`app_user_permissions.read`);
+- every non-master secret key of the app (`rest_api_key` and the `admin`, `read` and
+  `write` API keys), which read exactly the records that carry no `read` grant;
+- where the collection grants public-key read (`public_key_permissions.read`), anyone
+  holding the app's public client key, without signing in.
+
+Records written by keys or the dashboard without a `read` grant are public by design and
+are not part of this audit.
+
+**Limits of the audit:**
+- **PostgreSQL only.** The queries use PostgreSQL's `jsonb` functions. PostgreSQL 16 is
+  the only supported engine; there is no audit query for any other engine.
+- **Deleted creators drop out.** `records.created_by` is `ON DELETE SET NULL`. If an app
+  user row was deleted directly in SQL (there is no API for it), their records now have
+  `created_by` null. They fall outside the `created_by IS NOT NULL` criterion but stay
+  public by omission. To review them too, run the count without that condition and decide
+  with the owner which rows were meant to be public.
+- **Restores bring rows back.** Restoring a backup taken before remediation
+  (`mozia:restore`) restores the old ACLs. Re-run the audit after any restore.
 
 **1. Count (read-only)** on PostgreSQL, per app and collection:
 
@@ -179,8 +197,17 @@ collection list.
    **Idempotent:** a row that already has a `read` grant is never changed, so running it again
    changes nothing. `write` and `field_access` are kept.
 4. **After applying:**
-   - Run `php artisan cache:clear`, so cached query results do not serve the old ACL. This
-     also resets rate-limit counters.
+   - **No cache action is needed.** Record reads by app users, public keys, non-master
+     secret keys and dashboard members without full access are never served from the
+     query cache: their results depend on the ACL, so Core computes them on every request.
+     Only results for callers that read every record whatever the ACL (the master key, the
+     app owner, a super admin) are cached, for at most 60 seconds, and only on a cache
+     store that supports tags. For those callers a listing can show the previous `acl`
+     value for up to a minute; which records they see does not change.
+   - **Do not run `php artisan cache:clear` for this.** The cache also holds the realtime
+     subscription registry, realtime delivery claims and rate-limit counters. Clearing it
+     drops live subscriptions, can let an in-flight realtime event be sent twice, and
+     resets every rate-limit bucket.
    - Direct SQL bypasses record versions and realtime events. Clients see the change on
      their next query.
 5. **Roll back** if needed:
