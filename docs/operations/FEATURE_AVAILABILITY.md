@@ -23,9 +23,9 @@ operation down with it.
 | Dashboard, first-admin bootstrap (`mozia:bootstrap-admin`) | Supported | on | — |
 | Dashboard self-registration | Supported, opt-in | **off** | `/register` answers 404 (REL-05) |
 | Realtime subscriptions | Conditional, **Beta** | derived | `POST /realtime/subscribe` → **503 `REALTIME_UNAVAILABLE`** |
-| Search (`GET /apps/{app}/search`) | Supported, **Beta** | **on**, no switch | — (see [Known limitations](#known-limitations-in-core-111)) |
+| Search (`GET /apps/{app}/search`) | Supported, **Beta** | **on**, no switch | — (see [Known limitations](#known-limitations)) |
 | DevTools | Conditional, opt-in | **off** | API → **404 `DEVTOOLS_DISABLED`**; pages → 404 |
-| Record version history | DevTools only | written always; readable only with DevTools on | not an audit trail (see [Known limitations](#known-limitations-in-core-111)) |
+| Record version history | DevTools only | written always; readable only with DevTools on | not an audit trail (see [Known limitations](#known-limitations)) |
 | Push notifications | Disabled | — | `POST /push/send` → **501 `PUSH_UNAVAILABLE`** |
 | Cloud Code (functions and hooks) | Disabled | — | create, edit, activate, invoke → **503 `CLOUD_CODE_DISABLED`** |
 | Outbound webhooks | Not included | — | no routes; the `webhook_key` key type authorizes nothing |
@@ -148,13 +148,12 @@ Core binds no-op quota services and exposes no billing routes. `MOZIA_HOSTED=tru
 boot without the private package. `BILLING_ENABLED=true` without a billing provider fails
 `mozia:deployment-check`.
 
-## Known limitations in Core 1.1.1
+## Known limitations
 
-What Core 1.1.1 does **not** do, or does only partly. Each item is current behaviour, not a
+What Core 1.1.2 does **not** do, or does only partly. Each item is current behaviour, not a
 plan. Design around these; [TRUSTED_BACKEND.md](../TRUSTED_BACKEND.md) shows the pattern
-for policies Core does not enforce itself.
-
-<!-- 1.1.2: coordinator updates this section for the runtime items that ship in 1.1.2 (A1 search, A2 on_delete, and any of A3, A7, A9, A11, R6 that land). -->
+for policies Core does not enforce itself. What 1.1.2 changed is in
+[RELEASE_NOTES_1.1.2.md](RELEASE_NOTES_1.1.2.md).
 
 ### App users
 
@@ -178,16 +177,17 @@ for policies Core does not enforce itself.
 
 ### Keys
 
-- **Non-master secret keys cannot read app-user records.** A `rest_api_key` or an `admin`,
-  `read` or `write` API key reads only records whose ACL has **no** `read` grant. Since
-  1.1.1 (F4) every record an app user creates carries a `read` grant, so these keys get
-  `404` for every app-user-created record. Only the master key reads every record. The same
-  keys may still update and delete such records, and the update response returns the
-  record. Details: [APP_KEYS.md](../APP_KEYS.md).
-- **Keys do not read `read.public: true` over REST, but receive it over realtime.** REST,
-  listing, search and `?include=` hide an explicitly public record from public and
-  non-master keys. A key's realtime subscription, however, is delivered records with
-  `read.public: true`.
+- **Some keys read only records with no `read` grant.** Public keys, the read-only `read`
+  key and secret keys scoped without `records.update` read only records whose ACL has
+  **no** `read` grant. Since 1.1.1 (F4) every record an app user creates carries one, so
+  these keys get `404` for every app-user-created record. The master key, and since 1.1.2
+  a secret key holding both `records.read` and `records.update` (`rest_api_key`, `write`
+  and `admin` unless scoped otherwise), read every record of their app. Details:
+  [APP_KEYS.md](../APP_KEYS.md).
+- **Those keys do not read `read.public: true` over REST, but receive it over realtime.**
+  REST, listing, search and `?include=` hide an explicitly public record from public keys,
+  the `read` key and keys scoped without `records.update`. Their realtime subscriptions,
+  however, are delivered records with `read.public: true`.
 - **`webhook_key` does nothing.** It is a key type with no capabilities; there is no
   outbound webhook feature.
 
@@ -206,13 +206,27 @@ for policies Core does not enforce itself.
   stale base, for `data` and for the whole ACL). There is no batch API, no multi-record
   transaction, no atomic increment and no unique constraint on `data` fields. One request
   that changes `data` and `acl` of one record is applied atomically.
-- **Relation `on_delete` is not enforced in 1.1.1.** `restrict`, `nullify` and `cascade`
-  are accepted, validated, stored and offered in the Dashboard, but deleting a record never
-  reads them: `restrict` does not block the delete, `cascade` deletes nothing, `nullify`
-  clears nothing. Related ids are left dangling, and `?include=` resolves them to `null`.
-  <!-- 1.1.2: A2 on_delete -- coordinator fills the 1.1.2 behaviour (refused or enforced). -->
-- **Record `data` maps whose keys are all numeric come back as lists** over REST (see the
-  1.1.1 release notes).
+- **Relations are not enforced on delete.** Deleting a record never blocks the delete,
+  deletes or clears the records that point to it: their relation ids are left dangling, and
+  `?include=` resolves them to `null`. Up to 1.1.1, `on_delete` (`restrict`, `nullify`,
+  `cascade`) was accepted, stored and offered in the Dashboard without effect. Since 1.1.2
+  any non-null `on_delete`, on any field, is refused with `422`, the Dashboard no longer
+  offers it, and a value stored earlier is kept in the database but not returned. Two places
+  still show stored values: the schema history (`GET …/collections/{id}/migrations`) returns
+  past schemas as recorded, and a schema rollback can restore a schema that holds
+  `on_delete`, which is then stored and hidden on read like any other stored value.
+- **The relation readability check runs when the request is authorized, not at commit.**
+  An app-user write that was authorized before a concurrent change to the target's ACL or
+  collection permissions can still commit after that change has returned, leaving a
+  relation to a record the writer can no longer read. The result is one a serial order
+  ("the write, then the revocation") also produces; no other state is reachable. Closing
+  the gap needs ordered locking and is tracked for a later release.
+- **Sequential numeric keys become a list.** Since 1.1.2, record `data` and `included` maps
+  with numeric keys are returned as stored. A map whose keys are exactly `0`, `1`, `2`, …
+  in order (for example `{"0": "a", "1": "b"}`) is still stored as the list `["a", "b"]`,
+  and an empty object `{}` as `[]`, at any depth: the request body is decoded before Core
+  sees it. Use keys that are not sequential integers from 0, or nest them under a named
+  field.
 
 ### Version history
 
@@ -239,13 +253,21 @@ without an event to the client. Treat events as hints and re-query.
 
 ### Search
 
-Search is on by default and has no switch to turn it off. It matches a substring of the
-record's JSON text (`%` and `_` in the term act as wildcards), and the route has no SDK rate
-limit. Each page is cut from all matches **before** records the caller may not read are
-removed, so a page can come back shorter than `limit`; the gaps can reveal that records the
-caller cannot read match a term. Do not rely on search for collections whose records hold
-text that some readers of the collection must not learn.
-<!-- 1.1.2: A1 search -- coordinator replaces this paragraph with the 1.1.2 behaviour (ACL scope before paging, escaping, throttling, switch) once it ships. -->
+Search is on by default and has no switch to turn it off. It matches the term as a literal,
+case-insensitive substring of the record's serialised JSON, so it also matches key names
+and JSON syntax. Since 1.1.2 the collection gate and the record ACL are applied in the
+query before counting and paging, a record whose only match is in a field hidden from the
+caller is excluded before the count and the page, `%` and `_` are literal characters, and
+the route runs the same SDK rate limits as the records routes. What remains:
+
+- **A bound on hidden-field checks.** For a caller who may have fields hidden (app users,
+  public keys, Dashboard members), the hidden-field check covers at most
+  `mozia.search.max_exact_total` (default 1000) records. The bound is counted over the
+  records that caller may read in the searched collections and that carry
+  `field_access.hidden_fields`, never over the term's matches. Above it, those records are
+  left out of that caller's search, and `meta.total` is omitted. Master and secret keys see
+  every field and are not bounded.
+- **Substring only.** No ranking, stemming or full-text index.
 
 ### Identifiers and names
 
@@ -253,10 +275,11 @@ text that some readers of the collection must not learn.
   missing one, and `?include=` on it returns that user's display name, to app users and to
   public keys. An app user who can write such a field can list the app's user names.
 - File upload ACLs validate `app_users` ids the same way, which is a second existence check.
-- Signup ("This email is already registered for this app.") and
-  `resend-verification` (different messages for unknown, unverified and verified
-  addresses) reveal whether an email address has an account.
-<!-- 1.1.2: A3 -- coordinator updates if the R4 oracle fixes ship. -->
+- Signup ("This email is already registered for this app.") reveals whether an email
+  address has an account. Since 1.1.2 `resend-verification` gives every address the same
+  answer.
+- The Dashboard's `POST /forgot-password` tells whether an operator account exists for an
+  email address. Since 1.1.2 it is limited to 6 requests a minute per client address.
 
 ### Field privacy
 
@@ -269,12 +292,16 @@ text that some readers of the collection must not learn.
 ### Routes without an SDK rate limit
 
 Besides those listed in the 1.1.1 release notes (`auth/logout`, `auth/me`, the `/apps`
-management API, `GET /api/user`, `DELETE /api/cli/token`): `GET /apps/{app}/search`,
-`GET /apps/{app}/analytics/export`, `GET /apps/{app}/rate-limit/config`, the public plugin
-catalog `GET /api/plugins`, and the Dashboard's `POST /forgot-password`, whose answer also
-tells whether an operator account exists for an email address. Put edge rate limits in
-front of them.
-<!-- 1.1.2: A11 -- coordinator updates if the throttle set ships. -->
+management API, `GET /api/user`, `DELETE /api/cli/token`): the plugin routes
+`GET /apps/{app}/analytics/export` and `GET /apps/{app}/rate-limit/config`, and, when the
+payments plugin is enabled, `POST /apps/{app}/payments/create-intent` and
+`GET /apps/{app}/payments/config`; and the public plugin catalog `GET /api/plugins`. Put
+edge rate limits in front of them.
+
+Since 1.1.2, `GET /apps/{app}/search` runs the SDK rate limits, and the Dashboard's
+`POST /forgot-password`, `POST /reset-password` and `POST /user/confirm-password` are
+limited to 6 requests a minute each, per client address for guests and per user once
+signed in ([RATE_LIMITS.md](RATE_LIMITS.md#dashboard-password-routes)).
 
 ## Error contract
 

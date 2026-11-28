@@ -40,7 +40,7 @@ a collection.
 
 There is no server-side code inside Core to do this for you: Cloud Code functions and
 hooks are disabled, and there are no outbound webhooks
-([operations/FEATURE_AVAILABILITY.md](operations/FEATURE_AVAILABILITY.md#known-limitations-in-core-111)).
+([operations/FEATURE_AVAILABILITY.md](operations/FEATURE_AVAILABILITY.md#known-limitations)).
 
 ## The trusted-writer pattern
 
@@ -137,5 +137,5 @@ Each limit below is a property of Core 1.1.2; plan for it.
 - [COLLECTION_APP_USER_PERMISSIONS.md](COLLECTION_APP_USER_PERMISSIONS.md): collection gates.
 - [operations/ACL_PRINCIPAL_SEPARATION.md](operations/ACL_PRINCIPAL_SEPARATION.md): record
   ACL grants and F4 defaults.
-- [operations/FEATURE_AVAILABILITY.md](operations/FEATURE_AVAILABILITY.md#known-limitations-in-core-111):
+- [operations/FEATURE_AVAILABILITY.md](operations/FEATURE_AVAILABILITY.md#known-limitations):
   known limitations.

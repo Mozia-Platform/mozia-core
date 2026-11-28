@@ -55,7 +55,7 @@ The two paths also cost the same: an unreadable target and a missing one each ta
 target-collection lookup and one record fetch in the guard, then one validator pass. That
 is equal work, not a constant-time guarantee.
 
-This is the default in 1.1.1. It is global: there is no per-field or per-collection
+This is the default since 1.1.1. It is global: there is no per-field or per-collection
 switch, and no allow-list. Per-relation policies (for example a `relation_requires_read`
 flag on a field) are Core 1.2.0 work, decided in ADR 0001.
 
@@ -113,9 +113,17 @@ Any app user can probe app-user ids in their own app. They learn whether an id e
 (roughly, how many users the app has), and through `?include=` on that relation, the
 user's display name. Contact details stay hidden (AUTH-04). A file upload's ACL answers
 the same question: it refuses (422) `users` and `app_users` ids that are not users of the
-app. For email addresses, signup ("This email is already registered for this app.") and
-`resend-verification` (different messages for unknown, unverified and verified addresses)
-reveal whether an address has an account. The options:
+app. For email addresses, signup ("This email is already registered for this app.")
+reveals whether an address has an account. The options below concern the app-user id
+checks; the signup answer is a separate contract decision.
+
+**Fixed in 1.1.2: `resend-verification`.** It used to answer an unknown, a verified and an
+unverified address with three different messages. It now gives every address the same
+`200` body, "If an unverified account with that email exists, a verification link has been
+sent.", and still sends a link only to an unverified account. The response can take longer
+for an unverified account, because the link is mailed during the request.
+
+The options for the app-user id checks:
 
 1. **Keep it, and rely on F5** (per-principal SDK rate limits). Sequential ids make the
    count cheap to estimate anyway, so the existence bit is low value. The display-name

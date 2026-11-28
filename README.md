@@ -31,7 +31,7 @@ app users, access rules, files and keys — that runs on **your** servers, again
 PostgreSQL database. There is no hosted service between your users and their data.
 
 > **Mozia Core 1.1.1.** See [Release status](https://mozia.zossia.com/docs/guide/compatibility#release-status)
-> for what changed since 1.0.0, [Known limitations](docs/operations/FEATURE_AVAILABILITY.md#known-limitations-in-core-111)
+> for what changed since 1.0.0, [Known limitations](docs/operations/FEATURE_AVAILABILITY.md#known-limitations)
 > for what Core does not do, and [Supported features](https://mozia.zossia.com/docs/guide/features) for
 > exactly what is included.
 

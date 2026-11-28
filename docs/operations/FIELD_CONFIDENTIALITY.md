@@ -60,7 +60,7 @@ caller's own term (`profile`), never the hidden path beneath it.
 |---|---|
 | `GET /records` with `?where=` / `?order=` | 422 if the query reads a hidden field |
 | `next_cursor` / `prev_cursor` | never built from a hidden field or a parent of one — the ordering is refused first |
-| `GET /search?q=` | a record whose only match is in a hidden field is **not** a match, and `total` counts only visible matches. Pages are still cut before that filter, so a short page can reveal hidden matches (see [Known limitations](FEATURE_AVAILABILITY.md#search)) |
+| `GET /search?q=` | a record whose only match is in a hidden field is **not** a match. Since 1.1.2 it is excluded before the page is cut and `total` is counted, so pages and `total` cover only matches the caller can see, within a bound (see [Hidden fields and public keys](#hidden-fields-and-public-keys-n4) and [Known limitations](FEATURE_AVAILABILITY.md#search)) |
 | `?include=` of a record relation | the related record is filtered by **its own** field ACL (FIX-02D.1) |
 | `?include=` of an `app_users` relation | `name` for app users and public keys; `email` and `email_verified_at` only for secret and master keys and for dashboard members granted `app_users.read` |
 | Dashboard Inertia page | `data` filtered by the viewing member's field ACL |
