@@ -40,7 +40,8 @@ Master and secret keys are unaffected: they bypass `field_access` per record, so
 bypass it here too, and so do super admins. A field nobody hides from you stays fully
 queryable. **Public client keys** (`javascript_key`, `client_key`, `dotnet_key`) are not
 administrative — they ship inside the client, so they do not receive app-user contact
-details through a relation include.
+details through a relation include, and they do not bypass `field_access` at all: a
+public key is denied every field the map hides from anyone (N4, below).
 
 A hidden field name containing a dot reaches into nested data: `profile.ssn` removes
 that key and leaves the rest of `profile`. Without it such a name redacted nothing while
@@ -142,3 +143,101 @@ reader of the whole roster's contact details.
 app-user roster, email addresses included, to any member of the app. There is no
 `app_users.read` capability in `App\Enums\Permission` to gate them with, so closing them is
 a permission-model decision rather than a fix.
+
+## Record metadata and public keys (N1)
+
+A record response can carry three pieces of management metadata next to `data`:
+
+- `created_by` — the creating app user's id
+- `acl` — the record ACL, whose grants and `field_access` map name other app users and
+  the fields withheld from them
+- `is_owner` — whether the calling app user created the record
+
+`RecordResource` decided who sees the first two in `aclIsVisibleTo()`, and every
+principal that was neither an app user nor a dashboard user fell through to "yes". A
+**public client key** (`javascript_key`, `client_key`, `dotnet_key`) is neither. It ships
+inside the client, so it identifies an app, not a caller: anyone who extracts it from a
+bundle read the owner's app-user id and the full ACL of every record the key could read.
+
+Public keys now receive none of the three. Who sees what:
+
+| Principal | `created_by` + `acl` | `is_owner` |
+|---|---|---|
+| App user who created the record | yes | `true` |
+| Any other app user | no | `false` |
+| Public key (`javascript_key`, `client_key`, `dotnet_key`) | **no** (was yes) | no |
+| Secret key (`rest_api_key`, and `admin` / `read` / `write` API keys) | yes | no |
+| Master key | yes | no |
+| Dashboard member, on the page or over the API | only where `RecordPolicy::update` passes (DATA-02) | no |
+
+`is_owner` stays an app-user field. A key never owns a record — a key write leaves
+`created_by` null, and a public key cannot write at all — so `false` would tell a public
+key nothing, and it keeps the response shape the same for every key principal.
+
+The rule lives in one place, so every surface that serializes through `RecordResource`
+follows it: `GET` of one record, the listing and its query forms, and `GET /search`.
+Records reached through `?include=` never carried `created_by` or `acl` for anyone, and
+realtime events carry `id`, `data` and timestamps only; neither changed.
+
+What did **not** change: which records a public key may read. Readability is decided by
+the collection gate and the record ACL before anything is serialized; N1 only removes
+fields from records the key could already read.
+
+**Compatibility.** A client that reads `created_by` or `acl` while authenticated with only
+a public key now finds them absent. `MoziaRecord.acl`, `created_by` and `is_owner` are
+already optional in `@mozia/js`, and the SDK documents them as returned only to principals
+that may change the ACL. A client that needs ownership signs the user in and reads
+`is_owner`; a server that needs the ACL uses a secret key.
+
+## Hidden fields and public keys (N4)
+
+`Record::getHiddenFieldsForPrincipal()` returned an empty list for every key principal,
+public keys included, and `FieldVisibility` did the same for the query gate. A field
+hidden by `field_access.hidden_fields` therefore came back in full — and stayed
+filterable and orderable — to anyone holding the app's `javascript_key`, `client_key` or
+`dotnet_key`. That includes the very app user the field was hidden from: an SDK client
+holds the public key, and dropping the session token is all it takes to present the key
+alone.
+
+`hidden_fields` names principals — app users by id, dashboard members by id or role, and
+the legacy ambiguous `users` key. It has no "everyone" or "public" entry, and a public key
+is none of the principals it names. It is, however, **indistinguishable from all of
+them**, since each of them can present it. So a public key sees what the most restricted
+of them sees:
+
+**A public key is denied every field named under any `hidden_fields` entry** — every
+space (`app_users`, `dashboard_users`, `users`, `roles`, and any other space a writer
+stored), every subject. Over-redaction is the safe error; it never grants anything.
+Shapes that restrict nobody else (a flat list, a scalar entry) restrict a public key no
+further.
+
+| Surface | Public key, before | Public key, now |
+|---|---|---|
+| `GET` one record, the listing, `GET /search` (body) | hidden field returned | withheld |
+| `?where=` / `?order=` on a hidden field, beneath it, or a parent of it | answered | **422**, collection-wide, as for app users |
+| `?include=` — a hidden relation field on the parent | resolved under `included` | not resolved |
+| `?include=` — a hidden field of the related record | returned | withheld (the related record's own ACL) |
+| Realtime payload | hidden field delivered | withheld |
+| Realtime subscription whose query reads a hidden field | delivered | withheld per record |
+| `GET /search?q=` matching only a hidden field | a hit, and counted in `total` | **not a match**; `total` agrees |
+
+Unchanged: which records a public key may read (collection gate and record ACL), and
+everything master keys, secret keys (`rest_api_key`, `admin` / `read` / `write` API keys),
+app users and dashboard members receive. Public keys cannot write, so `readonly_fields`
+does not arise for them.
+
+**Search membership.** `Plugins\Search\SearchService::termIsVisibleIn()` re-checked a
+match against the *filtered* data for app users and dashboard members, but matched any
+key principal against the raw `data`. A public key searching for a guessed value of a
+hidden field got the record back as a hit — body redacted — and the hit, and `total`,
+confirmed the value. Every principal but the master key is now re-checked against
+`getFilteredDataForPrincipal()`; a secret key gets its data back unchanged, so nothing
+changes for it. `total` is counted from the same re-checked set (`visibleTotal()`), or
+reported as unknown (omitted) when the raw match set exceeds
+`mozia.search.max_exact_total` — never the SQL prefilter count, except for the master key.
+
+**Compatibility.** A client authenticated with only a public key no longer receives
+fields that any `hidden_fields` entry names, and its `?where=` / `?order=` on such a field
+is refused with 422 — including fields hidden only from a specific app user or dashboard
+role. A client that needs a field hidden from someone else signs the user in, so the
+user's own field ACL applies; a server that needs every field uses a secret key.
