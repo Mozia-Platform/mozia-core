@@ -111,7 +111,7 @@ class RecordResource extends JsonResource
     /**
      * The ACL and the owner id are management detail: only the record's own creator and
      * the server-side and dashboard principals see them. Another app user reading a
-     * shared record gets `is_owner` instead.
+     * shared record gets `is_owner` instead; a public client key gets neither.
      */
     protected function aclIsVisibleTo(mixed $principal, Request $request): bool
     {
@@ -135,6 +135,13 @@ class RecordResource extends JsonResource
             return $this->dashboardManagesAcl($request);
         }
 
-        return true;
+        // N1: a public key -- javascript_key, client_key, dotnet_key -- ships inside the
+        // client, so it identifies an app, not a caller: anyone holding the bundle presents
+        // it. It is not the creator and manages no ACL, yet it fell through to `true` here
+        // and read the owner's app-user id and the ACL, whose grants and `field_access` map
+        // name other app users and the fields withheld from them. Only master and secret
+        // keys, which stay on a server, are administrative. isPublicKey() fails closed on a
+        // key principal with no resolved AppKey.
+        return ! $principal->isPublicKey();
     }
 }

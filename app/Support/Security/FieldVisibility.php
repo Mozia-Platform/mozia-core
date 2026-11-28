@@ -41,7 +41,15 @@ class FieldVisibility
         ?PrincipalDTO $principal = null,
         ?App $app = null,
     ): array {
-        // Keys and the master key bypass field_access entirely, as they do per record.
+        // N4: a public client key bypasses nothing. Per record it is denied every field the
+        // map hides from anyone (Record::getHiddenFieldsForPrincipal), so the query gate
+        // has to refuse the same fields, collection-wide -- otherwise the body is redacted
+        // and `?where=` / `?order=` read the value straight back.
+        if ($principal !== null && $principal->isPublicKey()) {
+            return $this->hiddenFromAnyone($collectionId);
+        }
+
+        // Secret keys and the master key bypass field_access entirely, as they do per record.
         if ($principal !== null && ($principal->isMasterKey || $principal->isKey())) {
             return [];
         }
@@ -134,6 +142,40 @@ class FieldVisibility
                     }
                 }
             }
+        }
+
+        return $this->memo[$memoKey] = array_values(array_unique($fields));
+    }
+
+    /**
+     * Field names hidden from anyone, on any record in the collection.
+     *
+     * What a public client key is denied: it cannot be told apart from any principal the
+     * maps name, so every entry applies to it. See Record::everyRestrictedFieldIn().
+     *
+     * @return array<int, string>
+     */
+    protected function hiddenFromAnyone(int $collectionId): array
+    {
+        $memoKey = "{$collectionId}:public-key";
+
+        if (array_key_exists($memoKey, $this->memo)) {
+            return $this->memo[$memoKey];
+        }
+
+        $fields = [];
+
+        foreach ($this->aclsWithFieldAccess($collectionId) as $raw) {
+            $acl = is_string($raw) ? json_decode($raw, true) : $raw;
+
+            if (! is_array($acl)) {
+                continue;
+            }
+
+            $fields = array_merge(
+                $fields,
+                Record::everyRestrictedFieldIn($acl['field_access']['hidden_fields'] ?? null),
+            );
         }
 
         return $this->memo[$memoKey] = array_values(array_unique($fields));
