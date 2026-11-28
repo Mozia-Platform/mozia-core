@@ -23,6 +23,11 @@ use Modules\Records\app\Services\RecordAuthorizationService;
  * The decision itself is the controller's: app users go through RecordAuthorizationService
  * and are refused with 404 (a 403 confirms an id the listing route deliberately hides);
  * key and dashboard principals stay on the record policies and the Gate.
+ *
+ * Public keys never get here on update or delete: no public key type holds records.update
+ * or records.delete (AppKeyCapabilityRegistry), so AuthenticateAppUser refuses them with
+ * its 403 before the controller, the form request or -- once authentication runs before
+ * route-model binding (F5 M1) -- the record lookup. Nothing here can tell them apart.
  */
 class RecordWriteAuthorizer
 {
