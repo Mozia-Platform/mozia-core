@@ -16,7 +16,9 @@ use Modules\Records\app\Models\Record;
  * or `read: null` -- as public. That meaning is kept for stored rows and for key and
  * dashboard writers. What changes is what an app user can write: a create that names no
  * reader becomes owner-only, an update that would name no reader is refused with 422,
- * and public access has to be asked for with `read.public: true`.
+ * a `read` map that is present but grants nobody (empty lists, `public: false`) is
+ * stored as `read.app_users: [creator]` on both, and public access has to be asked for
+ * with `read.public: true`.
  */
 function f4Session(App $app, AppUser $appUser): array
 {
@@ -62,19 +64,37 @@ function f4Url(App $app, Collection $collection, ?Record $record = null): string
 }
 
 /**
- * ACL shapes that name no reader once validated() has rebuilt them. The last three are
- * dropped by validated() itself: an array whose nested rules all come back empty does
- * not survive, so `read: {}` beside a `write` grant used to leave a write-only ACL.
+ * ACL shapes that name no reader once validated() has rebuilt them. `read: {}` and a map
+ * of unknown keys are dropped by validated() itself: an array whose nested rules all come
+ * back empty does not survive, so `read: {}` beside a `write` grant used to leave a
+ * write-only ACL. An empty list is kept (`read: {app_users: []}` validates to exactly
+ * that, because the `.*` rule has nothing to expand into), as is `public: false`, so
+ * those reach RecordService as a present `read` map that grants nobody.
  */
 function f4AclWithoutReader(string $shape, int $ownerId): array
 {
+    $write = ['app_users' => [$ownerId]];
+    $fieldAccess = ['readonly_fields' => ['app_users' => [(string) $ownerId => ['title']]]];
+
     return match ($shape) {
-        'write only' => ['write' => ['app_users' => [$ownerId]]],
-        'read null' => ['read' => null, 'write' => ['app_users' => [$ownerId]]],
-        'field_access only' => ['field_access' => ['readonly_fields' => ['app_users' => [(string) $ownerId => ['title']]]]],
-        'empty read map beside write' => ['read' => [], 'write' => ['app_users' => [$ownerId]]],
-        'empty read app_users beside write' => ['read' => ['app_users' => []], 'write' => ['app_users' => [$ownerId]]],
-        'unknown read key beside write' => ['read' => ['everyone' => true], 'write' => ['app_users' => [$ownerId]]],
+        'write only' => ['write' => $write],
+        'read null' => ['read' => null, 'write' => $write],
+        'field_access only' => ['field_access' => $fieldAccess],
+        'empty read map beside write' => ['read' => [], 'write' => $write],
+        'empty read app_users beside write' => ['read' => ['app_users' => []], 'write' => $write],
+        'empty read app_users alone' => ['read' => ['app_users' => []]],
+        'empty read app_users beside field_access' => ['read' => ['app_users' => []], 'field_access' => $fieldAccess],
+        'empty read users beside write' => ['read' => ['users' => []], 'write' => $write],
+        'empty read dashboard_users beside write' => ['read' => ['dashboard_users' => []], 'write' => $write],
+        'empty read roles beside write' => ['read' => ['roles' => []], 'write' => $write],
+        'every read list empty beside write and field_access' => [
+            'read' => ['app_users' => [], 'users' => [], 'dashboard_users' => [], 'roles' => []],
+            'write' => $write,
+            'field_access' => $fieldAccess,
+        ],
+        'read public false beside write' => ['read' => ['public' => false], 'write' => $write],
+        'read public false and empty app_users beside write' => ['read' => ['public' => false, 'app_users' => []], 'write' => $write],
+        'unknown read key beside write' => ['read' => ['everyone' => true], 'write' => $write],
     };
 }
 
@@ -84,6 +104,14 @@ dataset('f4 create acl without reader', [
     'field_access only',
     'empty read map beside write',
     'empty read app_users beside write',
+    'empty read app_users alone',
+    'empty read app_users beside field_access',
+    'empty read users beside write',
+    'empty read dashboard_users beside write',
+    'empty read roles beside write',
+    'every read list empty beside write and field_access',
+    'read public false beside write',
+    'read public false and empty app_users beside write',
     'unknown read key beside write',
 ]);
 
@@ -97,15 +125,18 @@ dataset('f4 update methods', ['PUT', 'PATCH']);
 
 test('an app-user create with an acl naming no reader is owner-only', function (string $shape): void {
     ['app' => $app, 'collection' => $collection, 'owner' => $owner, 'other' => $other] = f4Fixture();
+    $sent = f4AclWithoutReader($shape, $owner->id);
 
     $id = $this->postJson(f4Url($app, $collection), [
         'data' => ['title' => 'private'],
-        'acl' => f4AclWithoutReader($shape, $owner->id),
+        'acl' => $sent,
     ], f4Session($app, $owner))->assertCreated()->json('data.id');
 
     $record = Record::query()->findOrFail($id);
 
-    expect($record->acl['read'])->toBe(['app_users' => [$owner->id]]);
+    // The read grant is replaced whole; everything beside it is stored as sent.
+    expect($record->acl['read'])->toBe(['app_users' => [$owner->id]])
+        ->and(array_diff_key($record->acl, ['read' => true]))->toEqual(array_diff_key($sent, ['read' => true]));
 
     $this->getJson(f4Url($app, $collection, $record), f4Session($app, $other))->assertNotFound();
     $this->getJson(f4Url($app, $collection), f4Session($app, $other))
@@ -172,7 +203,7 @@ test('an explicit public read grant on create is stored as sent and readable by 
     $this->getJson(f4Url($app, $collection, $record), f4Session($app, $other))->assertOk();
 });
 
-test('a read grant that is present but public false stays owner-only and is stored as sent', function (): void {
+test('a read grant that is present but public false is stored as the owner read grant', function (): void {
     ['app' => $app, 'collection' => $collection, 'owner' => $owner, 'other' => $other] = f4Fixture();
 
     $id = $this->postJson(f4Url($app, $collection), [
@@ -182,10 +213,37 @@ test('a read grant that is present but public false stays owner-only and is stor
 
     $record = Record::query()->findOrFail($id);
 
-    expect($record->acl['read'])->toBe(['public' => false]);
+    // `public: false` grants nobody, like an absent flag; it is accepted, not refused,
+    // and the stored grant names the owner instead.
+    expect($record->acl['read'])->toBe(['app_users' => [$owner->id]])
+        ->and($record->acl['write'])->toBe(['app_users' => [$owner->id]]);
 
     $this->getJson(f4Url($app, $collection, $record), f4Session($app, $other))->assertNotFound();
     $this->getJson(f4Url($app, $collection, $record), f4Session($app, $owner))->assertOk();
+});
+
+test('a non-empty app-user read grant on create is stored unchanged and grants exactly that user', function (): void {
+    ['app' => $app, 'collection' => $collection, 'owner' => $owner, 'other' => $other] = f4Fixture();
+    $stranger = AppUser::factory()->create(['app_id' => $app->id]);
+
+    $id = $this->postJson(f4Url($app, $collection), [
+        'data' => ['title' => 'shared'],
+        'acl' => ['read' => ['app_users' => [$other->id]], 'write' => ['app_users' => [$owner->id]]],
+    ], f4Session($app, $owner))->assertCreated()->json('data.id');
+
+    $record = Record::query()->findOrFail($id);
+
+    expect($record->acl)->toBe([
+        'read' => ['app_users' => [$other->id]],
+        'write' => ['app_users' => [$owner->id]],
+    ]);
+
+    $this->getJson(f4Url($app, $collection, $record), f4Session($app, $other))->assertOk();
+    $this->getJson(f4Url($app, $collection, $record), f4Session($app, $owner))->assertOk();
+    $this->getJson(f4Url($app, $collection, $record), f4Session($app, $stranger))->assertNotFound();
+    $this->getJson(f4Url($app, $collection), f4Session($app, $stranger))
+        ->assertOk()
+        ->assertJsonCount(0, 'data');
 });
 
 test('a public key cannot read an app-user record created without a read grant', function (): void {
@@ -320,12 +378,57 @@ test('an app-user update whose read map names nobody stores the creator as reade
     expect($record->fresh()->acl)->toBe(['read' => ['app_users' => [$owner->id]]]);
 
     $this->getJson(f4Url($app, $collection, $record), f4Session($app, $other))->assertNotFound();
+    $this->getJson(f4Url($app, $collection), f4Session($app, $other))
+        ->assertOk()
+        ->assertJsonCount(0, 'data');
     $this->getJson(f4Url($app, $collection, $record), $headers)->assertOk();
 })->with('f4 update methods')->with([
     'empty read map' => [[]],
     'empty read app_users' => [['app_users' => []]],
+    'empty read users' => [['users' => []]],
+    'empty read dashboard_users' => [['dashboard_users' => []]],
+    'empty read roles' => [['roles' => []]],
+    'every read list empty' => [['app_users' => [], 'users' => [], 'dashboard_users' => [], 'roles' => []]],
+    'read public false' => [['public' => false]],
+    'read public false and empty app_users' => [['public' => false, 'app_users' => []]],
     'unknown read key only' => [['everyone' => true]],
 ]);
+
+test('an app-user update whose read map names nobody keeps write and field_access as sent', function (string $method): void {
+    ['app' => $app, 'collection' => $collection, 'owner' => $owner, 'other' => $other] = f4Fixture();
+    $headers = f4Session($app, $owner);
+
+    $id = $this->postJson(f4Url($app, $collection), [
+        'data' => ['title' => 'x'],
+        'acl' => ['read' => ['public' => true], 'write' => ['app_users' => [$owner->id]]],
+    ], $headers)->assertCreated()->json('data.id');
+    $record = Record::query()->findOrFail($id);
+
+    $this->getJson(f4Url($app, $collection, $record), f4Session($app, $other))->assertOk();
+
+    $fieldAccess = ['readonly_fields' => ['app_users' => [(string) $other->id => ['title']]]];
+
+    $this->json($method, f4Url($app, $collection, $record), [
+        'acl' => [
+            'read' => ['public' => false, 'app_users' => [], 'roles' => []],
+            'write' => ['app_users' => [$owner->id, $other->id]],
+            'field_access' => $fieldAccess,
+        ],
+    ], $headers)->assertOk();
+
+    $acl = $record->fresh()->acl;
+
+    // A write grant never widens a read: the collaborator may write but not read.
+    expect($acl['read'])->toBe(['app_users' => [$owner->id]])
+        ->and($acl['write'])->toBe(['app_users' => [$owner->id, $other->id]])
+        ->and($acl['field_access'])->toEqual($fieldAccess);
+
+    $this->getJson(f4Url($app, $collection, $record), f4Session($app, $other))->assertNotFound();
+    $this->getJson(f4Url($app, $collection), f4Session($app, $other))
+        ->assertOk()
+        ->assertJsonCount(0, 'data');
+    $this->getJson(f4Url($app, $collection, $record), $headers)->assertOk();
+})->with('f4 update methods');
 
 test('the record owner can still make a record explicitly public', function (string $method): void {
     ['app' => $app, 'collection' => $collection, 'owner' => $owner, 'other' => $other] = f4Fixture();
@@ -360,6 +463,30 @@ test('the record owner can still share a record with a named app user', function
     expect($record->fresh()->acl['read']['app_users'])->toBe([$owner->id, $other->id]);
 
     $this->getJson(f4Url($app, $collection, $record), f4Session($app, $other))->assertOk();
+})->with('f4 update methods');
+
+test('a non-empty read grant naming another app user is stored unchanged on update', function (string $method): void {
+    ['app' => $app, 'collection' => $collection, 'owner' => $owner, 'other' => $other] = f4Fixture();
+    $stranger = AppUser::factory()->create(['app_id' => $app->id]);
+    $headers = f4Session($app, $owner);
+
+    $id = $this->postJson(f4Url($app, $collection), ['data' => ['title' => 'x']], $headers)
+        ->assertCreated()->json('data.id');
+    $record = Record::query()->findOrFail($id);
+
+    // The owner is not added to a grant that names someone: created_by admits them.
+    $this->json($method, f4Url($app, $collection, $record), [
+        'acl' => ['read' => ['app_users' => [$other->id]]],
+    ], $headers)->assertOk();
+
+    expect($record->fresh()->acl)->toBe(['read' => ['app_users' => [$other->id]]]);
+
+    $this->getJson(f4Url($app, $collection, $record), f4Session($app, $other))->assertOk();
+    $this->getJson(f4Url($app, $collection, $record), $headers)->assertOk();
+    $this->getJson(f4Url($app, $collection, $record), f4Session($app, $stranger))->assertNotFound();
+    $this->getJson(f4Url($app, $collection), f4Session($app, $stranger))
+        ->assertOk()
+        ->assertJsonCount(0, 'data');
 })->with('f4 update methods');
 
 test('a collaborator who is not the creator still cannot change the acl', function (string $method, mixed $acl): void {
