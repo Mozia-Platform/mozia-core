@@ -9,8 +9,26 @@ class StoreRecordRequest extends FormRequest
 {
     use NormalizesRecordAcl;
 
+    /**
+     * F6: authorize before the body is validated. rules() runs before the controller, so
+     * an app user who may not create in the collection got 422 for an invalid body on an
+     * existing collection and 404 on a missing one. They now get the controller's 404
+     * first, whatever the body; callers who may create keep the 422s.
+     *
+     * Names are fully qualified so this method stays independent of the imports block.
+     */
     public function authorize(): bool
     {
+        $app = $this->route('app');
+        $collection = $this->route('collection');
+
+        if ($app instanceof \Modules\Apps\app\Models\App
+            && $collection instanceof \Modules\Collections\app\Models\Collection) {
+            app(\Modules\Records\app\Support\RecordWriteAuthorizer::class)
+                ->authorizeCreate($app, $collection);
+        }
+
+        // Anything else is refused by the controller, which asks the same question.
         return true;
     }
 

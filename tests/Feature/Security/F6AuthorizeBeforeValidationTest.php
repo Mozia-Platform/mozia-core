@@ -306,7 +306,7 @@ test('a secret key without write capability keeps its 403', function (): void {
 
 /*
 |--------------------------------------------------------------------------
-| Create: the collection gate (needs StoreRecordRequest::authorize, see REQUESTS)
+| Create: the collection gate
 |--------------------------------------------------------------------------
 */
 
@@ -324,4 +324,4 @@ test('an app user who may not create gets the same 404 for an existing and a mis
     'no data' => [[]],
     'data is not an object' => [['data' => 1]],
     'a valid body' => [['data' => ['body' => 'x']]],
-])->skip('F6: enable once StoreRecordRequest::authorize() delegates to RecordWriteAuthorizer::authorizeCreate()');
+]);
