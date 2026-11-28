@@ -281,8 +281,10 @@ reader must be named, and public access must be asked for:
 | no `acl`, `acl: null`, `acl: {}` | owner default: read + write `app_users: [creator]` (unchanged) | `null`: **422** on `acl`; no `acl` key or `acl: {}`: ACL untouched, data applied (unchanged) |
 | `write` and/or `field_access`, no `read` | `read.app_users: [creator]` added, the rest kept as sent | **422** on `acl.read` |
 | `read: null` | replaced with `read.app_users: [creator]` | **422** on `acl.read` |
-| `read: {}`, `read: {app_users: []}`, unknown `read` keys only | `read.app_users: [creator]` added (the full owner default if nothing else was sent) | stored as `read.app_users: [creator]`, the rest kept |
-| `read: {public: false}`, `read: {roles: [...]}`, `read: {dashboard_users: [...]}`, legacy `read: {users: [...]}` | stored as sent; owner-only for app users | stored as sent |
+| `read: {}` or unknown `read` keys only | dropped by validation, so as above: the full owner default if nothing else was sent, otherwise `read.app_users: [creator]` added and the rest kept | `read` stored as `{app_users: [creator]}`, the rest kept as sent |
+| a `read` that grants nobody: empty `app_users`, `users`, `dashboard_users` or `roles` lists, `public: false`, or any mix of them -- e.g. `read: {app_users: []}`, `read: {public: false, app_users: []}` | `read` replaced with `{app_users: [creator]}`; `write` and `field_access` kept as sent | `read` stored as `{app_users: [creator]}`; `write` and `field_access` kept as sent |
+| a non-empty `read.app_users` list | stored as sent; the creator is not added (they read via `created_by`) | stored as sent |
+| non-empty `read.roles`, `read.dashboard_users` or legacy `read.users`, no non-empty `app_users` | stored as sent; owner-only for app users | stored as sent |
 | `read: {public: true}` | public to app users, as before (not to keys, see below) | public to app users, as before (not to keys, see below) |
 
 Nothing is stored when an update is refused, data included. The 422 is the usual
@@ -294,8 +296,19 @@ default is what an app user gets everywhere else, so adding the owner's read gra
 least surprising fix. `write` grants never widen reads and `field_access` can only redact,
 so both are kept. An update replaces an ACL the caller can see, and storing something
 other than what they sent would hide the mistake. The one repair on update is a `read`
-map that names nobody: the creator is written into it, as on create, so the stored ACL
-names its owner instead of leaving that to `created_by`.
+map that names nobody: it is replaced with the creator's grant, as on create, so the
+stored ACL names its owner instead of leaving that to `created_by`.
+
+"Names nobody" (`RecordService::readGrantNamesNobody()`) means `read.public` is not
+strictly `true` and none of `app_users`, `users`, `dashboard_users` and `roles` is a
+non-empty list. Validation keeps an empty list (`read: {app_users: []}` reaches the
+service as exactly that), so the test is on the lists' contents, not on which keys are
+present. The whole map is replaced rather than merged: an empty list grants nobody and
+every check reads `public` with `=== true`, so the dropped keys change no decision for
+any principal, and the stored shape is the same whatever empty form was sent. A
+non-empty list is never rewritten, even one that admits no app user (`roles`,
+`dashboard_users`, the fail-closed legacy `users`); such a record is owner-only for app
+users through `created_by`, and its stored ACL does not name the owner.
 
 `acl: {}` (or `[]`) on an update means "no ACL change", as in 1.1.0: the ACL is left
 byte-for-byte as it was and the rest of the update applies. Every SDK sends `{}` when a
