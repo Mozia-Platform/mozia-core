@@ -50,10 +50,12 @@ class RecordResource extends JsonResource
             'id' => $this->id,
             'app_id' => $this->app_id,
             'collection_id' => $this->collection_id,
-            'data' => $data,
+            // Filtered first, then shielded: the wrapper only fixes how the redacted map
+            // is encoded, never which fields it holds.
+            'data' => $this->asStored($data),
             'included' => $this->when(
                 $this->resource->getAttribute('included_relations') !== null,
-                $this->resource->getAttribute('included_relations'),
+                fn () => $this->asStored($this->resource->getAttribute('included_relations')),
             ),
             // The ACL names other app users and the fields hidden from them, so it goes
             // only to principals that may act on it: the record's own creator, and the
@@ -75,38 +77,49 @@ class RecordResource extends JsonResource
     /**
      * The ACL exactly as the `array` cast stored it, out of reach of the resource filter.
      *
-     * resolve() runs ConditionallyLoadsAttributes::filter() over the whole payload: it
-     * recurses into every nested array and passes any array whose keys are all numeric
-     * through array_values(), and an AnonymousResourceCollection repeats that over each
-     * item. The `field_access` maps are keyed by principal id -- `{"<app user id>":
-     * ["salary"]}` -- so every principal allowed to see the ACL (the creator, the server
-     * keys, a managing dashboard member) received `[["salary"]]`: the id naming whom the
-     * field is withheld from was gone. Written back as read, each restriction would land
-     * on a list position instead of the user it named. The filter only descends into
-     * arrays, so the ACL is handed to the JSON encoder as an object that serialises to the
-     * stored array, and json_encode() keeps the id keys exactly as it did on the write.
+     * The `field_access` maps are keyed by principal id -- `{"<app user id>": ["salary"]}`
+     * -- so every principal allowed to see the ACL (the creator, the server keys, a
+     * managing dashboard member) received `[["salary"]]`: the id naming whom the field is
+     * withheld from was gone. Written back as read, each restriction would land on a list
+     * position instead of the user it named. See asStored().
      */
     protected function aclAsStored(): mixed
     {
-        $acl = $this->acl;
+        return $this->asStored($this->acl);
+    }
 
-        if (! is_array($acl)) {
-            return $acl;
+    /**
+     * A stored JSON value, handed to the encoder exactly as the `array` cast decoded it.
+     *
+     * resolve() runs ConditionallyLoadsAttributes::filter() over the whole payload: it
+     * recurses into every nested array and passes any array whose keys are all numeric
+     * through array_values(), and an AnonymousResourceCollection repeats that over each
+     * item. Record `data` is the caller's own JSON, so a map keyed by ids or years --
+     * `{"10": "a", "20": "b"}`, at the top level or nested -- reached REST clients as
+     * `["a", "b"]`, the keys gone, while realtime delivered the same record intact. The
+     * filter only descends into arrays, so the value goes to the JSON encoder as an object
+     * that serialises to the stored array, and json_encode() emits the keys exactly as it
+     * did on the write. Lists stay lists and an empty array stays `[]`, as before.
+     */
+    protected function asStored(mixed $value): mixed
+    {
+        if (! is_array($value)) {
+            return $value;
         }
 
-        return new class($acl) implements JsonSerializable
+        return new class($value) implements JsonSerializable
         {
             /**
-             * @param  array<array-key, mixed>  $acl
+             * @param  array<array-key, mixed>  $value
              */
-            public function __construct(private readonly array $acl) {}
+            public function __construct(private readonly array $value) {}
 
             /**
              * @return array<array-key, mixed>
              */
             public function jsonSerialize(): array
             {
-                return $this->acl;
+                return $this->value;
             }
         };
     }
