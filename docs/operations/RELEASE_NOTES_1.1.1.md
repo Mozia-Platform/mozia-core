@@ -73,6 +73,13 @@ and the full `acl` of every record it could read. It now receives neither, and n
 may change the ACL are unchanged. Which records a public key can read is unchanged.
 Details: [FIELD_CONFIDENTIALITY.md](FIELD_CONFIDENTIALITY.md).
 
+**The ACL is now returned exactly as stored.** Up to 1.1.0, the API response re-numbered
+the id-keyed maps under `acl.field_access` (for example
+`hidden_fields.app_users: {"42": ["salary"]}` came back as `[["salary"]]`). This affected
+every caller allowed to see the ACL: the creator, server keys and managing dashboard
+members. An ACL read and written back unchanged could then hide a field from the wrong
+user. The id keys are now kept.
+
 ### N4: public keys no longer bypass hidden fields (#35)
 
 A public client key skipped `field_access.hidden_fields` the way server keys do, so any app
@@ -237,3 +244,7 @@ change.
 - **An unknown app id is still distinguishable.** A request to an app id that does not exist
   answers `404 Application not found.` before credentials are checked (pre-existing). Record,
   collection and file ids no longer leak this way: see "Authentication before id lookup".
+- **Record `data` maps with only numeric keys are returned as lists.** A `data` object whose
+  keys are all numeric (for example `{"2024": …}`) comes back from the API as a JSON list
+  (pre-existing; Laravel resource filtering). The ACL is no longer affected (see N1). Avoid
+  all-numeric keys in record data until this is fixed.
