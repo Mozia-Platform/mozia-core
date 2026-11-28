@@ -2,6 +2,7 @@
 
 namespace Modules\Records\app\Http\Requests;
 
+use App\Support\PrincipalDTO;
 use Illuminate\Foundation\Http\FormRequest;
 use Modules\Records\app\Http\Requests\Concerns\NormalizesRecordAcl;
 
@@ -47,5 +48,49 @@ class UpdateRecordRequest extends FormRequest
             'acl.write.roles' => ['nullable', 'array'],
             'acl.field_access' => ['nullable', 'array'],
         ];
+    }
+
+    /**
+     * F4: validated() drops an array whose nested rules all came back empty. Two cases
+     * matter for an app user:
+     *
+     * - `acl: {}` is dropped, so the update leaves the ACL untouched. That stays the
+     *   contract: every SDK sends `{}` for an empty ACL object, and it never exposed
+     *   anything. It is removed explicitly, so neither the creator-only ACL check nor
+     *   RecordService ever sees an `acl` key.
+     * - `read: {}` (or a map of unknown keys) is dropped from an otherwise non-empty ACL,
+     *   which left one that reads as public. It is kept as an empty map, which
+     *   RecordService turns into a grant naming the creator. A non-empty ACL that
+     *   validates to nothing is kept as `[]` and refused there.
+     *
+     * Key and dashboard writers get the output they always did.
+     *
+     * @param  array|int|string|null  $key
+     * @param  mixed  $default
+     * @return mixed
+     */
+    public function validated($key = null, $default = null)
+    {
+        $validated = parent::validated();
+        $principal = $this->attributes->get('principal');
+        $acl = $this->input('acl');
+
+        if ($principal instanceof PrincipalDTO && $principal->isAppUser() && is_array($acl)) {
+            if ($acl === []) {
+                unset($validated['acl']);
+
+                return data_get($validated, $key, $default);
+            }
+
+            if (! is_array($validated['acl'] ?? null)) {
+                $validated['acl'] = [];
+            }
+
+            if (is_array($acl['read'] ?? null) && ! isset($validated['acl']['read'])) {
+                $validated['acl']['read'] = [];
+            }
+        }
+
+        return data_get($validated, $key, $default);
     }
 }
