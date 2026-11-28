@@ -95,7 +95,7 @@ return [
             : filter_var(env('MOZIA_REALTIME_ENABLED'), FILTER_VALIDATE_BOOL),
 
         'max_payload_bytes' => (int) env('MOZIA_REALTIME_MAX_PAYLOAD_BYTES', 102400), // 100KB
-        'event_dedup_ttl' => (int) env('MOZIA_REALTIME_EVENT_DEDUP_TTL', 5), // seconds
+        'event_dedup_ttl' => (int) env('MOZIA_REALTIME_EVENT_DEDUP_TTL', 300), // seconds; outlasts queue retry_after (90) + job backoff (5+10+15)
         'max_subscriptions_per_connection' => (int) env('MOZIA_REALTIME_MAX_SUBSCRIPTIONS_PER_CONNECTION', 50),
     ],
 
