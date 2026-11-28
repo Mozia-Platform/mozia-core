@@ -157,9 +157,11 @@ class SearchService
             return true;
         }
 
-        $data = $principal->isKey()
-            ? ($record->data ?? [])
-            : $record->getFilteredDataForPrincipal($principal, $app);
+        // N4: no bypass for keys. A public client key is redacted like any caller who may
+        // be one of the principals the field ACL names, so matching it against the raw
+        // `data` let it confirm a guessed hidden value by the hit alone. A secret key gets
+        // its data back unchanged and takes the fast path below.
+        $data = $record->getFilteredDataForPrincipal($principal, $app);
 
         if ($data === ($record->data ?? [])) {
             return true;

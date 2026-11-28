@@ -203,6 +203,49 @@ class Record extends Model
     }
 
     /**
+     * Every field name one `field_access` map restricts for anyone, in any id space.
+     *
+     * The union of what restrictedFieldsIn() would return across every entry: the
+     * `app_users`, `dashboard_users`, legacy `users` and `roles` spaces, and any other
+     * space a writer stored, since an unknown space is still a restriction somebody
+     * meant. It answers for a caller who cannot be told apart from any of the principals
+     * the map names -- a public client key (N4). Over-redaction is the safe error, and
+     * it never grants anything. Shapes restrictedFieldsIn() ignores are ignored here too,
+     * so this never withholds a field that no principal has withheld.
+     *
+     * @param  mixed  $map  one of hidden_fields / readonly_fields
+     * @return array<int, string>
+     */
+    public static function everyRestrictedFieldIn(mixed $map): array
+    {
+        if (! is_array($map)) {
+            return [];
+        }
+
+        $fields = [];
+
+        foreach ($map as $subjects) {
+            if (! is_array($subjects)) {
+                continue;
+            }
+
+            foreach ($subjects as $entry) {
+                if (! is_array($entry)) {
+                    continue;
+                }
+
+                foreach ($entry as $field) {
+                    if (is_string($field) || is_int($field) || is_float($field)) {
+                        $fields[] = (string) $field;
+                    }
+                }
+            }
+        }
+
+        return array_values(array_unique($fields));
+    }
+
+    /**
      * Dashboard-user ids named by one half of an ACL.
      *
      * Only the explicit `dashboard_users` key counts.
@@ -382,14 +425,35 @@ class Record extends Model
     }
 
     /**
-     * Get the list of fields hidden from a principal (app user) based on ACL.
-     * Master key and API key see all fields; app users respect field_access.hidden_fields.
+     * Get the list of fields hidden from a principal based on ACL.
+     * Master and secret keys see all fields; app users respect field_access.hidden_fields;
+     * a public client key sees no field that any entry hides from anyone (N4).
      *
      * @return array<string>
      */
     public function getHiddenFieldsForPrincipal(PrincipalDTO $principal, App $app): array
     {
-        if ($principal->isMasterKey || $principal->isKey()) {
+        if ($principal->isMasterKey) {
+            return [];
+        }
+
+        // N4: a public key -- javascript_key, client_key, dotnet_key -- ships inside the
+        // client, so it identifies an app, not a caller. Every app user named by
+        // `hidden_fields` holds it and can drop their session token to present it alone,
+        // and so can a dashboard member whose role hides a field. Bypassing field_access
+        // here, as the server keys do, handed each of them back the very field withheld
+        // from them. The caller behind a public key could be any of those principals, so
+        // it sees what the most restricted of them sees: every field named anywhere in the
+        // map is withheld. isPublicKey() fails closed on a key with no resolved AppKey.
+        if ($principal->isPublicKey()) {
+            $acl = $this->acl;
+
+            return is_array($acl)
+                ? self::everyRestrictedFieldIn($acl['field_access']['hidden_fields'] ?? null)
+                : [];
+        }
+
+        if ($principal->isKey()) {
             return [];
         }
 

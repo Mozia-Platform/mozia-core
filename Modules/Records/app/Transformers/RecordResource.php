@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Support\PrincipalDTO;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
+use JsonSerializable;
 use Modules\Apps\app\Models\App;
 
 /**
@@ -57,7 +58,7 @@ class RecordResource extends JsonResource
             // The ACL names other app users and the fields hidden from them, so it goes
             // only to principals that may act on it: the record's own creator, and the
             // server-side and dashboard principals that manage it.
-            'acl' => $this->when($this->aclIsVisibleTo($principal, $request), fn () => $this->acl),
+            'acl' => $this->when($this->aclIsVisibleTo($principal, $request), fn () => $this->aclAsStored()),
             // A client needs to know whether it owns the record, because only the creator
             // may change an ACL. The owner's app_users id is itself an identifier used
             // throughout acl.*.users, so report the answer rather than the id.
@@ -69,6 +70,45 @@ class RecordResource extends JsonResource
             'created_at' => $this->created_at?->toISOString(),
             'updated_at' => $this->updated_at?->toISOString(),
         ];
+    }
+
+    /**
+     * The ACL exactly as the `array` cast stored it, out of reach of the resource filter.
+     *
+     * resolve() runs ConditionallyLoadsAttributes::filter() over the whole payload: it
+     * recurses into every nested array and passes any array whose keys are all numeric
+     * through array_values(), and an AnonymousResourceCollection repeats that over each
+     * item. The `field_access` maps are keyed by principal id -- `{"<app user id>":
+     * ["salary"]}` -- so every principal allowed to see the ACL (the creator, the server
+     * keys, a managing dashboard member) received `[["salary"]]`: the id naming whom the
+     * field is withheld from was gone. Written back as read, each restriction would land
+     * on a list position instead of the user it named. The filter only descends into
+     * arrays, so the ACL is handed to the JSON encoder as an object that serialises to the
+     * stored array, and json_encode() keeps the id keys exactly as it did on the write.
+     */
+    protected function aclAsStored(): mixed
+    {
+        $acl = $this->acl;
+
+        if (! is_array($acl)) {
+            return $acl;
+        }
+
+        return new class($acl) implements JsonSerializable
+        {
+            /**
+             * @param  array<array-key, mixed>  $acl
+             */
+            public function __construct(private readonly array $acl) {}
+
+            /**
+             * @return array<array-key, mixed>
+             */
+            public function jsonSerialize(): array
+            {
+                return $this->acl;
+            }
+        };
     }
 
     /**
@@ -111,7 +151,7 @@ class RecordResource extends JsonResource
     /**
      * The ACL and the owner id are management detail: only the record's own creator and
      * the server-side and dashboard principals see them. Another app user reading a
-     * shared record gets `is_owner` instead.
+     * shared record gets `is_owner` instead; a public client key gets neither.
      */
     protected function aclIsVisibleTo(mixed $principal, Request $request): bool
     {
@@ -135,6 +175,13 @@ class RecordResource extends JsonResource
             return $this->dashboardManagesAcl($request);
         }
 
-        return true;
+        // N1: a public key -- javascript_key, client_key, dotnet_key -- ships inside the
+        // client, so it identifies an app, not a caller: anyone holding the bundle presents
+        // it. It is not the creator and manages no ACL, yet it fell through to `true` here
+        // and read the owner's app-user id and the ACL, whose grants and `field_access` map
+        // name other app users and the fields withheld from them. Only master and secret
+        // keys, which stay on a server, are administrative. isPublicKey() fails closed on a
+        // key principal with no resolved AppKey.
+        return ! $principal->isPublicKey();
     }
 }
