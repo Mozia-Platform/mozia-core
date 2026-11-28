@@ -22,8 +22,7 @@ use Modules\Records\app\Services\RecordAuthorizationService;
  *
  * The decision itself is the controller's: app users go through RecordAuthorizationService
  * and are refused with 404 (a 403 confirms an id the listing route deliberately hides);
- * key and dashboard principals stay on the record policies and the Gate. One exception: a
- * public key refused a write on a record it cannot read gets 404, not 403 -- see decide().
+ * key and dashboard principals stay on the record policies and the Gate.
  */
 class RecordWriteAuthorizer
 {
@@ -56,7 +55,6 @@ class RecordWriteAuthorizer
             fn (PrincipalDTO $principal): bool => $this->recordAuthorization->canUpdate($principal, $app, $collection, $record),
             'update',
             $record,
-            fn (PrincipalDTO $principal): bool => $this->recordAuthorization->canKeyRead($principal, $app, $collection, $record),
         );
     }
 
@@ -71,26 +69,14 @@ class RecordWriteAuthorizer
             fn (PrincipalDTO $principal): bool => $this->recordAuthorization->canDelete($principal, $app, $collection, $record),
             'delete',
             $record,
-            fn (PrincipalDTO $principal): bool => $this->recordAuthorization->canKeyRead($principal, $app, $collection, $record),
         );
     }
 
     /**
-     * $publicKeyMayRead is given on routes that name a record. Public keys never write, so
-     * the Gate refuses them everywhere -- but the 403 came only for ids that exist; a
-     * missing id is a 404 from route binding. A key extracted from a client could map
-     * which ids exist in collections it may not read. When the key cannot read the record
-     * either, it now gets that same 404. Where it can read the record (show would return
-     * it), the 403 tells it nothing new and stays, as FIX-02 documents it.
-     *
      * @throws AuthorizationException
      */
-    protected function decide(
-        callable $appUserCheck,
-        string $ability,
-        mixed $arguments,
-        ?callable $publicKeyMayRead = null,
-    ): ?PrincipalDTO {
+    protected function decide(callable $appUserCheck, string $ability, mixed $arguments): ?PrincipalDTO
+    {
         $principal = request()->attributes->get('principal');
         abort_unless($principal instanceof PrincipalDTO, 401);
 
@@ -102,15 +88,7 @@ class RecordWriteAuthorizer
             return $principal;
         }
 
-        try {
-            Gate::authorize($ability, $arguments);
-        } catch (AuthorizationException $denied) {
-            if ($publicKeyMayRead !== null && $principal->isPublicKey() && ! $publicKeyMayRead($principal)) {
-                abort(404);
-            }
-
-            throw $denied;
-        }
+        Gate::authorize($ability, $arguments);
 
         return null;
     }
