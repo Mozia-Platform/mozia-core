@@ -366,3 +366,60 @@ test('the dashboard records page keeps a numeric-keyed data map', function (): v
             ->where('records.data.0.data', [10 => 'R6-TEN', 20 => 'R6-TWENTY'])
         );
 });
+
+/*
+|--------------------------------------------------------------------------
+| Update: the merge keeps numeric keys
+|--------------------------------------------------------------------------
+*/
+
+dataset('r6 update methods', ['PATCH' => 'patchJson', 'PUT' => 'putJson']);
+
+test('an update merges numeric keys by key instead of renumbering them', function (string $method): void {
+    $fixture = r6Fixture();
+    $record = r6Record($fixture, ['name' => 'R6-NAME', 10 => 'R6-TEN']);
+    $headers = r6Key($fixture['app'], AppKeyType::RestApiKey);
+
+    $response = $this->{$method}(
+        r6Url($fixture['app'], $fixture['collection'], $record),
+        ['data' => [20 => 'R6-TWENTY']],
+        $headers,
+    )->assertOk();
+
+    $expected = ['name' => 'R6-NAME', 10 => 'R6-TEN', 20 => 'R6-TWENTY'];
+
+    expect($record->fresh()->data)->toEqual($expected)
+        ->and($response->json('data.data'))->toEqual($expected);
+})->with('r6 update methods');
+
+test('an update replaces the value under an existing numeric key', function (string $method): void {
+    $fixture = r6Fixture();
+    $record = r6Record($fixture, [10 => 'R6-OLD', 20 => 'R6-KEPT']);
+    $headers = r6Key($fixture['app'], AppKeyType::RestApiKey);
+
+    $response = $this->{$method}(
+        r6Url($fixture['app'], $fixture['collection'], $record),
+        ['data' => [10 => 'R6-NEW']],
+        $headers,
+    )->assertOk();
+
+    expect($record->fresh()->data)->toEqual([10 => 'R6-NEW', 20 => 'R6-KEPT'])
+        ->and((string) $response->getContent())->toContain('"data":{"10":"R6-NEW","20":"R6-KEPT"}');
+})->with('r6 update methods');
+
+test('an update of string keys merges exactly as before', function (string $method): void {
+    $fixture = r6Fixture();
+    $record = r6Record($fixture, ['name' => 'R6-NAME', 'note' => 'R6-OLD']);
+    $headers = r6Key($fixture['app'], AppKeyType::RestApiKey);
+
+    $this->{$method}(
+        r6Url($fixture['app'], $fixture['collection'], $record),
+        ['data' => ['note' => 'R6-NEW', 'extra' => 'R6-EXTRA']],
+        $headers,
+    )->assertOk()
+        ->assertJsonPath('data.data.name', 'R6-NAME')
+        ->assertJsonPath('data.data.note', 'R6-NEW')
+        ->assertJsonPath('data.data.extra', 'R6-EXTRA');
+
+    expect($record->fresh()->data)->toEqual(['name' => 'R6-NAME', 'note' => 'R6-NEW', 'extra' => 'R6-EXTRA']);
+})->with('r6 update methods');
