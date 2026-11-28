@@ -19,6 +19,7 @@ use Modules\Apps\app\Models\AppKey;
 use Modules\Apps\app\Models\AppSession;
 use Modules\Apps\app\Models\AppUser;
 use Modules\Collections\app\Models\Collection;
+use Modules\Records\app\Models\Record;
 
 uses()->group('rate-limit');
 
@@ -98,11 +99,11 @@ function f5AssertRateLimited(TestResponse $response, int $limit): void
 
 /*
 |--------------------------------------------------------------------------
-| Every SDK route authenticates before its authenticated throttle
+| Every SDK route: address budget -> auth -> principal budget -> bindings
 |--------------------------------------------------------------------------
 */
 
-test('every SDK route runs the unauthenticated budget, then authentication, then the principal budget', function (): void {
+test('every SDK route runs the unauthenticated budget, authentication and the principal budget before route-model binding', function (): void {
     $router = app('router');
     $covered = [];
     $misordered = [];
@@ -118,6 +119,17 @@ test('every SDK route runs the unauthenticated budget, then authentication, then
         }
 
         $sdk = array_search(ThrottleSdkRequests::class, $middleware, true);
+        $bindings = array_search(SubstituteBindings::class, $middleware, true);
+
+        // The auth middleware are in the priority list for every route that uses them,
+        // throttled or not: none of them may run after binding.
+        foreach ([AuthenticateAppUser::class, AuthenticateWithMoziaKey::class] as $authMiddleware) {
+            $position = array_search($authMiddleware, $middleware, true);
+
+            if ($position !== false && $bindings !== false && $position > $bindings) {
+                $misordered[] = implode('|', $route->methods())." {$route->uri()}: auth after bindings";
+            }
+        }
 
         if ($sdk === false) {
             continue;
@@ -127,10 +139,9 @@ test('every SDK route runs the unauthenticated budget, then authentication, then
         $guest = array_search(ThrottleUnauthenticatedSdkRequests::class, $middleware, true);
         $auth = array_search(AuthenticateAppUser::class, $middleware, true);
         $auth = $auth === false ? array_search(AuthenticateWithMoziaKey::class, $middleware, true) : $auth;
-        $bindings = array_search(SubstituteBindings::class, $middleware, true);
 
         if ($guest === false || $auth === false || $bindings === false
-            || ! ($guest < $auth && $auth < $sdk) || ! ($guest < $bindings)) {
+            || ! ($guest < $auth && $auth < $sdk && $sdk < $bindings)) {
             $misordered[] = implode('|', $route->methods())." {$route->uri()}: ".implode(', ', $middleware);
         }
     }
@@ -239,7 +250,7 @@ test('an over-budget address with no credential is refused before binding or aut
     f5AssertRateLimited(f5Get($url), 2);
     expect($lookups)->toBe(0);
 
-    // A missing record would be a route-binding 404; it is not reached either.
+    // Nor for a record id that does not exist: still 429, still no lookup.
     $lookups = 0;
     f5AssertRateLimited(f5Get("/api/apps/{$app->id}/collections/{$collection->id}/records/999999999"), 2);
     expect($lookups)->toBe(0);
@@ -266,6 +277,56 @@ test('an over-budget address still authenticates a request that carries a creden
     $lookups = 0;
     f5AssertRateLimited(f5Get($url, ['Authorization' => 'Bearer 1|not-a-real-token']), 2);
     expect($lookups)->toBeGreaterThan(0);
+});
+
+/*
+|--------------------------------------------------------------------------
+| A missing id is not an existence oracle (review M1)
+|--------------------------------------------------------------------------
+*/
+
+test('a signed-in user gets the same 404 and the same budget headers for a missing and an unreadable record', function (): void {
+    f5Limits(perPrincipal: 5);
+    [$app, $collection] = f5Fixture();
+    $owner = AppUser::factory()->create(['app_id' => $app->id]);
+    $hidden = Record::factory()->create([
+        'app_id' => $app->id,
+        'collection_id' => $collection->id,
+        'data' => ['n' => 1],
+        'acl' => ['read' => ['app_users' => [$owner->id]], 'write' => ['app_users' => [$owner->id]]],
+    ]);
+    $base = "/api/apps/{$app->id}/collections/{$collection->id}/records";
+    $reader = f5Session($app);
+
+    $missing = f5Get("{$base}/999999999", $reader);
+    $unreadable = f5Get("{$base}/{$hidden->id}", $reader);
+
+    // Before M1 the missing id was answered by route-model binding before authentication:
+    // counted against the address (limit 60) instead of the principal (limit 5).
+    expect($missing->status())->toBe(404)
+        ->and($unreadable->status())->toBe(404)
+        ->and($missing->json())->toBe($unreadable->json());
+    $missing->assertHeader('X-RateLimit-Limit', '5')->assertHeader('X-RateLimit-Remaining', '4');
+    $unreadable->assertHeader('X-RateLimit-Limit', '5')->assertHeader('X-RateLimit-Remaining', '3');
+});
+
+test('an unauthenticated caller gets the same 401 for an existing and a missing record', function (): void {
+    [$app, $collection] = f5Fixture();
+    $record = Record::factory()->create(['app_id' => $app->id, 'collection_id' => $collection->id, 'data' => ['n' => 1]]);
+    $base = "/api/apps/{$app->id}/collections/{$collection->id}/records";
+
+    foreach ([[], ['X-Mozia-Session-Token' => 'mz_session_'.str_repeat('0', 32)]] as $headers) {
+        $existing = f5Get("{$base}/{$record->id}", $headers);
+        $missing = f5Get("{$base}/999999999", $headers);
+
+        expect($existing->status())->toBe(401)
+            ->and($missing->status())->toBe(401)
+            ->and($existing->json())->toBe($missing->json());
+    }
+
+    // Nor does another app's collection id tell an unauthenticated caller anything.
+    [, $otherCollection] = f5Fixture();
+    expect(f5Get("/api/apps/{$app->id}/collections/{$otherCollection->id}/records")->status())->toBe(401);
 });
 
 /*

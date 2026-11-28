@@ -3,6 +3,7 @@
 use App\Exceptions\CloudCode\CloudCodeDisabledException;
 use App\Exceptions\Push\PushUnavailableException;
 use App\Http\Middleware\AddRequestId;
+use App\Http\Middleware\AuthenticateAppUser;
 use App\Http\Middleware\AuthenticateWithMoziaKey;
 use App\Http\Middleware\EnforceQuota;
 use App\Http\Middleware\EnsureDevtoolsEnabled;
@@ -63,7 +64,7 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $middleware->alias([
             'mozia.api-key' => AuthenticateWithMoziaKey::class,
-            'mozia.app-auth' => \App\Http\Middleware\AuthenticateAppUser::class,
+            'mozia.app-auth' => AuthenticateAppUser::class,
             'mozia.context' => ResolveAppContext::class,
             'mozia.quota' => EnforceQuota::class,
             'mozia.scope' => EnsureResourceBelongsToApp::class,
@@ -74,14 +75,28 @@ return Application::configure(basePath: dirname(__DIR__))
             'mozia.throttle-sdk' => ThrottleSdkRequests::class,
         ]);
 
-        // F5: the unauthenticated SDK budget runs ahead of route-model binding, so the 404
-        // a binding answers for an id that does not exist is counted before any auth.
-        // ThrottleSdkRequests is deliberately NOT in the priority list: it must keep its
-        // declared place after `mozia.app-auth` / `mozia.api-key` (see its docblock).
-        $middleware->prependToPriorityList(
-            before: SubstituteBindings::class,
-            prepend: ThrottleUnauthenticatedSdkRequests::class,
-        );
+        // F5: on SDK routes the order is unauthenticated budget -> authentication ->
+        // principal budget -> route-model binding. Each entry is inserted directly before
+        // SubstituteBindings, so they keep the order written here, and the router sorts any
+        // route that uses them into it whatever the route file declares.
+        //
+        // Authentication goes before binding so that a missing id is not a second oracle:
+        // a caller without valid credentials gets 401 whether or not the record exists,
+        // and a signed-in caller's 404 for a missing id is counted in the same principal
+        // bucket, with the same X-RateLimit-* headers, as the 404 for a record it may not
+        // read. Both auth middleware resolve {app} themselves and never read a bound model.
+        //
+        // ThrottleSdkRequests is listed here under its own name. It must not extend
+        // ThrottleRequests: that class already sits higher in the list (ahead of
+        // AuthenticatesSessions), which is what used to hoist `throttle:sdk` before auth.
+        foreach ([
+            ThrottleUnauthenticatedSdkRequests::class,
+            AuthenticateAppUser::class,
+            AuthenticateWithMoziaKey::class,
+            ThrottleSdkRequests::class,
+        ] as $sdkMiddleware) {
+            $middleware->prependToPriorityList(before: SubstituteBindings::class, prepend: $sdkMiddleware);
+        }
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->dontFlash([

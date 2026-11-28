@@ -30,9 +30,9 @@ use Symfony\Component\HttpFoundation\Response;
  *    with a signed-in user cannot lock that user out by failing authentication; if it
  *    does not, it gets 429 instead of 401/403/404.
  *
- * bootstrap/app.php puts this class in the middleware priority list ahead of
- * SubstituteBindings, so it also counts the 404s that route-model binding answers for
- * ids that do not exist, before any authentication runs.
+ * bootstrap/app.php puts this class first in the SDK middleware order, ahead of
+ * authentication and of route-model binding (which runs after authentication), so an
+ * over-budget request with no credential costs no database lookup at all.
  */
 class ThrottleUnauthenticatedSdkRequests
 {

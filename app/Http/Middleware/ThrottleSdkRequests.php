@@ -16,8 +16,8 @@ use Symfony\Component\HttpFoundation\Response;
  * where ThrottleRequests -- and every subclass of it -- ranks ahead of SubstituteBindings,
  * so it was hoisted in front of `mozia.app-auth` whatever order the route file declared.
  * The limiter then ran with no principal and keyed every caller of an app, including
- * unauthenticated ones, into one shared bucket. A class outside the priority list keeps
- * its declared place, after the auth middleware has set the request's principal.
+ * unauthenticated ones, into one shared bucket. bootstrap/app.php gives this class its own
+ * slot in the priority list: after both SDK auth middleware, before SubstituteBindings.
  */
 class ThrottleSdkRequests
 {

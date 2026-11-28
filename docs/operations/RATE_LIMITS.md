@@ -38,13 +38,17 @@ has checked its credentials:
   "A credential" means any of the headers `X-Mozia-Session-Token`, `X-Mozia-App-Key`,
   `X-Mozia-Api-Key` or `Authorization`, or any cookie (the dashboard session and
   remember-me cookies authenticate through Sanctum).
-- **Route lookups happen before authentication, and count as unauthenticated.** A URL that
-  names a record, file or collection that does not exist is answered 404 before credentials
-  are checked, and that 404 counts against the address. So does a request whose session has
-  expired (401). Once an address is over its limit, a signed-in user behind it who fetches a
-  record that was just deleted gets 429 instead of 404, and an app whose session expired
-  gets 429 instead of 401, until the window ends. Their other requests are unaffected. The
-  alternative, not counting 404s, would let anyone probe ids without limit.
+- **Credentials are checked before ids are looked up.** The order on every SDK route is:
+  address budget, authentication, principal budget, then the lookup of the collection,
+  record or file the URL names. A caller without valid credentials gets the same 401
+  whether or not the id exists, in this app or another. A signed-in caller's 404 for an id
+  that does not exist is counted in that caller's own budget, with the same
+  `X-RateLimit-*` headers as the 404 for a record it is not allowed to read, so the headers
+  do not reveal which one it was. An unknown **app** id is still answered 404
+  `Application not found.` before credentials are checked.
+- **An expired session counts against the address.** It fails authentication like any
+  other invalid credential. Once an address is over its limit, an app whose session has
+  expired gets 429 instead of 401 until the window ends; signing in again works at once.
 - **A public client key is shared by every copy of your app**, so it is split by client
   address. Server keys are not: a backend calling from several hosts has one budget.
 - **The app ceiling** keeps one app from taking the whole server. Size it above the busiest
@@ -135,8 +139,8 @@ internet-facing installation.
 These are application-level fairness limits. They do not absorb a volumetric flood. Every
 request still reaches PHP and costs at least two cache reads before it can be refused. An
 over-limit request with no credential stops there. An over-limit request that carries a
-credential, even a made-up one, still costs route-model lookups and the full authentication
-check (the app, then the session, or up to four key lookups) before its 429, because a valid credential must still get
+credential, even a made-up one, still costs the full authentication check (the app, then the
+session, or up to four key lookups) before its 429, because a valid credential must still get
 through. An attacker who adds a junk header pays nothing extra, so put connection and
 request-rate limits at the edge (load balancer, CDN or nginx `limit_req`) for that. The
 realtime WebSocket server (Reverb) has its own per-connection limit, described in
