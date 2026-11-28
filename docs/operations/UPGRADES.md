@@ -74,6 +74,10 @@ above; `migrate` reports nothing to run. What changes is behaviour and configura
 
 Before deploying:
 
+- **Legacy ACL audit (required).** Run the audit below on the installation's database and
+  record the result. If it returns rows, have each app's owner review them and apply only
+  the remediation they approve, before or right after the upgrade. Do not upgrade an
+  installation whose audit has not been run.
 - **Settings.** Add `MOZIA_RATE_LIMIT_APP_REQUESTS` (6000),
   `MOZIA_RATE_LIMIT_UNAUTHENTICATED_REQUESTS` (60), `MOZIA_RATE_LIMIT_IPV6_PREFIX` (64) and
   `MOZIA_RECORDS_RELATION_REQUIRE_READABLE` (true) to `.env` if you keep it in step with
@@ -94,10 +98,98 @@ After deploying:
 - `php artisan config:cache` again if you cache configuration, then
   `php artisan queue:restart`. Realtime jobs queued by 1.1.0 still deliver; they are
   de-duplicated by content instead of by event id.
-- **Audit stored ACLs.** App-user records written before 1.1.1 may carry an ACL without a
-  reader and stay public to app users. Run the read-only query in
-  [ACL_PRINCIPAL_SEPARATION.md](ACL_PRINCIPAL_SEPARATION.md#finding-stored-records) and
-  review the rows with each app's owner. Nothing is changed automatically.
+- **Re-run the legacy ACL audit** if any app was written to between the audit and the
+  upgrade. Nothing is changed automatically.
+
+### Legacy ACL audit (required before upgrading)
+
+**What counts as affected.** A record that:
+- an **app user** created or updated (`created_by` is set);
+- is not deleted;
+- has an ACL that names **no reader**: no ACL, JSON `null`, `{}`, or no `read` key (for example
+  `write` or `field_access` only), or `read: null`.
+
+Core 1.1.0 and 1.1.1 both treat such a record as readable by every app user of the
+collection. Records written by keys or the dashboard without a `read` grant are public by
+design and are not part of this audit.
+
+**1. Count (read-only)** on PostgreSQL, per app and collection:
+
+```sql
+SELECT r.app_id, r.collection_id, count(*) AS public_by_omission
+FROM records r
+WHERE r.created_by IS NOT NULL
+  AND r.deleted_at IS NULL
+  AND COALESCE(jsonb_typeof(r.acl -> 'read'), 'null') = 'null'
+GROUP BY r.app_id, r.collection_id
+ORDER BY r.app_id, r.collection_id;
+```
+
+The detail query, one row per record, is in
+[ACL_PRINCIPAL_SEPARATION.md](ACL_PRINCIPAL_SEPARATION.md#finding-stored-records).
+
+**Zero rows:** nothing to do. Record the result and upgrade.
+
+**2. Decide with each app's owner.** The data alone cannot tell whether a record was meant to be
+public. Signals that it was:
+- the collection grants public-key read;
+- the content is a shared catalogue.
+
+Per-user content suggests the opposite. For each collection, the owner chooses one of:
+- **Keep it public on purpose.** Leave the row as it is, and note the decision. Changing it to
+  `read.public: true` keeps it public to app users, but also ends public-key and secret-key
+  reads of that row.
+- **Make it private to its creator.** Use one of the two options below.
+
+**3a. Remediate through the API** (preferred for small numbers). The record's creator, or the
+master key, sets an explicit ACL, for example
+`{"read": {"app_users": [<creator>]}, "write": {"app_users": [<creator>]}}`. This keeps record
+versions, cache invalidation and realtime events.
+
+**3b. Remediate in bulk with SQL.** Do this only after the owner approves the exact app and
+collection list.
+
+1. **Back up first.** Take a full backup (see [BACKUP_RESTORE.md](BACKUP_RESTORE.md)), then save
+   the rows to change:
+   ```sql
+   CREATE TABLE acl_audit_backup_111 AS
+   SELECT r.id, r.collection_id, r.app_id, r.acl, now() AS saved_at
+   FROM records r
+   WHERE r.created_by IS NOT NULL AND r.deleted_at IS NULL
+     AND COALESCE(jsonb_typeof(r.acl -> 'read'), 'null') = 'null'
+     AND r.app_id = :app_id AND r.collection_id IN (:approved_collection_ids);
+   ```
+2. **Dry run.** Compare `acl` with the proposed value. Nothing is written:
+   ```sql
+   SELECT r.id, r.collection_id, r.acl AS current_acl,
+          jsonb_set(CASE WHEN jsonb_typeof(r.acl) = 'object' THEN r.acl ELSE '{}'::jsonb END,
+                    '{read}', jsonb_build_object('app_users', jsonb_build_array(r.created_by))) AS proposed_acl
+   FROM records r
+   JOIN acl_audit_backup_111 b ON b.id = r.id AND b.collection_id = r.collection_id;
+   ```
+3. **Apply**, in one transaction:
+   ```sql
+   UPDATE records r
+   SET acl = jsonb_set(CASE WHEN jsonb_typeof(r.acl) = 'object' THEN r.acl ELSE '{}'::jsonb END,
+                       '{read}', jsonb_build_object('app_users', jsonb_build_array(r.created_by)))
+   FROM acl_audit_backup_111 b
+   WHERE b.id = r.id AND b.collection_id = r.collection_id
+     AND COALESCE(jsonb_typeof(r.acl -> 'read'), 'null') = 'null';
+   ```
+   **Idempotent:** a row that already has a `read` grant is never changed, so running it again
+   changes nothing. `write` and `field_access` are kept.
+4. **After applying:**
+   - Run `php artisan cache:clear`, so cached query results do not serve the old ACL. This
+     also resets rate-limit counters.
+   - Direct SQL bypasses record versions and realtime events. Clients see the change on
+     their next query.
+5. **Roll back** if needed:
+   ```sql
+   UPDATE records r SET acl = b.acl
+   FROM acl_audit_backup_111 b
+   WHERE b.id = r.id AND b.collection_id = r.collection_id;
+   ```
+   Keep `acl_audit_backup_111` until the owner signs off, then drop it.
 
 Rolling back to 1.1.0 needs no database step: no schema changed. Let the realtime queue
 drain first, since its jobs were queued by 1.1.1 code. Rate-limit buckets and realtime

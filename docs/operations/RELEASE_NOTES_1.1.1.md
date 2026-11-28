@@ -1,12 +1,35 @@
-# Mozia Core 1.1.1 release notes (draft)
+# Mozia Core 1.1.1 release notes
 
-**Status: draft.** This describes the combination of PRs #30 (F4), #31 (F5), #32 (N3),
-#34 (F6), #35 (N1, N4) and #36 (#26). Nothing here is released until those PRs are merged
-and qualified. Several linked documents arrive with those PRs.
+1.1.1 combines PRs #30 (F4), #31 (F5), #32 (N3), #34 (F6), #35 (N1, N4), #36 (#26) and #38.
+It was qualified on CircleCI:
+- the backend suite on PHP 8.2 and 8.4 with PostgreSQL 16;
+- the extended release gates: installation, upgrade, backup and restore, queue, realtime, Docker
+  and end-to-end;
+- the Mozia Examples security suite.
+
+**Upgrading an existing installation requires a legacy ACL audit first:** see
+[Required before upgrading](#required-before-upgrading-legacy-acl-audit) below.
 
 1.1.1 is a security and correctness release. It has **no database migrations** and no
 dependency changes. Some API answers change on purpose; each change is listed below with
 how to keep the old behaviour, where that is possible.
+
+## Required before upgrading: legacy ACL audit
+
+F4 changes what app users may **write**. It does not change records that are already stored.
+
+**Which rows are affected:** rows an app user created or updated before 1.1.1 whose ACL names no
+reader. That means no ACL, a JSON `null` ACL, `{}`, only `write` or `field_access`, or `read: null`.
+Such rows **stay readable by every app user** of the collection, and by public keys where the
+collection allows public reads.
+
+**Before upgrading an existing installation:**
+1. Run the read-only audit in [UPGRADES.md](UPGRADES.md#legacy-acl-audit-required-before-upgrading).
+2. If it finds rows, review them with each app's owner, and remediate only what the owner approves.
+
+Core never changes stored ACLs automatically, and records that are meant to be public stay
+public. A fresh 1.1.1 installation, or an installation whose audit returns no rows, needs
+nothing further. Record the audit result with the upgrade.
 
 ## Security fixes
 
@@ -88,9 +111,6 @@ with the app's public key. A public key now sees no field that any entry hides f
 anyone, on show, list, search, `?include=` and realtime, and `?where=`/`?order=` on such a
 field are refused as for any other hidden field. Secret keys and the master key still see
 every field. Details: [FIELD_CONFIDENTIALITY.md](FIELD_CONFIDENTIALITY.md).
-
-_Draft note: written against #35 at 0f6f9a0 (N4 commits 56df89b, badfc45, a5746da,
-0f6f9a0) and #30 at 6e8894e. Re-check if either changes before merge._
 
 ### N3: realtime no longer drops a second write in the same second (#32)
 
@@ -202,7 +222,7 @@ If you run `php artisan config:cache`, run it again after changing any of these.
 Applies to `@mozia/js` 0.3.0, `@mozia/react-native` 0.2.0, and the Flutter, iOS and
 Android SDKs 1.0.0. This release includes no SDK change. Each change reaches a client as
 a status code and error body that already exist in 1.1.0 (the per-PR documents record
-which SDK paths surface them; they were not re-verified against each SDK for this draft):
+which SDK paths surface them; they were not re-verified against each SDK for this release):
 
 - `422 VALIDATION_ERROR` with `errors["data.<field>"]` for blank required fields (#26) and
   for relations to unreadable records (F6); `errors.acl` or `errors["acl.read"]` for an
