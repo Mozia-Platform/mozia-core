@@ -9,8 +9,28 @@ class UpdateRecordRequest extends FormRequest
 {
     use NormalizesRecordAcl;
 
+    /**
+     * F6: authorize before the body is validated. rules() runs before the controller, so
+     * an app user who may not write the record got 422 for an invalid body on an existing
+     * id and 404 on a missing one -- an existence oracle. They now get the controller's
+     * 404 first, whatever the body; callers who may write keep the 422s.
+     *
+     * Names are fully qualified so this method stays independent of the imports block.
+     */
     public function authorize(): bool
     {
+        $app = $this->route('app');
+        $collection = $this->route('collection');
+        $record = $this->route('record');
+
+        if ($app instanceof \Modules\Apps\app\Models\App
+            && $collection instanceof \Modules\Collections\app\Models\Collection
+            && $record instanceof \Modules\Records\app\Models\Record) {
+            app(\Modules\Records\app\Support\RecordWriteAuthorizer::class)
+                ->authorizeUpdate($app, $collection, $record);
+        }
+
+        // Anything else is refused by the controller, which asks the same question.
         return true;
     }
 
