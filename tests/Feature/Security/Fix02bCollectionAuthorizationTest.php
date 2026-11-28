@@ -904,7 +904,7 @@ test('a falsy string permission is stored as false and grants nothing', function
         ->assertNotFound();
 });
 
-test('search withholds the total rather than counting hidden records when the match set is large', function (): void {
+test('search counts only readable matches, even when the match set is large', function (): void {
     config(['mozia.search.max_exact_total' => 2]);
 
     $app = App::factory()->create();
@@ -921,9 +921,11 @@ test('search withholds the total rather than counting hidden records when the ma
         ]);
     }
 
-    // Above the bound the honest answer is "unknown", never the pre-ACL count of 3.
+    // Never the pre-ACL count of 3. A1: the record ACL is now part of the query, so the
+    // count is exact whatever the size of the raw match set; the bound applies only to
+    // records whose matches need a hidden-field re-check (SearchAuthorizationTest).
     $this->getJson("/api/apps/{$app->id}/search?q=NEEDLE", fix02bSession($app, $user))
         ->assertOk()
         ->assertJsonPath('data', [])
-        ->assertJsonPath('meta.total', null);
+        ->assertJsonPath('meta.total', 0);
 });

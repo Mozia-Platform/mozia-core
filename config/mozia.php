@@ -74,6 +74,13 @@ return [
         ],
     ],
 
+    /*
+     * A1: how many records carrying `acl.field_access.hidden_fields` a search re-checks in
+     * PHP for a caller who may have fields hidden (app users, public keys, dashboard
+     * members), counted over the records that caller may read in the searched collections
+     * and never over the term's matches. Above it those records are left out of that
+     * caller's search and `meta.total` is omitted. Master and secret keys are not bounded.
+     */
     'search' => [
         'max_exact_total' => env('MOZIA_SEARCH_MAX_EXACT_TOTAL', 1000),
     ],

@@ -126,8 +126,11 @@ All fixed, and all worth knowing about if you have built on them:
   collection gate and the record ACL. It previously returned every matching record to anyone who
   could call it, including holders of a public app key — that was an ACL bypass independent of
   collections, and it is closed. `meta.total` now counts the records *you* may see rather than
-  everything that matched; above `mozia.search.max_exact_total` (1000) matches it reports `null`
-  instead, because counting exactly would mean scanning the whole match set.
+  everything that matched. Since 1.1.2 the record ACL is applied in the query before paging, so
+  pages are full and positions depend only on records you may read; `meta.total` is omitted only
+  when more than `mozia.search.max_exact_total` (1000) of the records you may read carry
+  `field_access.hidden_fields` (see [FIELD_CONFIDENTIALITY](operations/FIELD_CONFIDENTIALITY.md)).
+  `%` and `_` in the term are literal characters, not wildcards.
 - **Relation includes** (`?include=field`) skip a target collection the app user may not read, so
   a relation field pointing at a server-only collection no longer pulls its rows in.
 - **Realtime** subscribes by collection *name*, not id, so it needed the gate most of all: an app

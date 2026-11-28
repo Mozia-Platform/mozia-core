@@ -232,9 +232,19 @@ key principal against the raw `data`. A public key searching for a guessed value
 hidden field got the record back as a hit — body redacted — and the hit, and `total`,
 confirmed the value. Every principal but the master key is now re-checked against
 `getFilteredDataForPrincipal()`; a secret key gets its data back unchanged, so nothing
-changes for it. `total` is counted from the same re-checked set (`visibleTotal()`), or
-reported as unknown (omitted) when the raw match set exceeds
-`mozia.search.max_exact_total` — never the SQL prefilter count, except for the master key.
+changes for it.
+
+**Search paging (A1, 1.1.2).** The re-check used to run on the page after it was cut from
+the raw match set, so a record whose only match was hidden still took a slot: the page came
+back short, and an empty `limit=1` page confirmed a guessed hidden value. The record ACL is
+now part of the SQL query (`RecordReadScope`, as on the records listing), and readable
+records that carry `field_access.hidden_fields` are re-checked *before* the count and the
+page; the ones whose only match is hidden are excluded by id. Page contents, positions and
+`total` are therefore computed over the matches the caller can see. The re-check is
+bounded by `mozia.search.max_exact_total` (1000), counted over the readable records carrying
+`hidden_fields` in the searched collections — without the term, so the bound itself says
+nothing about any value. Above it, those records are left out of that caller's search and
+`total` is omitted. Master and secret keys see every field and are not bounded.
 
 **Compatibility.** A client authenticated with only a public key no longer receives
 fields that any `hidden_fields` entry names, and its `?where=` / `?order=` on such a field
