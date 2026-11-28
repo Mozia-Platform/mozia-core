@@ -2,6 +2,7 @@
 
 namespace App\Support\Schema;
 
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Modules\Apps\app\Models\AppUser;
 use Modules\Collections\app\Models\Collection;
@@ -29,7 +30,10 @@ class RecordSchemaValidator
         $strict = $schema['strict'] ?? false;
 
         foreach ($fields as $name => $field) {
-            if (($field['required'] ?? false) && ! array_key_exists($name, $data)) {
+            // Present is not enough: a required field also needs a value. Without the
+            // blank check, null, "" and "   " were stored as null (issue #26).
+            if (($field['required'] ?? false)
+                && (! array_key_exists($name, $data) || $this->isBlankValue($data[$name]))) {
                 $errors["data.{$name}"][] = "The {$name} field is required.";
 
                 continue;
@@ -63,7 +67,9 @@ class RecordSchemaValidator
 
     /**
      * Validate record data against a collection schema on update.
-     * Only validates fields present in the update payload.
+     * Only validates fields present in the update payload: an update merges into the
+     * stored data (PUT and PATCH alike), so an omitted required field keeps its value,
+     * but a required field that is sent may not be blanked.
      *
      * @param  array<string, mixed>  $data
      *
@@ -83,6 +89,12 @@ class RecordSchemaValidator
 
         foreach ($data as $key => $value) {
             if (isset($fields[$key])) {
+                if (($fields[$key]['required'] ?? false) && $this->isBlankValue($value)) {
+                    $errors["data.{$key}"][] = "The {$key} field is required.";
+
+                    continue;
+                }
+
                 $typeError = $this->checkType($key, $value, $fields[$key]['type']);
                 if ($typeError) {
                     $errors["data.{$key}"][] = $typeError;
@@ -100,6 +112,26 @@ class RecordSchemaValidator
         if (! empty($errors)) {
             throw ValidationException::withMessages($errors);
         }
+    }
+
+    /**
+     * Whether a value counts as "no value" for a required field: null, or a string that
+     * is empty after trimming. Request input reaches here already trimmed and with ""
+     * turned into null by Laravel's global TrimStrings / ConvertEmptyStringsToNull, so
+     * the string branch is a guard for input that was not normalised. It trims the way
+     * TrimStrings does, so both agree on what blank means.
+     *
+     * Falsy values are values: 0, 0.0, "0", false and [] are not blank. Whether a value
+     * fits the field's type (an empty JSON object decodes to [] and is not an `object`)
+     * is checkType()'s question, not this one.
+     */
+    protected function isBlankValue(mixed $value): bool
+    {
+        if ($value === null) {
+            return true;
+        }
+
+        return is_string($value) && Str::trim($value) === '';
     }
 
     /**
