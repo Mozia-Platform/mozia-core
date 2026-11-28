@@ -66,6 +66,43 @@ partition; existing collections stay in `records_default` and keep working, and
 `mozia:deployment-check` reports them as `WARN` (see [PARTITIONS.md](PARTITIONS.md)). No
 partition maintenance is needed for an upgrade.
 
+## Upgrading to 1.1.1
+
+From 1.1.0, 1.1.1 adds **no migrations** and changes no dependencies. Follow the procedure
+above; `migrate` reports nothing to run. What changes is behaviour and configuration
+(full list: [RELEASE_NOTES_1.1.1.md](RELEASE_NOTES_1.1.1.md)).
+
+Before deploying:
+
+- **Settings.** Add `MOZIA_RATE_LIMIT_APP_REQUESTS` (6000),
+  `MOZIA_RATE_LIMIT_UNAUTHENTICATED_REQUESTS` (60), `MOZIA_RATE_LIMIT_IPV6_PREFIX` (64) and
+  `MOZIA_RECORDS_RELATION_REQUIRE_READABLE` (true) to `.env` if you keep it in step with
+  `.env.example`. Unset, each takes that default.
+- **`MOZIA_RATE_LIMIT_SDK_REQUESTS` now counts per user or key**, not per app. If you
+  raised it to give a whole app room, lower it towards a per-user figure and put the
+  app-wide figure in `MOZIA_RATE_LIMIT_APP_REQUESTS` ([RATE_LIMITS.md](RATE_LIMITS.md)).
+- **Behind a load balancer or CDN, set `TRUSTED_PROXIES`.** Failed-authentication and
+  public-key limits are keyed by client address; without it, all those callers share the
+  proxy's bucket.
+- **`MOZIA_REALTIME_EVENT_DEDUP_TTL` now defaults to 300 seconds** (was 5). If you set it
+  explicitly, keep it above the realtime queue's `retry_after` plus 30 seconds.
+- **Cache store.** Rate-limit counters and realtime delivery claims use `CACHE_STORE`.
+  Use Redis on internet-facing or multi-host installations.
+
+After deploying:
+
+- `php artisan config:cache` again if you cache configuration, then
+  `php artisan queue:restart`. Realtime jobs queued by 1.1.0 still deliver; they are
+  de-duplicated by content instead of by event id.
+- **Audit stored ACLs.** App-user records written before 1.1.1 may carry an ACL without a
+  reader and stay public to app users. Run the read-only query in
+  [ACL_PRINCIPAL_SEPARATION.md](ACL_PRINCIPAL_SEPARATION.md#finding-stored-records) and
+  review the rows with each app's owner. Nothing is changed automatically.
+
+Rolling back to 1.1.0 needs no database step: no schema changed. Let the realtime queue
+drain first, since its jobs were queued by 1.1.1 code. Rate-limit buckets and realtime
+claims are cache entries and start empty either way.
+
 ## Restoring an older backup into newer code
 
 `mozia:restore` accepts a backup whose schema is older than the code. It reports how many
