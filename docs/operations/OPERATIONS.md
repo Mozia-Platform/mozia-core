@@ -113,3 +113,8 @@ caveats. Copy verified backups off the host, encrypted. Alert on any non-zero ex
 3. `php artisan queue:restart`.
 4. `php artisan mozia:deployment-check`. Investigate every `critical`, and read every
    `warning`.
+
+Record write answers that app developers may ask about after an upgrade: required-field
+validation is in [SCHEMA_VALIDATION.md](SCHEMA_VALIDATION.md); the `404`s and relation
+errors that keep record ids private, and the `MOZIA_RECORDS_RELATION_REQUIRE_READABLE`
+override, are in [IDENTIFIER_DISCLOSURE.md](IDENTIFIER_DISCLOSURE.md).
