@@ -133,10 +133,10 @@ test('resend verification returns success for unverified user', function () {
 
     $response->assertOk()
         ->assertJsonPath('success', true)
-        ->assertJsonPath('message', 'Verification link has been sent.');
+        ->assertJsonPath('message', 'If an unverified account with that email exists, a verification link has been sent.');
 });
 
-test('resend verification returns already verified for verified user', function () {
+test('resend verification answers a verified user like any other address', function () {
     $app = App::factory()->create();
     AppUser::factory()->create([
         'app_id' => $app->id,
@@ -148,7 +148,7 @@ test('resend verification returns already verified for verified user', function 
     ]);
 
     $response->assertOk()
-        ->assertJsonPath('message', 'Email is already verified.');
+        ->assertJsonPath('message', 'If an unverified account with that email exists, a verification link has been sent.');
 });
 
 // ═══════════════════════════════════════════════════════════
