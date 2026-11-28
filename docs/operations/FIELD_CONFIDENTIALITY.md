@@ -142,3 +142,48 @@ reader of the whole roster's contact details.
 app-user roster, email addresses included, to any member of the app. There is no
 `app_users.read` capability in `App\Enums\Permission` to gate them with, so closing them is
 a permission-model decision rather than a fix.
+
+## Record metadata and public keys (N1)
+
+A record response can carry three pieces of management metadata next to `data`:
+
+- `created_by` — the creating app user's id
+- `acl` — the record ACL, whose grants and `field_access` map name other app users and
+  the fields withheld from them
+- `is_owner` — whether the calling app user created the record
+
+`RecordResource` decided who sees the first two in `aclIsVisibleTo()`, and every
+principal that was neither an app user nor a dashboard user fell through to "yes". A
+**public client key** (`javascript_key`, `client_key`, `dotnet_key`) is neither. It ships
+inside the client, so it identifies an app, not a caller: anyone who extracts it from a
+bundle read the owner's app-user id and the full ACL of every record the key could read.
+
+Public keys now receive none of the three. Who sees what:
+
+| Principal | `created_by` + `acl` | `is_owner` |
+|---|---|---|
+| App user who created the record | yes | `true` |
+| Any other app user | no | `false` |
+| Public key (`javascript_key`, `client_key`, `dotnet_key`) | **no** (was yes) | no |
+| Secret key (`rest_api_key`, and `admin` / `read` / `write` API keys) | yes | no |
+| Master key | yes | no |
+| Dashboard member, on the page or over the API | only where `RecordPolicy::update` passes (DATA-02) | no |
+
+`is_owner` stays an app-user field. A key never owns a record — a key write leaves
+`created_by` null, and a public key cannot write at all — so `false` would tell a public
+key nothing, and it keeps the response shape the same for every key principal.
+
+The rule lives in one place, so every surface that serializes through `RecordResource`
+follows it: `GET` of one record, the listing and its query forms, and `GET /search`.
+Records reached through `?include=` never carried `created_by` or `acl` for anyone, and
+realtime events carry `id`, `data` and timestamps only; neither changed.
+
+What did **not** change: which records a public key may read. Readability is decided by
+the collection gate and the record ACL before anything is serialized; N1 only removes
+fields from records the key could already read.
+
+**Compatibility.** A client that reads `created_by` or `acl` while authenticated with only
+a public key now finds them absent. `MoziaRecord.acl`, `created_by` and `is_owner` are
+already optional in `@mozia/js`, and the SDK documents them as returned only to principals
+that may change the ACL. A client that needs ownership signs the user in and reads
+`is_owner`; a server that needs the ACL uses a secret key.
