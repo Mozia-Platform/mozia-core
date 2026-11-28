@@ -219,18 +219,22 @@ further.
 | `?include=` — a hidden field of the related record | returned | withheld (the related record's own ACL) |
 | Realtime payload | hidden field delivered | withheld |
 | Realtime subscription whose query reads a hidden field | delivered | withheld per record |
+| `GET /search?q=` matching only a hidden field | a hit, and counted in `total` | **not a match**; `total` agrees |
 
 Unchanged: which records a public key may read (collection gate and record ACL), and
 everything master keys, secret keys (`rest_api_key`, `admin` / `read` / `write` API keys),
 app users and dashboard members receive. Public keys cannot write, so `readonly_fields`
 does not arise for them.
 
-**Not closed by N4: search membership.** `Plugins\Search\SearchService::termIsVisibleIn()`
-re-checks a match against the *filtered* data for app users and dashboard members, but
-for any key principal it matches against the raw `data`. A public key searching for a
-guessed value of a hidden field still gets the record back as a hit — body redacted —
-and the hit, and `total`, confirm the value. Closing it is a one-line change in the
-search plugin (filter for every principal but the master key).
+**Search membership.** `Plugins\Search\SearchService::termIsVisibleIn()` re-checked a
+match against the *filtered* data for app users and dashboard members, but matched any
+key principal against the raw `data`. A public key searching for a guessed value of a
+hidden field got the record back as a hit — body redacted — and the hit, and `total`,
+confirmed the value. Every principal but the master key is now re-checked against
+`getFilteredDataForPrincipal()`; a secret key gets its data back unchanged, so nothing
+changes for it. `total` is counted from the same re-checked set (`visibleTotal()`), or
+reported as unknown (omitted) when the raw match set exceeds
+`mozia.search.max_exact_total` — never the SQL prefilter count, except for the master key.
 
 **Compatibility.** A client authenticated with only a public key no longer receives
 fields that any `hidden_fields` entry names, and its `?where=` / `?order=` on such a field

@@ -161,11 +161,56 @@ test('a public key searching does not receive a hidden field', function (AppKeyT
 
     $response = $this->getJson("/api/apps/{$app->id}/search?q=N4-TITLE", n4Key($app, $type))
         ->assertOk()
+        ->assertJsonCount(1, 'data')
         ->assertJsonPath('data.0.id', $record->id)
-        ->assertJsonMissingPath('data.0.data.salary');
+        ->assertJsonPath('data.0.data.title', 'N4-TITLE')
+        ->assertJsonMissingPath('data.0.data.salary')
+        ->assertJsonPath('meta.total', 1);
 
     n4AssertNoSecret($response);
 })->with('n4 public key types');
+
+test('a public key searching for a value only a hidden field holds gets no hit and no count', function (AppKeyType $type): void {
+    ['app' => $app] = n4Fixture();
+
+    // The SQL prefilter matches the raw `data`, hidden fields included. Membership of the
+    // page, or a non-zero `total`, would confirm the guessed value on its own.
+    $response = $this->getJson("/api/apps/{$app->id}/search?q=".N4_SECRET, n4Key($app, $type))
+        ->assertOk()
+        ->assertJsonCount(0, 'data')
+        ->assertJsonPath('meta.total', 0);
+
+    n4AssertNoSecret($response);
+})->with('n4 public key types');
+
+test('a secret key searching for the hidden value still finds the record', function (AppKeyType $type): void {
+    ['app' => $app, 'record' => $record] = n4Fixture();
+
+    $this->getJson("/api/apps/{$app->id}/search?q=".N4_SECRET, n4Key($app, $type))
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.id', $record->id)
+        ->assertJsonPath('data.0.data.salary', N4_SECRET)
+        ->assertJsonPath('meta.total', 1);
+})->with('n4 server key types');
+
+test('searching for the hidden value finds it for an app user who may see it and not for the one it is hidden from', function (): void {
+    ['app' => $app, 'ann' => $ann, 'bob' => $bob, 'record' => $record] = n4Fixture();
+
+    $this->getJson("/api/apps/{$app->id}/search?q=".N4_SECRET, n4Session($app, $bob))
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.id', $record->id)
+        ->assertJsonPath('data.0.data.salary', N4_SECRET)
+        ->assertJsonPath('meta.total', 1);
+
+    n4AssertNoSecret(
+        $this->getJson("/api/apps/{$app->id}/search?q=".N4_SECRET, n4Session($app, $ann))
+            ->assertOk()
+            ->assertJsonCount(0, 'data')
+            ->assertJsonPath('meta.total', 0),
+    );
+});
 
 test('every hidden_fields space withholds the field from a public key', function (string $space): void {
     ['app' => $app, 'collection' => $collection, 'record' => $record] = n4Fixture($space);
