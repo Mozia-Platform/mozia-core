@@ -43,8 +43,19 @@ function rqvFixture(array $appUserPermissions = []): array
 {
     $app = App::factory()->create();
 
-    $targets = Collection::factory()->create(['app_id' => $app->id, 'name' => 'rqv_targets']);
-    $target = Record::factory()->create(['app_id' => $app->id, 'collection_id' => $targets->id]);
+    // The relation target is readable by app users -- collection `read` gate and an
+    // explicitly public record ACL -- so these tests are about required values only. An
+    // unreadable target answers as missing for an app user (F6), which is not under test.
+    $targets = Collection::factory()->create([
+        'app_id' => $app->id,
+        'name' => 'rqv_targets',
+        'app_user_permissions' => ['read' => true],
+    ]);
+    $target = Record::factory()->create([
+        'app_id' => $app->id,
+        'collection_id' => $targets->id,
+        'acl' => ['read' => ['public' => true]],
+    ]);
 
     $collection = Collection::factory()->create([
         'app_id' => $app->id,
