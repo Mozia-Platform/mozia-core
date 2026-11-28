@@ -20,6 +20,8 @@ use Modules\Records\app\Http\Requests\UpdateRecordRequest;
 use Modules\Records\app\Models\Record;
 use Modules\Records\app\Services\RecordAuthorizationService;
 use Modules\Records\app\Services\RecordService;
+use Modules\Records\app\Support\RecordWriteAuthorizer;
+use Modules\Records\app\Support\RelationAccessGuard;
 use Modules\Records\app\Transformers\RecordResource;
 
 class RecordController extends Controller
@@ -32,6 +34,8 @@ class RecordController extends Controller
         protected RecordQueryParser $queryParser,
         protected RecordAuthorizationService $recordAuthorization,
         protected FieldVisibility $fieldVisibility,
+        protected RecordWriteAuthorizer $writeAuthorizer,
+        protected RelationAccessGuard $relationGuard,
     ) {}
 
     /**
@@ -200,17 +204,16 @@ class RecordController extends Controller
      */
     public function store(StoreRecordRequest $request, App $app, Collection $collection): JsonResponse
     {
-        $appUser = $this->authorizeRecordAction(
-            fn (PrincipalDTO $principal): bool => $this->recordAuthorization->canCreate($principal, $app, $collection),
-            'create',
-            [Record::class, $app],
-            404,
-        );
+        $appUser = $this->writeAuthorizer->authorizeCreate($app, $collection);
+        $input = $request->validated();
+
+        // F6: a relation to a record this app user cannot read is refused as missing.
+        $this->relationGuard->guardCreate($input['data'], $app, $collection, $appUser);
 
         $record = $this->recordService->create(
             $app,
             $collection,
-            $request->validated(),
+            $input,
             principal: $appUser,
         );
 
@@ -259,18 +262,21 @@ class RecordController extends Controller
      */
     public function update(UpdateRecordRequest $request, App $app, Collection $collection, Record $record): JsonResponse
     {
-        $appUser = $this->authorizeRecordAction(
-            fn (PrincipalDTO $principal): bool => $this->recordAuthorization->canUpdate($principal, $app, $collection, $record),
-            'update',
-            $record,
-            404,
-        );
+        // UpdateRecordRequest::authorize() already asked this, before the body was
+        // validated (F6). Asked again here for the principal it returns, and so that this
+        // action never depends on which request class resolved it.
+        $appUser = $this->writeAuthorizer->authorizeUpdate($app, $collection, $record);
 
         $input = $request->validated();
 
         if ($appUser && array_key_exists('acl', $input)
             && ! $this->recordAuthorization->canChangeAcl($appUser, $app, $collection, $record)) {
             throw new AuthorizationException('Only the record owner can change its ACL.');
+        }
+
+        // F6: a relation to a record this app user cannot read is refused as missing.
+        if (isset($input['data']) && is_array($input['data'])) {
+            $this->relationGuard->guardUpdate($input['data'], $app, $collection, $appUser);
         }
 
         $record = $this->recordService->update(
@@ -292,12 +298,7 @@ class RecordController extends Controller
      */
     public function destroy(App $app, Collection $collection, Record $record): JsonResponse
     {
-        $this->authorizeRecordAction(
-            fn (PrincipalDTO $principal): bool => $this->recordAuthorization->canDelete($principal, $app, $collection, $record),
-            'delete',
-            $record,
-            404,
-        );
+        $this->writeAuthorizer->authorizeDelete($app, $collection, $record);
 
         $this->recordService->delete($record);
 

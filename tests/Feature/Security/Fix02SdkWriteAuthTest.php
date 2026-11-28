@@ -94,7 +94,7 @@ test('a public app key cannot update a record', function (AppKeyType $type): voi
 
     $this->putJson(fix02RecordsUrl($app, $collection, $record), ['data' => ['title' => 'tampered']], [
         'X-Mozia-App-Key' => $key->rawKey,
-    ])->assertForbidden();
+    ])->assertNotFound(); // F6 (deliberate contract change): a public key refused a write on a record it cannot read gets 404, closing the 403-vs-404 existence oracle.
 
     expect($record->fresh()->data['title'])->toBe('original');
 })->with('public key types');
@@ -106,7 +106,7 @@ test('a public app key cannot delete a record', function (AppKeyType $type): voi
 
     $this->deleteJson(fix02RecordsUrl($app, $collection, $record), [], [
         'X-Mozia-App-Key' => $key->rawKey,
-    ])->assertForbidden();
+    ])->assertNotFound(); // F6 (deliberate contract change): a public key refused a write on a record it cannot read gets 404, closing the 403-vs-404 existence oracle.
 
     expect(Record::query()->whereKey($record->id)->exists())->toBeTrue();
 })->with('public key types');
