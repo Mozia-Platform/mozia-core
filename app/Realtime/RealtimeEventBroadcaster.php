@@ -45,11 +45,15 @@ class RealtimeEventBroadcaster
             $event instanceof RecordDeleted => 'record.deleted',
         };
 
+        // created_by travels with the snapshot because the creator is admitted by it, not
+        // by the ACL (Record::canPrincipalRead): without it the job judged a record the
+        // creator can read over REST as unreadable to that creator.
         $snapshot = [
             'id' => $record->id,
             'collection_id' => $record->collection_id,
             'data' => $record->data ?? [],
             'acl' => $record->acl ?? [],
+            'created_by' => $record->created_by,
             'created_at' => $record->created_at?->toISOString(),
             'updated_at' => $record->updated_at?->toISOString(),
         ];
@@ -62,7 +66,13 @@ class RealtimeEventBroadcaster
         // is none, never when it rolls back -- so a write that did not happen is never
         // announced. The try sits inside the callback: a queue that refuses the job at
         // commit time must not turn a committed write into an error either.
-        DB::afterCommit(function () use ($app, $record, $eventType, $snapshot, $previousRecordSnapshot): void {
+        // N3: the event's own identity, not the record's timestamp, names this write for
+        // de-duplication. updated_at has whole-second precision, so two writes in one
+        // second shared a key and the second was dropped -- with it any record.removed it
+        // owed a subscriber it had just shut out.
+        $eventId = $event->eventId;
+
+        DB::afterCommit(function () use ($app, $record, $eventType, $snapshot, $previousRecordSnapshot, $eventId): void {
             try {
                 BroadcastRealtimeEventJob::dispatch(
                     $app->id,
@@ -70,6 +80,7 @@ class RealtimeEventBroadcaster
                     $eventType,
                     $snapshot,
                     $previousRecordSnapshot,
+                    $eventId,
                 );
             } catch (Throwable $exception) {
                 Log::warning('Realtime event not queued; the record write is unaffected.', [

@@ -33,8 +33,9 @@ class BroadcastRealtimeEventJob implements ShouldQueue
     public array $backoff = [5, 10, 15];
 
     /**
-     * @param  array{id: int, collection_id: int, data: array, acl: array|null, created_at: string|null, updated_at: string|null}  $recordSnapshot
-     * @param  array{id: int, collection_id: int, data: array, acl: array|null, created_at: string|null, updated_at: string|null}|null  $previousRecordSnapshot
+     * @param  array{id: int, collection_id: int, data: array, acl: array|null, created_by?: int|null, created_at: string|null, updated_at: string|null}  $recordSnapshot
+     * @param  array{id: int, collection_id: int, data: array, acl: array|null, created_by?: int|null, created_at: string|null, updated_at: string|null}|null  $previousRecordSnapshot
+     * @param  string|null  $eventId  the domain event's identity (N3); null for a job queued without one
      */
     public function __construct(
         public readonly int $appId,
@@ -42,6 +43,7 @@ class BroadcastRealtimeEventJob implements ShouldQueue
         public readonly string $eventType,
         public readonly array $recordSnapshot,
         public readonly ?array $previousRecordSnapshot = null,
+        public readonly ?string $eventId = null,
     ) {
         $this->connection = config('queue.realtime_connection', 'redis');
         $this->queue = config('queue.realtime_queue', 'realtime');
@@ -56,10 +58,57 @@ class BroadcastRealtimeEventJob implements ShouldQueue
         $subscriptions = $subscriptionManager->findForCollection($this->appId, $this->collectionId);
         $app = App::find($this->appId);
 
-        if ($subscriptions === [] || $app === null || $this->isDuplicate($this->eventId())) {
+        if ($subscriptions === [] || $app === null) {
             return;
         }
 
+        // N3: one delivery per event. A second job for the same event -- the event raised
+        // twice, the broadcaster registered twice, the queue handing the job out again --
+        // finds the claim taken and sends nothing.
+        $claim = $this->deliveryClaimKey();
+        if (! $this->claimDelivery($claim)) {
+            return;
+        }
+
+        $sent = 0;
+
+        try {
+            $this->fanOut($subscriptions, $app, $subscriptionManager, $queryMatcher, $principalResolver, $metricsService, $sent);
+        } catch (\Throwable $exception) {
+            if ($sent === 0) {
+                // Nobody has this event yet: give the claim back, so the queue's retry
+                // delivers it instead of finding it already claimed.
+                Cache::forget($claim);
+
+                throw $exception;
+            }
+
+            // Some subscribers already have it. A retry would send it to them again, so the
+            // rest are skipped -- the same trade as a transport outage (REL-09B): realtime
+            // is at most once, and a client resynchronises with a query when it reconnects.
+            Log::warning('Realtime fan-out interrupted; event dropped for the remaining recipients.', [
+                'app_id' => $this->appId,
+                'collection_id' => $this->collectionId,
+                'event' => $this->eventType,
+                'sent' => $sent,
+                'exception' => $exception::class,
+            ]);
+        }
+    }
+
+    /**
+     * @param  array<int, RealtimeSubscription>  $subscriptions
+     * @param  int  $sent  incremented for every recipient a send was attempted for
+     */
+    protected function fanOut(
+        array $subscriptions,
+        App $app,
+        RealtimeSubscriptionManager $subscriptionManager,
+        RealtimeQueryMatcher $queryMatcher,
+        RealtimePrincipalResolver $principalResolver,
+        RealtimeMetricsService $metricsService,
+        int &$sent,
+    ): void {
         // Re-read at emission, not just at subscribe: a collection closed to app users
         // after a subscription was opened must stop delivering to it.
         $collection = Collection::query()
@@ -73,6 +122,7 @@ class BroadcastRealtimeEventJob implements ShouldQueue
         $previousRecord = $this->previousRecordSnapshot === null
             ? null
             : $this->recordFromSnapshot($this->previousRecordSnapshot);
+        $storedRecord = $this->storedRecord();
 
         $remaining = count($subscriptions);
 
@@ -94,11 +144,14 @@ class BroadcastRealtimeEventJob implements ShouldQueue
                 $queryMatcher,
                 $openToAppUsers,
                 $openToPublicKeys,
+                $storedRecord,
             );
 
             if ($payload === null) {
                 continue;
             }
+
+            $sent++;
 
             if (! $this->broadcast($subscription, $payload, $metricsService)) {
                 // REL-09B: the transport is not answering. Each further recipient would wait
@@ -129,8 +182,15 @@ class BroadcastRealtimeEventJob implements ShouldQueue
         RealtimeQueryMatcher $queryMatcher,
         bool $openToAppUsers = false,
         bool $openToPublicKeys = false,
+        ?Record $storedRecord = null,
     ): ?array {
-        $currentVisible = $this->isVisible($subscription, $principal, $app, $currentRecord, $queryMatcher, $openToAppUsers, $openToPublicKeys);
+        // N3: the write is announced only to a recipient who may see it both as written and
+        // as the record stands now. A job that runs after a later write -- or ahead of an
+        // earlier one, with several workers -- must not hand a member that later write shut
+        // out the content it can no longer read; such a member gets record.removed instead,
+        // perhaps once per queued update. A repeated removal is harmless; a lost one is not.
+        $currentVisible = $this->isVisible($subscription, $principal, $app, $currentRecord, $queryMatcher, $openToAppUsers, $openToPublicKeys)
+            && ($storedRecord === null || $this->isVisible($subscription, $principal, $app, $storedRecord, $queryMatcher, $openToAppUsers, $openToPublicKeys));
         $previousVisible = $previousRecord !== null
             ? $this->isVisible($subscription, $principal, $app, $previousRecord, $queryMatcher, $openToAppUsers, $openToPublicKeys)
             : $currentVisible;
@@ -141,21 +201,21 @@ class BroadcastRealtimeEventJob implements ShouldQueue
             }
 
             if (! $previousVisible && $currentVisible) {
-                return $this->recordPayload('record.created', $currentRecord, $principal, $app);
+                return $this->recordPayload('record.created', $currentRecord, $principal, $app, $storedRecord);
             }
 
             if (! $currentVisible) {
                 return null;
             }
 
-            return $this->recordPayload('record.updated', $currentRecord, $principal, $app);
+            return $this->recordPayload('record.updated', $currentRecord, $principal, $app, $storedRecord);
         }
 
         if (! $currentVisible) {
             return null;
         }
 
-        return $this->recordPayload($this->eventType, $currentRecord, $principal, $app);
+        return $this->recordPayload($this->eventType, $currentRecord, $principal, $app, $storedRecord);
     }
 
     protected function isVisible(
@@ -196,9 +256,22 @@ class BroadcastRealtimeEventJob implements ShouldQueue
     }
 
     /** @return array<string, mixed> */
-    protected function recordPayload(string $type, Record $record, PrincipalDTO $principal, App $app): array
+    protected function recordPayload(string $type, Record $record, PrincipalDTO $principal, App $app, ?Record $storedRecord = null): array
     {
         $data = $record->getFilteredDataForPrincipal($principal, $app);
+
+        if ($storedRecord !== null) {
+            // A field hidden from this recipient since the write stays hidden: the snapshot's
+            // data is redacted by the record's current field ACL as well as its own.
+            $redactor = new Record;
+            $redactor->app_id = $this->appId;
+            $redactor->collection_id = $this->collectionId;
+            $redactor->acl = $storedRecord->acl;
+            $redactor->created_by = $storedRecord->created_by;
+            $redactor->data = $data;
+
+            $data = $redactor->getFilteredDataForPrincipal($principal, $app);
+        }
 
         return [
             'type' => $type,
@@ -274,24 +347,70 @@ class BroadcastRealtimeEventJob implements ShouldQueue
             && preg_match('/cURL error (6|7|28|35|52|56)\b/', $exception->getMessage()) === 1;
     }
 
-    protected function eventId(): string
+    /**
+     * N3: the cache key that names this event's single delivery.
+     *
+     * It used to be `app:collection:type:record:updated_at`. updated_at has whole-second
+     * precision, so two updates of one record in the same second shared it and the second
+     * was suppressed as a duplicate: every subscriber missed it, including the member it
+     * shut out, who never got record.removed (RT-DEDUP-01). The key is now the domain
+     * event's own identity, minted once per write, so only a repeat of the SAME event
+     * collides. A job without one (built directly, or queued before the upgrade) falls back
+     * to a fingerprint of everything it would announce: two different writes still differ,
+     * and replaying the same job is still caught.
+     *
+     * Hashed, so the key has a fixed length whatever the snapshot holds.
+     */
+    protected function deliveryClaimKey(): string
     {
-        $timestamp = $this->recordSnapshot['updated_at']
-            ?? $this->recordSnapshot['created_at']
-            ?? now()->toISOString();
+        // isset(), not a null check: a job serialized before $eventId existed is restored
+        // with the property uninitialised, and reading it would throw.
+        $identity = isset($this->eventId) && $this->eventId !== ''
+            ? 'event|'.$this->eventId
+            : 'content|'.serialize([
+                $this->appId,
+                $this->collectionId,
+                $this->eventType,
+                $this->recordSnapshot,
+                $this->previousRecordSnapshot,
+            ]);
 
-        return sprintf('%d:%d:%s:%d:%s', $this->appId, $this->collectionId, $this->eventType, $this->recordSnapshot['id'], $timestamp);
-    }
-
-    protected function isDuplicate(string $eventId): bool
-    {
-        $key = 'mozia:event:'.md5($eventId);
-
-        return ! Cache::add($key, 1, config('mozia.realtime.event_dedup_ttl', 5));
+        return 'mozia:realtime:delivery:'.hash('sha256', $identity);
     }
 
     /**
-     * @param  array{id: int, collection_id: int, data: array, acl: array|null, created_at: string|null, updated_at: string|null}  $snapshot
+     * Take the event's delivery claim; false when another run already holds it.
+     *
+     * Bounded by `mozia.realtime.event_dedup_ttl`. At least one second: the cache refuses an
+     * add with a TTL of zero or less, which would have made every event a "duplicate".
+     */
+    protected function claimDelivery(string $key): bool
+    {
+        $ttl = max(1, (int) config('mozia.realtime.event_dedup_ttl', 5));
+
+        return Cache::add($key, 1, $ttl);
+    }
+
+    /**
+     * The record as it stands now, for an event that announces a live record. Null for a
+     * delete (the snapshot is the last state anyone may be told about) and for a record
+     * that has since been deleted, whose own record.deleted follows.
+     */
+    protected function storedRecord(): ?Record
+    {
+        if ($this->eventType === 'record.deleted') {
+            return null;
+        }
+
+        return Record::query()
+            ->where('app_id', $this->appId)
+            ->where('collection_id', $this->collectionId)
+            ->whereKey($this->recordSnapshot['id'])
+            ->first();
+    }
+
+    /**
+     * @param  array{id: int, collection_id: int, data: array, acl: array|null, created_by?: int|null, created_at: string|null, updated_at: string|null}  $snapshot
      */
     protected function recordFromSnapshot(array $snapshot): Record
     {
@@ -301,6 +420,9 @@ class BroadcastRealtimeEventJob implements ShouldQueue
         $record->collection_id = $snapshot['collection_id'];
         $record->data = $snapshot['data'] ?? [];
         $record->acl = $snapshot['acl'] ?? [];
+        // The creator never changes, and the previous snapshot is built without it, so both
+        // take it from the current one.
+        $record->created_by = $snapshot['created_by'] ?? $this->recordSnapshot['created_by'] ?? null;
         $record->created_at = isset($snapshot['created_at']) ? \Carbon\Carbon::parse($snapshot['created_at']) : null;
         $record->updated_at = isset($snapshot['updated_at']) ? \Carbon\Carbon::parse($snapshot['updated_at']) : null;
         $record->exists = true;
