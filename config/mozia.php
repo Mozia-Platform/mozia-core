@@ -182,8 +182,29 @@ return [
      */
     'cli_token_ttl_days' => env('MOZIA_CLI_TOKEN_TTL_DAYS', 30),
 
+    /*
+     * F5: SDK rate limits for the app API (records, collections, files, realtime,
+     * broadcasting auth, push, functions, hooks). See docs/operations/RATE_LIMITS.md.
+     *
+     * Authenticated requests are counted per verified principal and against an app-wide
+     * ceiling. Requests that fail authentication are counted separately, per client
+     * address, and never touch an app's authenticated budget.
+     */
     'rate_limit' => [
+        // Requests per minute for ONE verified principal of an app: an app user, a server
+        // key, a dashboard user, or a public client key at one client address. Before F5
+        // this was a single bucket for the whole app. Values below 1 fall back to 120.
         'sdk_requests_per_minute' => (int) env('MOZIA_RATE_LIMIT_SDK_REQUESTS', 120),
+        // Requests per minute for all authenticated principals of one app together, so a
+        // single app cannot monopolise the server. 0 (or less) disables the ceiling.
+        'app_requests_per_minute' => (int) env('MOZIA_RATE_LIMIT_APP_REQUESTS', 6000),
+        // Requests per minute that fail authentication (no or invalid credentials, unknown
+        // app), per client address. It cannot be disabled; values below 1 fall back to 60.
+        'unauthenticated_requests_per_minute' => (int) env('MOZIA_RATE_LIMIT_UNAUTHENTICATED_REQUESTS', 60),
+        // IPv6 clients share one bucket per network of this prefix length, because an end
+        // site is usually handed a whole /64 and could rotate addresses inside it. IPv4
+        // clients are bucketed per address. Values outside 1-128 fall back to 64.
+        'ipv6_prefix_length' => (int) env('MOZIA_RATE_LIMIT_IPV6_PREFIX', 64),
         'key_prefix' => 'mozia:rate',
     ],
 

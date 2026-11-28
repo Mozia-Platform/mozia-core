@@ -12,11 +12,14 @@ use App\Http\Middleware\HandleInertiaRequests;
 use App\Http\Middleware\LimitRequestSize;
 use App\Http\Middleware\LogApiRequest;
 use App\Http\Middleware\ResolveAppContext;
+use App\Http\Middleware\ThrottleSdkRequests;
+use App\Http\Middleware\ThrottleUnauthenticatedSdkRequests;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets;
 use Illuminate\Http\Request;
+use Illuminate\Routing\Middleware\SubstituteBindings;
 use Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful;
 
 return Application::configure(basePath: dirname(__DIR__))
@@ -67,7 +70,18 @@ return Application::configure(basePath: dirname(__DIR__))
             'mozia.devtools' => EnsureDevtoolsEnabled::class,
             'mozia.limit-size' => LimitRequestSize::class,
             'mozia.log-request' => LogApiRequest::class,
+            'mozia.throttle-unauthenticated' => ThrottleUnauthenticatedSdkRequests::class,
+            'mozia.throttle-sdk' => ThrottleSdkRequests::class,
         ]);
+
+        // F5: the unauthenticated SDK budget runs ahead of route-model binding, so the 404
+        // a binding answers for an id that does not exist is counted before any auth.
+        // ThrottleSdkRequests is deliberately NOT in the priority list: it must keep its
+        // declared place after `mozia.app-auth` / `mozia.api-key` (see its docblock).
+        $middleware->prependToPriorityList(
+            before: SubstituteBindings::class,
+            prepend: ThrottleUnauthenticatedSdkRequests::class,
+        );
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->dontFlash([
@@ -161,8 +175,10 @@ return Application::configure(basePath: dirname(__DIR__))
 
         // The throttle middleware puts Retry-After and X-RateLimit-* on the exception. A
         // fresh JSON response would drop them, and a client could not tell when to retry.
+        // F5: answered on every API request, like the REL-06 codes above, so a plain curl
+        // that is refused for its address also gets RATE_LIMIT rather than an HTML page.
         $exceptions->render(function (\Illuminate\Http\Exceptions\ThrottleRequestsException $e, Request $request) {
-            if ($request->expectsJson()) {
+            if ($request->expectsJson() || $request->is('api/*')) {
                 return response()->json([
                     'success' => false,
                     'message' => 'Rate limit exceeded',
