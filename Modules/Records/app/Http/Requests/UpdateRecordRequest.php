@@ -2,6 +2,7 @@
 
 namespace Modules\Records\app\Http\Requests;
 
+use App\Support\PrincipalDTO;
 use Illuminate\Foundation\Http\FormRequest;
 use Modules\Records\app\Http\Requests\Concerns\NormalizesRecordAcl;
 
@@ -47,5 +48,36 @@ class UpdateRecordRequest extends FormRequest
             'acl.write.roles' => ['nullable', 'array'],
             'acl.field_access' => ['nullable', 'array'],
         ];
+    }
+
+    /**
+     * F4: validated() drops an array whose nested rules all came back empty, so `acl: {}`
+     * vanished and the update left the ACL untouched, and `read: {}` vanished from an
+     * otherwise valid ACL and left one that reads as public. For an app user, keep both as
+     * the empty map that was sent: RecordService refuses an empty ACL, and an empty `read`
+     * stays the owner-only grant it reads as. Key and dashboard writers get the output
+     * they always did.
+     *
+     * @param  array|int|string|null  $key
+     * @param  mixed  $default
+     * @return mixed
+     */
+    public function validated($key = null, $default = null)
+    {
+        $validated = parent::validated();
+        $principal = $this->attributes->get('principal');
+        $acl = $this->input('acl');
+
+        if ($principal instanceof PrincipalDTO && $principal->isAppUser() && is_array($acl)) {
+            if (! is_array($validated['acl'] ?? null)) {
+                $validated['acl'] = [];
+            }
+
+            if (is_array($acl['read'] ?? null) && ! isset($validated['acl']['read'])) {
+                $validated['acl']['read'] = [];
+            }
+        }
+
+        return data_get($validated, $key, $default);
     }
 }
