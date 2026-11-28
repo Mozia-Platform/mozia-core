@@ -10,6 +10,7 @@ use App\Http\Controllers\Auth\TwoFactorAuthenticatedSessionController;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
@@ -20,6 +21,13 @@ use Laravel\Fortify\Http\Controllers\TwoFactorAuthenticatedSessionController as 
 
 class FortifyServiceProvider extends ServiceProvider
 {
+    /**
+     * Fortify route names throttled by throttlePasswordRoutes().
+     *
+     * @var array<int, string>
+     */
+    public const THROTTLED_PASSWORD_ROUTES = ['password.email', 'password.update', 'password.confirm.store'];
+
     /**
      * Register any application services.
      */
@@ -45,6 +53,35 @@ class FortifyServiceProvider extends ServiceProvider
         $this->configureActions();
         $this->configureViews();
         $this->configureRateLimiting();
+        $this->throttlePasswordRoutes();
+    }
+
+    /**
+     * The dashboard password routes Fortify registers without any throttle (A11).
+     *
+     * POST /forgot-password and POST /reset-password are open to guests. The first tells
+     * an unknown address from a registered one and mails a reset link; the second checks a
+     * reset token, with bcrypt, for any registered address it is given. POST
+     * /user/confirm-password checks the signed-in user's password, the same check PUT
+     * settings/password makes under throttle:6,1. Fortify has no limiter setting for these
+     * routes (only login, two-factor and verification), so the limit is attached to its
+     * routes by name, with the settings/password value. The third throttle argument gives
+     * each route its own bucket: per address for a guest, per user once signed in.
+     *
+     * After boot, so the routes exist whatever order the providers boot in. With cached
+     * routes there is nothing to change here: the cache was built with the middleware.
+     */
+    private function throttlePasswordRoutes(): void
+    {
+        $this->app->booted(function (): void {
+            foreach (Route::getRoutes()->getRoutes() as $route) {
+                $name = $route->getName();
+
+                if (in_array($name, self::THROTTLED_PASSWORD_ROUTES, true)) {
+                    $route->middleware("throttle:6,1,{$name}");
+                }
+            }
+        });
     }
 
     /**
