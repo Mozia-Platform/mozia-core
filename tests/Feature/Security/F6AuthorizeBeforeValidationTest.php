@@ -257,6 +257,53 @@ test('a public key is refused before the body is validated', function (AppKeyTyp
     'dotnet key' => AppKeyType::DotnetKey,
 ]);
 
+test('a public key gets the same 404 for a record it cannot read and a missing one', function (AppKeyType $type, string $method, array $body): void {
+    $f = f6aFixture();
+    $headers = ['X-Mozia-App-Key' => AppKey::factory()->ofType($type)->create(['app_id' => $f['app']->id])->rawKey];
+
+    // A record carrying no ACL in a collection the key was never granted, and Alice's
+    // owner-only record in a collection it was: neither is readable by the key.
+    $serverOnly = Record::factory()->create([
+        'app_id' => $f['app']->id,
+        'collection_id' => $f['collection']->id,
+        'data' => ['body' => 'server'],
+        'acl' => null,
+    ]);
+    $missingUrl = f6aUrl($f['app'], $f['collection'], $f['missing']);
+    $missing = $this->json($method, $missingUrl, $body, $headers)->assertNotFound();
+
+    $this->json($method, f6aUrl($f['app'], $f['collection'], $serverOnly), $body, $headers)
+        ->assertNotFound()
+        ->assertExactJson($missing->json());
+
+    $f['collection']->update(['public_key_permissions' => ['read' => true]]);
+
+    $this->json($method, f6aUrl($f['app'], $f['collection'], $f['record']), $body, $headers)
+        ->assertNotFound()
+        ->assertExactJson($missing->json());
+
+    expect($f['record']->fresh()->data)->toBe(['body' => 'private'])
+        ->and(Record::query()->whereKey($serverOnly->id)->exists())->toBeTrue();
+})->with([
+    'javascript key' => AppKeyType::JavascriptKey,
+    'client key' => AppKeyType::ClientKey,
+    'dotnet key' => AppKeyType::DotnetKey,
+])->with([
+    'PUT, invalid body' => ['PUT', ['data' => 1]],
+    'PUT, valid body' => ['PUT', ['data' => ['body' => 'tampered']]],
+    'PATCH, invalid body' => ['PATCH', ['data' => 1]],
+    'DELETE' => ['DELETE', []],
+]);
+
+test('a secret key without write capability keeps its 403', function (): void {
+    $f = f6aFixture();
+    $headers = ['X-Mozia-App-Key' => AppKey::factory()->ofType(AppKeyType::Read)->create(['app_id' => $f['app']->id])->rawKey];
+
+    // Secret keys are server credentials; only public keys changed.
+    $this->putJson(f6aUrl($f['app'], $f['collection'], $f['record']), ['data' => ['body' => 'x']], $headers)->assertForbidden();
+    $this->deleteJson(f6aUrl($f['app'], $f['collection'], $f['record']), [], $headers)->assertForbidden();
+});
+
 /*
 |--------------------------------------------------------------------------
 | Create: the collection gate (needs StoreRecordRequest::authorize, see REQUESTS)
