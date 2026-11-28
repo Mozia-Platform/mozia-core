@@ -9,6 +9,7 @@ use App\Events\MoziaEvent;
 use App\Events\RecordCreated;
 use App\Events\RecordDeleted;
 use App\Events\RecordUpdated;
+use App\Http\Middleware\ThrottleUnauthenticatedSdkRequests;
 use App\Listeners\CreateCollectionPartition;
 use App\Listeners\InvalidateRecordCache;
 use App\Listeners\RecordVersionHistory;
@@ -141,14 +142,52 @@ class AppServiceProvider extends ServiceProvider
 
     protected function configureRateLimiting(): void
     {
+        // F5 (docs/operations/RATE_LIMITS.md). 'sdk' runs AFTER the app's auth middleware
+        // (App\Http\Middleware\ThrottleSdkRequests) and keys only on the principal that
+        // middleware verified, never on a header the client sent. It used to be one bucket
+        // per app, filled before authentication: one user, or anyone who knew the app id
+        // and sent no credentials at all, could throttle every user of the app.
         RateLimiter::for('sdk', function (Request $request) {
-            $requestsPerMinute = config('mozia.rate_limit.sdk_requests_per_minute', 120);
-            $prefix = config('mozia.rate_limit.key_prefix', 'mozia:rate');
-            $app = $request->route('app');
-            $appId = $app ? (is_object($app) ? $app->id : $app) : $request->ip();
+            $principal = $request->attributes->get('principal');
 
-            return Limit::perMinute($requestsPerMinute)->by("{$prefix}:{$appId}");
+            if (! $principal instanceof PrincipalDTO) {
+                // Core never reaches this: every SDK route authenticates first. A route
+                // that still runs 'sdk' ahead of authentication gets the client-address
+                // bucket, counted only when the request ends unauthenticated, so it can
+                // never spend an app's budget.
+                return $this->unauthenticatedSdkLimit($request)
+                    ->after(fn (): bool => ! $request->attributes->get('principal') instanceof PrincipalDTO);
+            }
+
+            $prefix = config('mozia.rate_limit.key_prefix', 'mozia:rate');
+
+            // The per-principal limit comes first: a principal already over its own
+            // budget is refused before the app ceiling is touched, so one user hammering
+            // after a 429 cannot drain the ceiling the others share. The converse costs one
+            // slot: ThrottleRequests counts each limit as it passes it, so a request the
+            // ceiling refuses has already been counted against its principal. Deferring the
+            // counts with Limit::after() would avoid that, but only by counting after the
+            // response, which lets any number of concurrent requests through the check.
+            $limits = [
+                Limit::perMinute($this->positiveRateLimitSetting('sdk_requests_per_minute', 120))
+                    ->by("{$prefix}:app:{$principal->appId}:".$this->sdkPrincipalKey($request, $principal)),
+            ];
+
+            $ceiling = (int) config('mozia.rate_limit.app_requests_per_minute', 6000);
+
+            if ($ceiling > 0) {
+                $limits[] = Limit::perMinute($ceiling)->by("{$prefix}:app:{$principal->appId}");
+            }
+
+            return $limits;
         });
+
+        // Requests that end without a verified principal: no or invalid credentials, or an
+        // unknown app. Applied by App\Http\Middleware\ThrottleUnauthenticatedSdkRequests.
+        RateLimiter::for(
+            ThrottleUnauthenticatedSdkRequests::LIMITER,
+            fn (Request $request): Limit => $this->unauthenticatedSdkLimit($request),
+        );
 
         // app-login, app-signup and app-forgot-password are registered in
         // FortifyServiceProvider, which boots after this one. Definitions here were
@@ -157,6 +196,86 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('app-reset-password', fn (Request $request) => Limit::perMinute(5)->by(
             $request->ip().'|reset',
         ));
+    }
+
+    /**
+     * The client-address bucket for SDK requests that fail authentication.
+     */
+    protected function unauthenticatedSdkLimit(Request $request): Limit
+    {
+        $prefix = config('mozia.rate_limit.key_prefix', 'mozia:rate');
+
+        return Limit::perMinute($this->positiveRateLimitSetting('unauthenticated_requests_per_minute', 60))
+            ->by("{$prefix}:unauthenticated:".$this->rateLimitClient($request));
+    }
+
+    /**
+     * The verified identity one SDK budget belongs to, within its app.
+     *
+     * Every part comes from what the auth middleware resolved server-side (the session's
+     * app user, the matched key's id, the Sanctum user), so the number of buckets is
+     * bounded by real users and keys. A public client key ships inside every copy of the
+     * app, so it is one identity shared by all of the app's anonymous clients; it is
+     * split by client address, or one client could exhaust it for everyone.
+     */
+    protected function sdkPrincipalKey(Request $request, PrincipalDTO $principal): string
+    {
+        return match (true) {
+            $principal->isAppUser() => "user:{$principal->appUserId}",
+            $principal->isDashboardUser() => "dashboard:{$principal->dashboardUserId}",
+            $principal->isPublicKey() => "key:{$principal->appKey?->id}:".$this->rateLimitClient($request),
+            default => "key:{$principal->appKey?->id}",
+        };
+    }
+
+    /**
+     * The client a request is attributed to, for address-keyed SDK limits.
+     *
+     * Built from $request->ip(), which honours X-Forwarded-For only from the proxies in
+     * config/trustedproxy.php (TRUSTED_PROXIES); the header itself is never read here.
+     * IPv4 is bucketed per address. IPv6 is bucketed per network of the configured prefix
+     * (default /64), so rotating addresses inside one allocation lands in one bucket. An
+     * IPv4-mapped IPv6 address counts as the IPv4 address it carries.
+     */
+    protected function rateLimitClient(Request $request): string
+    {
+        $ip = (string) $request->ip();
+
+        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
+            return "ip:{$ip}";
+        }
+
+        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) === false) {
+            // No usable address: every such request shares one bucket.
+            return 'ip:unknown';
+        }
+
+        $packed = (string) inet_pton($ip);
+
+        if (str_starts_with($packed, str_repeat("\0", 10)."\xff\xff")) {
+            return 'ip:'.inet_ntop(substr($packed, 12));
+        }
+
+        $length = (int) config('mozia.rate_limit.ipv6_prefix_length', 64);
+        $length = $length >= 1 && $length <= 128 ? $length : 64;
+
+        $network = substr($packed, 0, intdiv($length, 8));
+
+        if ($length % 8 !== 0) {
+            $network .= chr(ord($packed[intdiv($length, 8)]) & (0xFF << (8 - $length % 8)) & 0xFF);
+        }
+
+        return 'ip6:'.inet_ntop(str_pad($network, 16, "\0")).'/'.$length;
+    }
+
+    /**
+     * A per-minute count from config('mozia.rate_limit'); anything below 1 means the default.
+     */
+    protected function positiveRateLimitSetting(string $name, int $default): int
+    {
+        $value = (int) config("mozia.rate_limit.{$name}", $default);
+
+        return $value >= 1 ? $value : $default;
     }
 
     protected function configureEvents(): void

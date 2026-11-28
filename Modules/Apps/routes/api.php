@@ -111,6 +111,6 @@ Route::middleware(['mozia.api-key', 'mozia.scope'])->prefix('apps')->group(funct
 |   3. Bearer token → Sanctum with app-scope check
 |--------------------------------------------------------------------------
 */
-Route::middleware(['mozia.app-auth', 'mozia.scope', 'mozia.limit-size', 'throttle:sdk'])->prefix('apps/{app}')->group(function (): void {
+Route::middleware(['mozia.throttle-unauthenticated', 'mozia.app-auth', 'mozia.scope', 'mozia.limit-size', 'mozia.throttle-sdk'])->prefix('apps/{app}')->group(function (): void {
     // SDK endpoints for collections, records, files, etc. will go here.
 });
