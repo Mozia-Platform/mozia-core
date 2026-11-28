@@ -262,3 +262,65 @@ dashboard id, and the server requires the ACL's author to be the record's creato
 Go through `Record::appUserIdsIn()` and `Record::dashboardUserIdsIn()`. They are the only
 readers, they apply the fail-closed rule in one place, and they drop non-integer entries.
 Do not index the array directly — that is how a consumer reintroduces the collision.
+
+## App-user ACLs must name a reader (F4)
+
+A record ACL with no usable `read` grant -- no `read` key, or `read: null` -- reads as
+**public**: every app user with read on the collection can read the record, and so can a
+public key where the collection allows public reads. That is the documented meaning for
+records written by a server key or the dashboard, and it does not change.
+
+App users used to be able to write such an ACL by accident. The owner-only default was
+applied only when the ACL was absent or empty, so a create carrying just `write`, just
+`field_access`, or `read: null` published the record, and so did an update that set the
+ACL to `null` or to a write-only map. An app user's write is now held to the rule that a
+reader must be named, and public access must be asked for:
+
+| App-user input | Create | Update (PUT and PATCH) |
+|---|---|---|
+| no `acl`, `acl: null`, `acl: {}` | owner default: read + write `app_users: [creator]` (unchanged) | `null` / `{}`: **422** on `acl`; no `acl` key: ACL untouched |
+| `write` and/or `field_access`, no `read` | `read.app_users: [creator]` added, the rest kept as sent | **422** on `acl.read` |
+| `read: null` | replaced with `read.app_users: [creator]` | **422** on `acl.read` |
+| `read: {}`, `read: {app_users: []}`, unknown `read` keys only | `read.app_users: [creator]` added (the full owner default if nothing else was sent) | stored as `read: []`: owner-only |
+| `read: {public: false}`, `read: {roles: [...]}`, `read: {dashboard_users: [...]}`, legacy `read: {users: [...]}` | stored as sent; owner-only for app users | stored as sent |
+| `read: {public: true}` | public, as before | public, as before |
+
+Nothing is stored when an update is refused, data included. The 422 is the usual
+`VALIDATION_ERROR` body. Authorization still comes first: someone who may not change the
+ACL at all gets 403 (or 404) whatever ACL they sent.
+
+Why create repairs and update refuses: a create has no ACL yet, and the owner-only
+default is what an app user gets everywhere else, so adding the owner's read grant is the
+least surprising fix. `write` grants never widen reads and `field_access` can only redact,
+so both are kept. An update replaces an ACL the caller can see, and storing something
+other than what they sent would hide the mistake.
+
+`acl: {}` on an update used to be dropped by request validation and leave the ACL as it
+was. An app user who sends it now gets 422 (the creator) or 403 (anyone else). Clients
+should omit `acl` to leave it unchanged.
+
+**Unchanged:** server keys, the master key and dashboard sessions may still write an ACL
+with no `read` grant (or none at all) and keep the public-to-app-users meaning.
+`Record::canPrincipalRead()` is unchanged, so no stored row is reinterpreted.
+
+### Finding stored records
+
+There is no data migration. Records an app user created or updated before this change may
+still carry an ACL with no reader. They stay readable exactly as before. This read-only
+query lists them (the `read` test is the same clause the record listing uses):
+
+```sql
+SELECT r.id, r.app_id, r.collection_id, r.created_by, r.acl
+FROM records r
+WHERE r.created_by IS NOT NULL
+  AND r.deleted_at IS NULL
+  AND COALESCE(jsonb_typeof(r.acl -> 'read'), 'null') = 'null'
+ORDER BY r.app_id, r.id;
+```
+
+Drop the `created_by` filter to include key- and dashboard-written rows, where no `read`
+grant is usually intended. Review each row with the app owner; only they know whether it
+was meant to be public. To close one, the record's creator or a master key sets an
+explicit ACL through the record API, for example
+`{"read": {"app_users": [<creator>]}, "write": {"app_users": [<creator>]}}`, or
+`{"read": {"public": true}}` to keep it public on purpose.
