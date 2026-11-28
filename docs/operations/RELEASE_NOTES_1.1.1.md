@@ -40,6 +40,12 @@ the app id and sent no credentials, could get every user of the app `429`.
 - Requests that fail authentication are counted per client address (IPv6 per /64) and
   never spend an app's budget.
 - Analytics routes are now rate-limited too.
+- **Authentication before id lookup.** SDK requests are authenticated, and counted against the
+  caller's budget, before Core looks up record, collection or file ids. So:
+  - an unauthenticated or wrong-app request answers `401`/`403` whether or not the id exists
+    (it used to answer `404` for a missing id);
+  - a signed-in caller gets the same `404`, with the same rate-limit headers, for a missing id
+    and for an existing record they may not read.
 
 Details, sizing and proxy requirements: [RATE_LIMITS.md](RATE_LIMITS.md).
 
@@ -119,6 +125,8 @@ that leave the field out. Details: [SCHEMA_VALIDATION.md](SCHEMA_VALIDATION.md).
 | Over-budget request that fails authentication | `401`/`403`/`404` | `429 RATE_LIMIT` | none |
 | App-user write without permission, invalid body | `422` (existing id) | `404` | none |
 | Public-key write to a record it cannot read | `403` | `404` | none |
+| Unauthenticated (or wrong-app) request for a record, collection or file id | `404` if the id does not exist, `401` if it does | `401`/`403` whatever the id | none |
+| Signed-in request for a missing id vs an existing unreadable one | same `404` body, different rate-limit headers | same `404` and the same headers; both count against the caller's budget | none |
 | App-user relation to an unreadable record | `201` | `422` as for a missing record | `MOZIA_RECORDS_RELATION_REQUIRE_READABLE=false` (reopens the vulnerability) |
 | Public-key read: `created_by`, `acl`, `is_owner` | `created_by` and `acl` returned | absent | none |
 | Public-key read: hidden fields | all fields | fields hidden from anyone withheld | none |
@@ -223,9 +231,6 @@ change.
   keys. After F4, an app user can no longer create such a "no reader" record, so apps
   whose clients read with only a public key must keep those records key-written.
   Tracked for ADR 0001 section 6.
-- **Record ids can still be probed before authentication.** Route-model binding runs before
-  the SDK auth middleware, so a request for a record id that does not exist answers `404`
-  before credentials are checked, while an existing id reaches authentication. F5 counts
-  these `404`s against the client address. Under review: for a signed-in app user, the
-  `X-RateLimit-*` headers on that `404` come from the address budget, while the `404` for an
-  existing record they cannot read carries their own budget's headers.
+- **An unknown app id is still distinguishable.** A request to an app id that does not exist
+  answers `404 Application not found.` before credentials are checked (pre-existing). Record,
+  collection and file ids no longer leak this way: see "Authentication before id lookup".
