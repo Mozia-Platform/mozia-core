@@ -3,7 +3,7 @@
 How Mozia Core limits requests to the app API, how to size the limits, and what the proxy
 in front of it must do. This covers the SDK routes: records, collections, files, realtime
 (subscribe, unsubscribe, heartbeat, disconnect), broadcasting auth, push, cloud functions
-and hooks, and devtools. The app-auth routes (signup, login, social login, forgot and
+and hooks, devtools, and analytics. The app-auth routes (signup, login, social login, forgot and
 reset password, email verification) have their own fixed limits and are unchanged.
 
 ## The policy
@@ -22,12 +22,29 @@ has checked its credentials:
 
 - **One user cannot throttle another.** A principal over its own limit is refused before
   the app ceiling is checked, so the requests it keeps sending after its 429 do not use up
-  the ceiling that other users share.
+  the ceiling that other users share. The reverse is not free: limits are counted in order,
+  so a request refused by the app ceiling has already used one of its principal's slots.
+  While an app sits at its ceiling, users who keep retrying also spend their own budget and
+  can stay limited a little longer once the ceiling frees. This is deliberate: deferring the
+  count until after the response would let any number of concurrent requests through.
 - **Unauthenticated traffic never spends an app's budget.** It is counted by client
-  address only. When an address is over its limit, its next unauthenticated request gets
-  429 instead of 401/403/404. A request from that address with **valid** credentials still
-  goes through, so someone sharing a NAT or IPv6 /64 with your users cannot lock them out
-  by failing to sign in.
+  address only. When an address is over its limit:
+  - a request with **no credential at all** is refused with 429 at once, before the app,
+    the route's records or any key are looked up;
+  - a request that carries a credential is still checked. If it is valid it goes through,
+    so someone sharing a NAT or IPv6 /64 with your users cannot lock them out by failing to
+    sign in; if not, it gets 429 instead of 401/403.
+
+  "A credential" means any of the headers `X-Mozia-Session-Token`, `X-Mozia-App-Key`,
+  `X-Mozia-Api-Key` or `Authorization`, or any cookie (the dashboard session and
+  remember-me cookies authenticate through Sanctum).
+- **Route lookups happen before authentication, and count as unauthenticated.** A URL that
+  names a record, file or collection that does not exist is answered 404 before credentials
+  are checked, and that 404 counts against the address. So does a request whose session has
+  expired (401). Once an address is over its limit, a signed-in user behind it who fetches a
+  record that was just deleted gets 429 instead of 404, and an app whose session expired
+  gets 429 instead of 401, until the window ends. Their other requests are unaffected. The
+  alternative, not counting 404s, would let anyone probe ids without limit.
 - **A public client key is shared by every copy of your app**, so it is split by client
   address. Server keys are not: a backend calling from several hosts has one budget.
 - **The app ceiling** keeps one app from taking the whole server. Size it above the busiest
@@ -53,7 +70,8 @@ back towards a per-user figure and set `MOZIA_RATE_LIMIT_APP_REQUESTS` to the ap
 number instead. Existing counters are not carried over; every bucket starts empty after the
 upgrade.
 
-All windows are one minute. The cache store (`CACHE_STORE`) holds the counters; use Redis
+All windows are one minute, fixed from a bucket's first hit: the counter resets 60
+seconds after the request that opened it, however many came later. The cache store (`CACHE_STORE`) holds the counters; use Redis
 when more than one Core host serves the API, or each host counts separately.
 
 ## Responses
@@ -103,15 +121,23 @@ Counters are created only for:
 - client addresses (or IPv6 networks) that failed authentication;
 - one ceiling per app.
 
-Each counter expires a minute after its last hit, so the live set is bounded by the
-principals and addresses active in the last minute. Nothing in a request header is used as
-a bucket key.
+Each counter (and its timer) expires 60 seconds after the hit that created it, so the live
+set is bounded by the principals and addresses seen in the last minute. Nothing in a request
+header is used as a bucket key.
+
+Redis removes expired keys itself. With `CACHE_STORE=database`, an expired row is deleted
+only when the same key is read again, so a flood from many addresses leaves rows behind in
+the cache table until something reads that key. Use Redis for the cache on any
+internet-facing installation.
 
 ## What this does not cover
 
-These are application-level fairness limits. They do not absorb a volumetric flood: a
-request still reaches PHP before it is counted, and a request carrying a credential is
-checked against the database even when its address is over the limit. Put connection and
+These are application-level fairness limits. They do not absorb a volumetric flood. Every
+request still reaches PHP and costs at least two cache reads before it can be refused. An
+over-limit request with no credential stops there. An over-limit request that carries a
+credential, even a made-up one, still costs route-model lookups and the full authentication
+check (the app, then the session, or up to four key lookups) before its 429, because a valid credential must still get
+through. An attacker who adds a junk header pays nothing extra, so put connection and
 request-rate limits at the edge (load balancer, CDN or nginx `limit_req`) for that. The
 realtime WebSocket server (Reverb) has its own per-connection limit, described in
 [DEPLOYMENT_MODES.md](DEPLOYMENT_MODES.md). Plan quotas, where a hosted build enforces
