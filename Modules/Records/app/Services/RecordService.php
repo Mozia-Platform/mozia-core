@@ -21,6 +21,7 @@ use App\Support\Schema\RecordSchemaValidator;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
 use Modules\Apps\app\Models\App;
 use Modules\Collections\app\Models\Collection;
 use Modules\Records\app\Models\Record;
@@ -189,6 +190,19 @@ class RecordService
                 'read' => ['app_users' => [$createdBy]],
                 'write' => ['app_users' => [$createdBy]],
             ];
+        } elseif ($createdBy !== null && self::aclReadsAsPublicByOmission($acl)) {
+            // F4: the same applies to an ACL that names no reader -- `write` only,
+            // `field_access` only, or `read: null`. It gets the owner-only read grant the
+            // default would have written, and the rest is kept as sent: `write` never
+            // widens a read, and `field_access` can only redact. Public stays available,
+            // but only by asking for it with `read.public: true`.
+            $acl = ['read' => ['app_users' => [$createdBy]]] + $acl;
+        } elseif ($createdBy !== null && is_array($acl['read']) && self::readGrantNamesNobody($acl['read'])) {
+            // F4: a `read` map that is present but grants nobody -- empty lists only,
+            // `public: false` -- is what validated() leaves of `read: {app_users: []}`.
+            // It is owner-only through created_by, but the stored ACL should say so:
+            // it gets the same owner read grant. `write` and `field_access` are kept.
+            $acl['read'] = ['app_users' => [$createdBy]];
         }
 
         $this->assertNoActiveHooks($app, $collection, [
@@ -289,7 +303,29 @@ class RecordService
         }
 
         if (array_key_exists('acl', $input)) {
-            $updateData['acl'] = $input['acl'];
+            // F4: an app user may not replace an ACL with one that reads as public by
+            // omission. Refused rather than repaired as on create: the caller is changing
+            // an ACL that exists, and quietly storing something other than what they sent
+            // would hide the mistake. Key and dashboard writers are not principals here.
+            if ($principal?->isAppUser() && self::aclReadsAsPublicByOmission($input['acl'])) {
+                throw ValidationException::withMessages([
+                    (empty($input['acl']) ? 'acl' : 'acl.read') => 'The ACL must include a read grant. Name the readers under read.app_users (the owner always keeps access), or set read.public to true to make the record public.',
+                ]);
+            }
+
+            $acl = $input['acl'];
+
+            // A `read` map that grants nobody (what `read: {}`, a map of unknown keys or
+            // `read: {app_users: []}` validates to, or `public: false`) leaves the creator
+            // reading only through created_by. Name the creator, as create does, so no
+            // consumer of the stored ACL has to know that.
+            if ($principal?->isAppUser() && $record->created_by !== null
+                && is_array($acl['read'])
+                && self::readGrantNamesNobody($acl['read'])) {
+                $acl['read'] = ['app_users' => [$record->created_by]];
+            }
+
+            $updateData['acl'] = $acl;
         }
 
         // The record's own columns are authoritative for the guard tuple; the caller-supplied
@@ -358,6 +394,48 @@ class RecordService
         }
 
         return $result;
+    }
+
+    /**
+     * Whether Record::canPrincipalRead() would read this ACL as public: no ACL, an empty
+     * one, no `read` key, or `read: null` (isset() is false for null). An empty `read`
+     * map is not public -- it names nobody, and the creator still reads via created_by.
+     *
+     * Stored rows keep that meaning; this only decides what an app user may write.
+     *
+     * @param  array<string, mixed>|null  $acl
+     */
+    protected static function aclReadsAsPublicByOmission(?array $acl): bool
+    {
+        return empty($acl) || ! isset($acl['read']);
+    }
+
+    /**
+     * Whether a present `read` map grants nobody: `public` is not strictly true and no
+     * principal list (`app_users`, legacy `users`, `dashboard_users`, `roles`) is
+     * non-empty. That is `{}`, `{app_users: []}`, `{public: false}` and any mix of them.
+     * Every check reads `public` with `=== true` and an empty list names nobody, so
+     * replacing such a map with an owner grant changes no read decision: the owner it
+     * names already reads via created_by, and `read` stays present, so keys stay out.
+     *
+     * A non-empty list counts as a grant even where it admits no app user (`roles`,
+     * `dashboard_users`, the fail-closed legacy `users`); those are stored as sent.
+     *
+     * @param  array<string, mixed>  $read
+     */
+    protected static function readGrantNamesNobody(array $read): bool
+    {
+        if (($read['public'] ?? null) === true) {
+            return false;
+        }
+
+        foreach (['app_users', 'users', 'dashboard_users', 'roles'] as $list) {
+            if (! empty($read[$list])) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
