@@ -49,6 +49,39 @@ Delivery (REL-09B):
   and the other subscribers are still sent to.
 - **No buffering.** Events written during an outage are not delivered later.
 
+Event identity (N3):
+- **One event per write.** Each record write gets its own event id (a ULID) when it is
+  announced, and the job claims that id in the cache before sending. The claim lasts
+  `MOZIA_REALTIME_EVENT_DEDUP_TTL` seconds (default 300, never less than 1; one key of
+  fixed length per event that has subscribers). The default outlasts the queue's
+  `retry_after` (90 s) plus the job's backoff (5 + 10 + 15 s); because the key is the
+  event's own id, a long window never suppresses a different write. A repeat of the same
+  event is sent once: the event raised twice, the broadcaster registered twice, or the job
+  handed out again within that window. **After the claim expires, a redelivered job is
+  sent again.** Keep `MOZIA_REALTIME_EVENT_DEDUP_TTL` above the queue's `retry_after` plus
+  30 s of backoff: if you raise `DB_QUEUE_RETRY_AFTER` or `REDIS_QUEUE_RETRY_AFTER`, raise
+  it too. Two writes in the same second are two events. Before N3 the key was the
+  record's `updated_at`, which has whole-second precision, so the second write in a second
+  was dropped as a duplicate, together with any `record.removed` it owed (RT-DEDUP-01). A
+  job queued before the upgrade has no event id and is keyed by its full content instead.
+- **Checked against the record as it is now.** Each subscriber's access is checked against
+  the write's snapshot **and** the record's current state. A job can run after later writes,
+  or before earlier ones when several workers share the queue. A subscriber who lost access
+  since the write receives `record.removed`, possibly once for each queued update, and never
+  the content of the earlier write. Fields hidden since the write stay hidden. The record's
+  creator is admitted as over REST.
+- **Retries.** A job that fails before it sends to anyone gives back its claim and is retried
+  (3 tries). A job that fails part-way logs `Realtime fan-out interrupted; event dropped for
+  the remaining recipients.` and is not retried, so nobody receives the event twice.
+- **No delivery or ordering guarantee.** Delivery is best effort and at most once within the
+  claim window. An event can be missed (outage, disconnect, a failure part-way). A job that
+  the queue hands out again after the claim expired (more than
+  `MOZIA_REALTIME_EVENT_DEDUP_TTL` seconds later) repeats it, as can the extra
+  `record.removed` above. Events
+  handled by different workers can arrive out of order.
+  Clients must treat events as hints: apply them idempotently by record id, and re-run an
+  authoritative query when a subscription becomes ready and after every reconnect.
+
 Realtime is **Beta**. A two-client run against a local Reverb passed (REL-09, REL-09B; PHP
 8.4, PostgreSQL 18). The same two-client run passed in the Core 1.0.0 qualification on
 PostgreSQL 16 with PHP 8.2 and 8.4 (gate G13, 19/19 checks).
