@@ -203,6 +203,26 @@ test('a public key cannot read an app-user record created without a read grant',
     $this->getJson(f4Url($app, $collection, Record::query()->findOrFail($id)), $headers)->assertNotFound();
 });
 
+test('a public key still cannot read a record marked read.public true', function (): void {
+    ['app' => $app, 'collection' => $collection, 'owner' => $owner, 'other' => $other] = f4Fixture();
+    $headers = ['X-Mozia-App-Key' => AppKey::factory()->ofType(AppKeyType::JavascriptKey)->create(['app_id' => $app->id])->rawKey];
+
+    // Pins current behaviour, not the intended one: canKeyRead admits a key only to rows
+    // with no `read` grant, so `read.public: true` is public to app users but not to keys
+    // (SEC-ACL-06, ADR #33 section 6). The F4 doc states this; change both together.
+    $open = Record::factory()->create(['app_id' => $app->id, 'collection_id' => $collection->id, 'acl' => null]);
+    $this->getJson(f4Url($app, $collection, $open), $headers)->assertOk();
+
+    $id = $this->postJson(f4Url($app, $collection), [
+        'data' => ['title' => 'announcement'],
+        'acl' => ['read' => ['public' => true], 'write' => ['app_users' => [$owner->id]]],
+    ], f4Session($app, $owner))->assertCreated()->json('data.id');
+    $record = Record::query()->findOrFail($id);
+
+    $this->getJson(f4Url($app, $collection, $record), f4Session($app, $other))->assertOk();
+    $this->getJson(f4Url($app, $collection, $record), $headers)->assertNotFound();
+});
+
 test('malformed acl input is still rejected on create', function (mixed $acl): void {
     ['app' => $app, 'collection' => $collection, 'owner' => $owner] = f4Fixture();
 
@@ -262,7 +282,7 @@ test('an app-user update to an acl naming no reader is refused and nothing is st
     'field_access only' => ['field_access only', 'acl.read'],
 ]);
 
-test('an app-user update with an empty read map stores an owner-only acl', function (string $method): void {
+test('an app-user update with an empty read map stores a read grant naming the creator', function (string $method): void {
     ['app' => $app, 'collection' => $collection, 'owner' => $owner, 'other' => $other] = f4Fixture();
     $headers = f4Session($app, $owner);
 
@@ -278,11 +298,35 @@ test('an app-user update with an empty read map stores an owner-only acl', funct
         'acl' => ['read' => [], 'write' => ['app_users' => [$owner->id]]],
     ], $headers)->assertOk();
 
-    expect($record->fresh()->acl['read'])->toBe([]);
+    // The creator is named in the ACL itself, not left to created_by: realtime and any
+    // other consumer of the stored ACL then see the owner without knowing about F4.
+    expect($record->fresh()->acl['read'])->toBe(['app_users' => [$owner->id]])
+        ->and($record->fresh()->acl['write'])->toBe(['app_users' => [$owner->id]]);
 
     $this->getJson(f4Url($app, $collection, $record), f4Session($app, $other))->assertNotFound();
     $this->getJson(f4Url($app, $collection, $record), $headers)->assertOk();
 })->with('f4 update methods');
+
+test('an app-user update whose read map names nobody stores the creator as reader', function (string $method, array $read): void {
+    ['app' => $app, 'collection' => $collection, 'owner' => $owner, 'other' => $other] = f4Fixture();
+    $headers = f4Session($app, $owner);
+
+    $id = $this->postJson(f4Url($app, $collection), ['data' => ['title' => 'x']], $headers)
+        ->assertCreated()->json('data.id');
+    $record = Record::query()->findOrFail($id);
+
+    $this->json($method, f4Url($app, $collection, $record), ['acl' => ['read' => $read]], $headers)
+        ->assertOk();
+
+    expect($record->fresh()->acl)->toBe(['read' => ['app_users' => [$owner->id]]]);
+
+    $this->getJson(f4Url($app, $collection, $record), f4Session($app, $other))->assertNotFound();
+    $this->getJson(f4Url($app, $collection, $record), $headers)->assertOk();
+})->with('f4 update methods')->with([
+    'empty read map' => [[]],
+    'empty read app_users' => [['app_users' => []]],
+    'unknown read key only' => [['everyone' => true]],
+]);
 
 test('the record owner can still make a record explicitly public', function (string $method): void {
     ['app' => $app, 'collection' => $collection, 'owner' => $owner, 'other' => $other] = f4Fixture();

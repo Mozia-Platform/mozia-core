@@ -307,7 +307,18 @@ class RecordService
                 ]);
             }
 
-            $updateData['acl'] = $input['acl'];
+            $acl = $input['acl'];
+
+            // An empty `read` map (what `read: {}` or a map of unknown keys validates to)
+            // names nobody, and the creator then reads only through created_by. Name the
+            // creator, as create does, so no consumer of the stored ACL has to know that.
+            if ($principal?->isAppUser() && $record->created_by !== null
+                && is_array($acl['read'])
+                && array_intersect(['app_users', 'users', 'public', 'dashboard_users', 'roles'], array_keys($acl['read'])) === []) {
+                $acl['read'] = ['app_users' => [$record->created_by]] + $acl['read'];
+            }
+
+            $updateData['acl'] = $acl;
         }
 
         // The record's own columns are authoritative for the guard tuple; the caller-supplied
