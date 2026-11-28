@@ -281,9 +281,9 @@ reader must be named, and public access must be asked for:
 | no `acl`, `acl: null`, `acl: {}` | owner default: read + write `app_users: [creator]` (unchanged) | `null` / `{}`: **422** on `acl`; no `acl` key: ACL untouched |
 | `write` and/or `field_access`, no `read` | `read.app_users: [creator]` added, the rest kept as sent | **422** on `acl.read` |
 | `read: null` | replaced with `read.app_users: [creator]` | **422** on `acl.read` |
-| `read: {}`, `read: {app_users: []}`, unknown `read` keys only | `read.app_users: [creator]` added (the full owner default if nothing else was sent) | stored as `read: []`: owner-only |
+| `read: {}`, `read: {app_users: []}`, unknown `read` keys only | `read.app_users: [creator]` added (the full owner default if nothing else was sent) | stored as `read.app_users: [creator]`, the rest kept |
 | `read: {public: false}`, `read: {roles: [...]}`, `read: {dashboard_users: [...]}`, legacy `read: {users: [...]}` | stored as sent; owner-only for app users | stored as sent |
-| `read: {public: true}` | public, as before | public, as before |
+| `read: {public: true}` | public to app users, as before (not to keys, see below) | public to app users, as before (not to keys, see below) |
 
 Nothing is stored when an update is refused, data included. The 422 is the usual
 `VALIDATION_ERROR` body. Authorization still comes first: someone who may not change the
@@ -293,7 +293,9 @@ Why create repairs and update refuses: a create has no ACL yet, and the owner-on
 default is what an app user gets everywhere else, so adding the owner's read grant is the
 least surprising fix. `write` grants never widen reads and `field_access` can only redact,
 so both are kept. An update replaces an ACL the caller can see, and storing something
-other than what they sent would hide the mistake.
+other than what they sent would hide the mistake. The one repair on update is a `read`
+map that names nobody: the creator is written into it, as on create, so the stored ACL
+names its owner instead of leaving that to `created_by`.
 
 `acl: {}` on an update used to be dropped by request validation and leave the ACL as it
 was. An app user who sends it now gets 422 (the creator) or 403 (anyone else). Clients
@@ -302,6 +304,22 @@ should omit `acl` to leave it unchanged.
 **Unchanged:** server keys, the master key and dashboard sessions may still write an ACL
 with no `read` grant (or none at all) and keep the public-to-app-users meaning.
 `Record::canPrincipalRead()` is unchanged, so no stored row is reinterpreted.
+
+**Keys do not read `read.public: true`.** "Public" in this section means public to app
+users. A public key, and a server key other than the master key, reads a record only when
+it carries **no** `read` grant at all (`RecordAuthorizationService::canKeyRead()`); an
+explicit `read.public: true` is a grant, so keys get 404 for it (SEC-ACL-06). Two
+consequences of F4:
+
+- A public key on a public-read collection loses access to records an app user creates
+  with no reader (`write` only, `field_access` only, `read: null`). Those rows are now
+  owner-only, and used to be readable by the key only because they named no reader.
+- Setting `read.public: true` does not give that access back. The only rows a key reads
+  are rows with no `read` grant, which an app user can no longer create or set.
+
+An app whose client reads with a public key and no session must keep those records
+key-written. This inversion of "explicitly public" and "no grant" is pre-existing; it is
+tracked for ADR #33 section 6, which defines public access once for every principal.
 
 ### Finding stored records
 
@@ -323,4 +341,6 @@ grant is usually intended. Review each row with the app owner; only they know wh
 was meant to be public. To close one, the record's creator or a master key sets an
 explicit ACL through the record API, for example
 `{"read": {"app_users": [<creator>]}, "write": {"app_users": [<creator>]}}`, or
-`{"read": {"public": true}}` to keep it public on purpose.
+`{"read": {"public": true}}` to keep it public to app users on purpose. Note that the
+second form also ends key access to the row (see above): a row that public or server keys
+must keep reading has to stay without a `read` grant until ADR #33 section 6 lands.
