@@ -75,7 +75,7 @@ three designs:
 
 - the target collection is not readable by app users (`app_user_permissions.read` is not
   `true`), for example `orders.product → products` where products are read through a
-  public key or a function
+  public key or by your own backend
 - the target collection lets app users `create` but not `read` (a write-only inbox), and
   a later record relates to an entry the same user created there
 - a collaborator re-sends a whole record that holds a relation to a record only the owner
@@ -111,7 +111,11 @@ surfaces.
 stays: 201 for an existing user id, 422 "references missing app users" for a missing one.
 Any app user can probe app-user ids in their own app. They learn whether an id exists
 (roughly, how many users the app has), and through `?include=` on that relation, the
-user's display name. Contact details stay hidden (AUTH-04). The options:
+user's display name. Contact details stay hidden (AUTH-04). A file upload's ACL answers
+the same question: it refuses (422) `users` and `app_users` ids that are not users of the
+app. For email addresses, signup ("This email is already registered for this app.") and
+`resend-verification` (different messages for unknown, unverified and verified addresses)
+reveal whether an address has an account. The options:
 
 1. **Keep it, and rely on F5** (per-principal SDK rate limits). Sequential ids make the
    count cheap to estimate anyway, so the existence bit is low value. The display-name
@@ -121,8 +125,8 @@ user's display name. Contact details stay hidden (AUTH-04). The options:
    `null`, which is already what a deleted user resolves to.
 3. **Only allow "known" users**: the caller, and users named on records the caller can
    read (owner or ACL). It closes both the oracle and the name read-out. The cost: it
-   refuses valid relations to users the app learned about some other way (invites,
-   functions).
+   refuses valid relations to users the app learned about some other way (invites, your
+   own backend).
 
 Recommendation: option 1 for 1.1.x, plus a separate decision on whether `?include=` should
 name an app user to another app user who shares no readable record with them. Option 3,

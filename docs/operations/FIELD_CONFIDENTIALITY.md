@@ -60,9 +60,9 @@ caller's own term (`profile`), never the hidden path beneath it.
 |---|---|
 | `GET /records` with `?where=` / `?order=` | 422 if the query reads a hidden field |
 | `next_cursor` / `prev_cursor` | never built from a hidden field or a parent of one — the ordering is refused first |
-| `GET /search?q=` | a record whose only match is in a hidden field is **not** a match; `total` agrees with the page |
+| `GET /search?q=` | a record whose only match is in a hidden field is **not** a match, and `total` counts only visible matches. Pages are still cut before that filter, so a short page can reveal hidden matches (see [Known limitations](FEATURE_AVAILABILITY.md#search)) |
 | `?include=` of a record relation | the related record is filtered by **its own** field ACL (FIX-02D.1) |
-| `?include=` of an `app_users` relation | `name` only for app-user sessions; `email` and `email_verified_at` for dashboard and key principals |
+| `?include=` of an `app_users` relation | `name` for app users and public keys; `email` and `email_verified_at` only for secret and master keys and for dashboard members granted `app_users.read` |
 | Dashboard Inertia page | `data` filtered by the viewing member's field ACL |
 | Dashboard relation picker | `canUserRead` applied, and labels built from filtered data |
 | Devtools `query/explain` | same parser and same query surface, so the same 422 |
@@ -78,9 +78,13 @@ caller's own term (`profile`), never the hidden path beneath it.
   returned, and `total` reflects that.
 - **An app user resolving an `app_users` relation loses `email`.** `name` is unchanged.
   Dashboard and server-side principals are unaffected.
-- The 422 names no field value and no record. It does reveal *that* some field is not
-  readable by the caller — far less than the value, and something the caller already
-  learns from the redacted body.
+- The 422 names no field value and no record. It does reveal *that* some record in the
+  collection hides the field from the caller. The check reads every record of the
+  collection, including records the caller cannot read, so this can reveal a restriction
+  on a record the caller has never seen. For the same reason, any app user who may write
+  a record in the collection can store a `hidden_fields` entry naming another user (or,
+  for public keys, any entry at all) and so block that user's filtering and sorting on
+  the field across the collection.
 
 ## Two things DATA-01 deliberately did not change
 
@@ -139,10 +143,9 @@ The app-user relation picker prints `Name (#id)`. The id is what the picker subm
 email was decoration, and publishing it made every operator who could open a record page a
 reader of the whole roster's contact details.
 
-**Not closed by DATA-02:** `/apps/{app}/users` and `/apps/{app}/push` still serve the
-app-user roster, email addresses included, to any member of the app. There is no
-`app_users.read` capability in `App\Enums\Permission` to gate them with, so closing them is
-a permission-model decision rather than a fix.
+**Closed later, by the app-user PII change:** `/apps/{app}/users` requires the `app_users.read` permission
+(`AppPolicy::viewAppUsers`), and `/apps/{app}/push` shows app-user email addresses only to
+members who hold it (`AppUserVisibility::mayRead`). See [APP_USER_PII.md](APP_USER_PII.md).
 
 ## Record metadata and public keys (N1)
 
@@ -187,7 +190,10 @@ fields from records the key could already read.
 a public key now finds them absent. `MoziaRecord.acl`, `created_by` and `is_owner` are
 already optional in `@mozia/js`, and the SDK documents them as returned only to principals
 that may change the ACL. A client that needs ownership signs the user in and reads
-`is_owner`; a server that needs the ACL uses a secret key.
+`is_owner`. A server that needs the ACL reads it with a secret key, but only on records a
+secret key can read: a non-master secret key reads only records with no `read` grant, which
+since 1.1.1 excludes every record an app user creates, so for those it needs the master key
+(see [APP_KEYS.md](../APP_KEYS.md)).
 
 ## Hidden fields and public keys (N4)
 
@@ -240,4 +246,6 @@ reported as unknown (omitted) when the raw match set exceeds
 fields that any `hidden_fields` entry names, and its `?where=` / `?order=` on such a field
 is refused with 422 — including fields hidden only from a specific app user or dashboard
 role. A client that needs a field hidden from someone else signs the user in, so the
-user's own field ACL applies; a server that needs every field uses a secret key.
+user's own field ACL applies. A server that needs every field reads with a secret key, which
+sees all fields of the records it can read; for records created by app users that is only
+the master key in 1.1.1 (see [APP_KEYS.md](../APP_KEYS.md)).
