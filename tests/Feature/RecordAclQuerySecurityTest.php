@@ -69,7 +69,8 @@ function racl(): array
     $bob = AppUser::factory()->create(['app_id' => $app->id, 'name' => 'Bob']);
 
     // n => [acl, created_by]. Readable by:  ann {2,3,6,7,8}  bob {1,2,7,8}
-    // member (role "member", users.id = twin) {2,5,7,9}   keys {7}   owner/master/super: all
+    // member (role "member", users.id = twin) {2,5,7,9}   read-only key {7}
+    // owner/master/super and a secret key that may update records (A7): all
     $layout = [
         1 => [['read' => ['app_users' => [$bob->id]]], null],
         2 => [['read' => ['public' => true]], null],
@@ -138,7 +139,8 @@ function raclPrincipals(array $f): array
         'app user ann' => [fn ($t) => $t, raclSession($f['app'], $f['ann']), [2, 3, 6, 7, 8]],
         'app user bob' => [fn ($t) => $t, raclSession($f['app'], $f['bob']), [1, 2, 7, 8]],
         'dashboard member role' => [fn ($t) => $t->actingAs($f['member'], 'sanctum'), [], [2, 5, 7, 9]],
-        'secret rest key' => [fn ($t) => $t, raclKey($f['app'], AppKeyType::RestApiKey), [7]],
+        'read-only secret key' => [fn ($t) => $t, raclKey($f['app'], AppKeyType::Read), [7]],
+        'secret rest key' => [fn ($t) => $t, raclKey($f['app'], AppKeyType::RestApiKey), $all],
         'master key' => [fn ($t) => $t, raclKey($f['app'], AppKeyType::MasterKey), $all],
         'app owner' => [fn ($t) => $t->actingAs($f['owner'], 'sanctum'), [], $all],
         'super admin' => [fn ($t) => $t->actingAs(User::factory()->create(['is_super_admin' => true]), 'sanctum'), [], $all],
@@ -410,7 +412,7 @@ it('agrees with the model ACL on malformed and edge-case ACL shapes', function (
     $oracles = [
         'app user ann' => fn (Record $r) => $r->canPrincipalRead($annPrincipal, $f['app']),
         'dashboard member role' => fn (Record $r) => $r->canUserRead($f['member'], $f['app']),
-        'secret rest key' => fn (Record $r) => empty($r->acl) || ! isset($r->acl['read']),
+        'read-only secret key' => fn (Record $r) => empty($r->acl) || ! isset($r->acl['read']),
     ];
 
     foreach ($oracles as $label => $oracle) {

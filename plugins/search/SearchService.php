@@ -8,6 +8,7 @@ use Illuminate\Support\Arr;
 use Modules\Apps\app\Models\App;
 use Modules\Collections\app\Models\Collection as RecordCollection;
 use Modules\Records\app\Models\Record;
+use Modules\Records\app\Services\RecordAuthorizationService;
 
 class SearchService
 {
@@ -205,7 +206,12 @@ class SearchService
         }
 
         // Key principals see only records carrying no read ACL -- the rule
-        // RecordService::filterByAcl already applies on the records listing route.
+        // RecordService::filterByAcl already applies on the records listing route --
+        // unless the key reads every record of its app there too (A7).
+        if ($principal->isKey() && app(RecordAuthorizationService::class)->keyReadsEveryRecord($principal, $app)) {
+            return true;
+        }
+
         $acl = $record->acl;
 
         return empty($acl) || ! isset($acl['read']);

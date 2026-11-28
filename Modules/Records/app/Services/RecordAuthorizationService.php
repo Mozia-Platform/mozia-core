@@ -3,6 +3,7 @@
 namespace Modules\Records\app\Services;
 
 use App\Support\PrincipalDTO;
+use App\Support\Security\AppKeyCapabilityRegistry;
 use Modules\Apps\app\Models\App;
 use Modules\Collections\app\Models\Collection;
 use Modules\Records\app\Models\Record;
@@ -21,6 +22,10 @@ use Modules\Records\app\Models\Record;
  */
 class RecordAuthorizationService
 {
+    public function __construct(
+        protected AppKeyCapabilityRegistry $keyCapabilities,
+    ) {}
+
     public function canList(PrincipalDTO $principal, App $app, Collection $collection): bool
     {
         return $this->collectionAllows($principal, $app, $collection, 'read');
@@ -102,7 +107,8 @@ class RecordAuthorizationService
      * Gate::before grants a key principal by route capability alone, so the record ACL is
      * never consulted on the single-record routes. `RecordService::filterByAcl` already
      * restricts keys on the listing route to records carrying no read ACL; this is the
-     * same rule, so that `show` cannot return what `index` deliberately hides.
+     * same rule, so that `show` cannot return what `index` deliberately hides. A key that
+     * reads every record of its app (keyReadsEveryRecord) is the exception on both routes.
      */
     public function canKeyRead(PrincipalDTO $principal, App $app, Collection $collection, Record $record): bool
     {
@@ -118,9 +124,44 @@ class RecordAuthorizationService
             return false;
         }
 
+        if ($this->keyReadsEveryRecord($principal, $app)) {
+            return true;
+        }
+
         $acl = $record->acl;
 
         return empty($acl) || ! isset($acl['read']);
+    }
+
+    /**
+     * A7: whether a key reads every record of this app, whatever the record's read ACL.
+     *
+     * The master key does. So does a secret (server) key of this app that holds both
+     * `records.read` and `records.update`. Gate::before already lets such a key overwrite
+     * or delete any record of its app without consulting the ACL, and the update response
+     * returns the record in full, so the "no `read` grant only" rule withheld nothing from
+     * it: it only pushed trusted backends onto the master key, which also manages keys,
+     * roles, billing and the app itself. Every other key keeps that rule: public keys, the
+     * read-only `read` key, and a secret key whose scopes leave out either capability.
+     *
+     * Every key read path asks this one question: show (canKeyRead), the listing
+     * (RecordReadScope, filterByAcl), relation includes, search and realtime.
+     */
+    public function keyReadsEveryRecord(PrincipalDTO $principal, App $app): bool
+    {
+        if ($principal->isMasterKey) {
+            return true;
+        }
+
+        $appKey = $principal->appKey;
+
+        if (! $principal->isKey() || $principal->isPublicKey() || $appKey === null
+            || $principal->appId !== $app->id || $appKey->app_id !== $app->id) {
+            return false;
+        }
+
+        return $this->keyCapabilities->allowsCapability($appKey, 'records.read')
+            && $this->keyCapabilities->allowsCapability($appKey, 'records.update');
     }
 
     /**

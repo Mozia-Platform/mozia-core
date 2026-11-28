@@ -490,7 +490,7 @@ test('a public app key cannot read an owner-scoped record by id', function (AppK
         ->assertNotFound();
 })->with('public key types');
 
-test('a secret key cannot read an acl-restricted record by id either', function (): void {
+test('a read-only secret key cannot read an acl-restricted record by id either', function (): void {
     ['app' => $app, 'collection' => $collection, 'user' => $owner] = fix02Fixture();
     $record = Record::factory()->create([
         'app_id' => $app->id,
@@ -498,7 +498,9 @@ test('a secret key cannot read an acl-restricted record by id either', function 
         'created_by' => $owner->id,
         'acl' => ['read' => ['app_users' => [$owner->id]]],
     ]);
-    $key = AppKey::factory()->ofType(AppKeyType::RestApiKey)->create(['app_id' => $app->id]);
+    // A7: a secret key that may also update any record reads it (A7SecretKeyRecordReadTest).
+    // A key without records.update keeps the "no read grant only" rule.
+    $key = AppKey::factory()->ofType(AppKeyType::Read)->create(['app_id' => $app->id]);
 
     $this->getJson(fix02RecordsUrl($app, $collection, $record), ['X-Mozia-App-Key' => $key->rawKey])
         ->assertNotFound();

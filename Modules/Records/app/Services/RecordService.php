@@ -95,6 +95,10 @@ class RecordService
             }
 
             if ($principal->isKey()) {
+                if (app(RecordAuthorizationService::class)->keyReadsEveryRecord($principal, $app)) {
+                    return $result;
+                }
+
                 $filtered = $result['items']->filter(function (Record $record): bool {
                     $acl = $record->acl;
 
