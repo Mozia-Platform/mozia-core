@@ -18,9 +18,10 @@ collection. An app user could store such an ACL without meaning to, by sending o
 
 - **Create:** an app user's ACL without a reader now gets the owner-only read grant
   (`read.app_users: [creator]`). The rest of the ACL is kept as sent.
-- **Update:** an app user who sends `acl: null`, `acl: {}` or an ACL without `read` gets
-  **422** `VALIDATION_ERROR` on `acl` or `acl.read`, and nothing is stored. To leave the ACL
-  unchanged, omit `acl`.
+- **Update:** an app user who sends `acl: null` or an ACL without `read` gets **422**
+  `VALIDATION_ERROR` on `acl` or `acl.read`, and nothing is stored. `acl: {}` still means
+  "no ACL change", as in 1.1.0, because the SDKs send `{}` for an empty ACL object. To
+  leave the ACL unchanged, omit `acl`.
 - To make a record public on purpose, send `read.public: true`.
 - Server keys, the master key and dashboard sessions are unchanged.
 
@@ -73,8 +74,8 @@ anyone, on show, list, search, `?include=` and realtime, and `?where=`/`?order=`
 field are refused as for any other hidden field. Secret keys and the master key still see
 every field. Details: [FIELD_CONFIDENTIALITY.md](FIELD_CONFIDENTIALITY.md).
 
-_Draft note: written against #35 at a5746da (N4 commits 56df89b, badfc45, a5746da).
-Re-check if #35 changes before merge._
+_Draft note: written against #35 at 0f6f9a0 (N4 commits 56df89b, badfc45, a5746da,
+0f6f9a0) and #30 at 6e8894e. Re-check if either changes before merge._
 
 ### N3: realtime no longer drops a second write in the same second (#32)
 
@@ -113,7 +114,7 @@ that leave the field out. Details: [SCHEMA_VALIDATION.md](SCHEMA_VALIDATION.md).
 | Request | 1.1.0 | 1.1.1 | Opt out |
 |---|---|---|---|
 | App-user create, ACL without `read` | stored as is, readable by all app users | owner-only read added | none |
-| App-user update, `acl` null / `{}` / no `read` | stored (or `{}` ignored) | `422` | none; omit `acl` |
+| App-user update, `acl: null` or no `read` | stored | `422` (`acl: {}` still leaves the ACL unchanged) | none; omit `acl` |
 | SDK traffic over budget | one bucket per app | per principal + app ceiling; failed auth per address | raise the limits (see below) |
 | Over-budget request that fails authentication | `401`/`403`/`404` | `429 RATE_LIMIT` | none |
 | App-user write without permission, invalid body | `422` (existing id) | `404` | none |
