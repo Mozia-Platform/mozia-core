@@ -259,12 +259,13 @@ export API="http://127.0.0.1:8080/api/apps/${APP_ID}"
 | Key type | Secret? | Use it |
 | --- | --- | --- |
 | `client_key`, `javascript_key`, `dotnet_key` | no | In browsers and mobile apps. Public by design. |
-| `rest_api_key`, `master_key`, `webhook_key`, `file_key` | **yes** | **Server-side only.** |
+| `rest_api_key`, `master_key`, `webhook_key`, `file_key` | **yes** | **Server-side only.** `webhook_key` authorizes nothing (Core has no outbound webhooks); `file_key` reaches files only. |
 
 **Never ship a secret key in a browser bundle or a mobile binary.** Anything shipped to a
-device can be read out of it, and the secret key types carry write access to every record
-in the app. Client applications authenticate with a public key plus the end user's own
-session token.
+device can be read out of it, and `rest_api_key` and `master_key` can write every record
+in the app; the master key also reads every record and manages the app's keys. What each
+type may do: [APP_KEYS.md](APP_KEYS.md). Client applications authenticate with a public
+key plus the end user's own session token.
 
 ```bash quickstart
 mint_key() {
@@ -429,8 +430,10 @@ echo "File uploaded, and an unauthenticated request for it is refused (401)."
 > **Publication status.** `mozia-cli` 0.1.0 on npm declares MIT in its metadata; the
 > licence is Apache-2.0, and 0.2.0 will be published under it.
 >
-> **Client SDKs do not offer push or cloud functions.** Core serves those only to a server key
-> (`X-Mozia-Api-Key`), which must never ship in a client. In `@mozia/js` 0.3.0 and
+> **Client SDKs do not offer push or cloud functions, and Core does not serve them either.**
+> Push sending answers `501 PUSH_UNAVAILABLE` even to a server key that holds `push.send`.
+> Cloud Code is disabled: no key type may manage or invoke functions or hooks (keys get
+> `403`), and Dashboard sessions get `503 CLOUD_CODE_DISABLED`. In `@mozia/js` 0.3.0 and
 > `@mozia/react-native` 0.2.0, the client SDKs' `push` and `functions` methods fail locally with
 > code `CLIENT_UNSUPPORTED`, without sending a request.
 >

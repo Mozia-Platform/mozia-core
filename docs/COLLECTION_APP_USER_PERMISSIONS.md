@@ -39,6 +39,9 @@ that was never opened.
 
 **Secret** key and dashboard principals are unaffected. A `rest_api_key` or `master_key` reaches
 every collection exactly as before, which is the point: these are your server's credentials.
+Reaching a collection is not reading every record in it: a secret key other than the master key
+still reads only records whose ACL has no `read` grant, which excludes every record an app user
+creates ([APP_KEYS.md](APP_KEYS.md)).
 
 **Public** key types — `javascript_key`, `client_key`, `dotnet_key` — are not. They ship inside a
 browser bundle or an app binary, so anyone can extract one, and they are now gated the same way:
@@ -154,7 +157,9 @@ Three independent checks, in order. Each can only narrow what the previous one a
    app-user sessions and public keys are judged against their own map.
 3. **Record and field ACL** — may *this* caller touch *this* row, and which fields?
 
-A secret key skips step 2: it is your server, and it reaches every collection.
+A secret key skips step 2: it is your server, and it reaches every collection. Step 3 still
+applies to its reads: a non-master secret key reads only records with no `read` grant, while
+the master key reads every record ([APP_KEYS.md](APP_KEYS.md)).
 
 ## Known gap: the CLI cannot opt a collection in yet
 
