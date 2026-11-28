@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\Route;
 |
 */
 
-Route::middleware(['mozia.app-auth', 'throttle:sdk', 'mozia.quota', 'mozia.scope', 'mozia.log-request'])->prefix('apps/{app}')->group(function (): void {
+Route::middleware(['mozia.throttle-unauthenticated', 'mozia.app-auth', 'mozia.throttle-sdk', 'mozia.quota', 'mozia.scope', 'mozia.log-request'])->prefix('apps/{app}')->group(function (): void {
     Route::post('/realtime/subscribe', [RealtimeController::class, 'subscribe'])
         ->name('api.realtime.subscribe');
     Route::post('/realtime/unsubscribe', [RealtimeController::class, 'unsubscribe'])
@@ -30,7 +30,7 @@ Route::middleware(['mozia.app-auth', 'throttle:sdk', 'mozia.quota', 'mozia.scope
         ->name('api.broadcasting.auth');
 });
 
-Route::middleware(['mozia.api-key', 'throttle:sdk', 'mozia.quota', 'mozia.scope', 'mozia.log-request'])->prefix('apps/{app}')->group(function (): void {
+Route::middleware(['mozia.throttle-unauthenticated', 'mozia.api-key', 'mozia.throttle-sdk', 'mozia.quota', 'mozia.scope', 'mozia.log-request'])->prefix('apps/{app}')->group(function (): void {
 
     // Push notifications
     Route::post('/push/send', [PushController::class, 'send'])

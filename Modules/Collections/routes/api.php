@@ -4,7 +4,7 @@ use Illuminate\Support\Facades\Route;
 use Modules\Collections\app\Http\Controllers\CollectionController;
 use Modules\Collections\app\Http\Controllers\CollectionMigrationController;
 
-Route::middleware(['mozia.app-auth', 'throttle:sdk', 'mozia.quota', 'mozia.scope', 'mozia.log-request'])->prefix('apps/{app}')->group(function (): void {
+Route::middleware(['mozia.throttle-unauthenticated', 'mozia.app-auth', 'mozia.throttle-sdk', 'mozia.quota', 'mozia.scope', 'mozia.log-request'])->prefix('apps/{app}')->group(function (): void {
     Route::get('/collections', [CollectionController::class, 'index'])->name('api.collections.index');
     Route::post('/collections', [CollectionController::class, 'store'])->name('api.collections.store');
     Route::get('/collections/{collection}', [CollectionController::class, 'show'])->name('api.collections.show');

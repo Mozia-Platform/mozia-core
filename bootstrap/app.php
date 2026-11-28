@@ -3,6 +3,7 @@
 use App\Exceptions\CloudCode\CloudCodeDisabledException;
 use App\Exceptions\Push\PushUnavailableException;
 use App\Http\Middleware\AddRequestId;
+use App\Http\Middleware\AuthenticateAppUser;
 use App\Http\Middleware\AuthenticateWithMoziaKey;
 use App\Http\Middleware\EnforceQuota;
 use App\Http\Middleware\EnsureDevtoolsEnabled;
@@ -12,11 +13,14 @@ use App\Http\Middleware\HandleInertiaRequests;
 use App\Http\Middleware\LimitRequestSize;
 use App\Http\Middleware\LogApiRequest;
 use App\Http\Middleware\ResolveAppContext;
+use App\Http\Middleware\ThrottleSdkRequests;
+use App\Http\Middleware\ThrottleUnauthenticatedSdkRequests;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets;
 use Illuminate\Http\Request;
+use Illuminate\Routing\Middleware\SubstituteBindings;
 use Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful;
 
 return Application::configure(basePath: dirname(__DIR__))
@@ -60,14 +64,39 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $middleware->alias([
             'mozia.api-key' => AuthenticateWithMoziaKey::class,
-            'mozia.app-auth' => \App\Http\Middleware\AuthenticateAppUser::class,
+            'mozia.app-auth' => AuthenticateAppUser::class,
             'mozia.context' => ResolveAppContext::class,
             'mozia.quota' => EnforceQuota::class,
             'mozia.scope' => EnsureResourceBelongsToApp::class,
             'mozia.devtools' => EnsureDevtoolsEnabled::class,
             'mozia.limit-size' => LimitRequestSize::class,
             'mozia.log-request' => LogApiRequest::class,
+            'mozia.throttle-unauthenticated' => ThrottleUnauthenticatedSdkRequests::class,
+            'mozia.throttle-sdk' => ThrottleSdkRequests::class,
         ]);
+
+        // F5: on SDK routes the order is unauthenticated budget -> authentication ->
+        // principal budget -> route-model binding. Each entry is inserted directly before
+        // SubstituteBindings, so they keep the order written here, and the router sorts any
+        // route that uses them into it whatever the route file declares.
+        //
+        // Authentication goes before binding so that a missing id is not a second oracle:
+        // a caller without valid credentials gets 401 whether or not the record exists,
+        // and a signed-in caller's 404 for a missing id is counted in the same principal
+        // bucket, with the same X-RateLimit-* headers, as the 404 for a record it may not
+        // read. Both auth middleware resolve {app} themselves and never read a bound model.
+        //
+        // ThrottleSdkRequests is listed here under its own name. It must not extend
+        // ThrottleRequests: that class already sits higher in the list (ahead of
+        // AuthenticatesSessions), which is what used to hoist `throttle:sdk` before auth.
+        foreach ([
+            ThrottleUnauthenticatedSdkRequests::class,
+            AuthenticateAppUser::class,
+            AuthenticateWithMoziaKey::class,
+            ThrottleSdkRequests::class,
+        ] as $sdkMiddleware) {
+            $middleware->prependToPriorityList(before: SubstituteBindings::class, prepend: $sdkMiddleware);
+        }
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->dontFlash([
@@ -161,8 +190,10 @@ return Application::configure(basePath: dirname(__DIR__))
 
         // The throttle middleware puts Retry-After and X-RateLimit-* on the exception. A
         // fresh JSON response would drop them, and a client could not tell when to retry.
+        // F5: answered on every API request, like the REL-06 codes above, so a plain curl
+        // that is refused for its address also gets RATE_LIMIT rather than an HTML page.
         $exceptions->render(function (\Illuminate\Http\Exceptions\ThrottleRequestsException $e, Request $request) {
-            if ($request->expectsJson()) {
+            if ($request->expectsJson() || $request->is('api/*')) {
                 return response()->json([
                     'success' => false,
                     'message' => 'Rate limit exceeded',
