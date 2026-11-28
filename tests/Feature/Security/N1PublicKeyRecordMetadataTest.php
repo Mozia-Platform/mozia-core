@@ -230,15 +230,50 @@ test('hiding the metadata changes nothing about which records a public key reads
 |--------------------------------------------------------------------------
 */
 
+/**
+ * The ACL exactly as n1Fixture() stored it. JsonResource's filter used to pass every
+ * all-numeric-keyed array through array_values(), so the id-keyed `field_access` map
+ * reached even the principals allowed to see it as `[["salary"]]`, the id gone.
+ *
+ * @return array<string, mixed>
+ */
+function n1StoredAcl(AppUser $owner, AppUser $other): array
+{
+    return [
+        'write' => ['app_users' => [$owner->id]],
+        'field_access' => ['hidden_fields' => ['app_users' => [$other->id => ['salary']]]],
+    ];
+}
+
+/** The field ACL is a JSON object keyed by the other user's id, not a list. */
+function n1AssertIdKeyedFieldAccess(TestResponse $response, AppUser $other): void
+{
+    expect((string) $response->getContent())
+        ->toContain('"hidden_fields":{"app_users":{"'.$other->id.'":["salary"]}}');
+}
+
 test('the creator still sees the acl, the owner id and that they own the record', function (): void {
     ['app' => $app, 'collection' => $collection, 'owner' => $owner, 'other' => $other, 'record' => $record] = n1Fixture();
+    $headers = n1Session($app, $owner);
 
-    $this->getJson(n1Url($app, $collection, $record), n1Session($app, $owner))
+    $show = $this->getJson(n1Url($app, $collection, $record), $headers)
         ->assertOk()
         ->assertJsonPath('data.is_owner', true)
         ->assertJsonPath('data.created_by', $owner->id)
         ->assertJsonPath('data.acl.write.app_users', [$owner->id])
-        ->assertJsonPath('data.acl.field_access.hidden_fields.app_users.'.$other->id, ['salary']);
+        ->assertJsonPath('data.acl.field_access.hidden_fields.app_users.'.$other->id, ['salary'])
+        ->assertJsonPath('data.acl', n1StoredAcl($owner, $other));
+
+    n1AssertIdKeyedFieldAccess($show, $other);
+
+    // A listing is filtered twice, per record and again by the resource collection.
+    $index = $this->getJson(n1Url($app, $collection), $headers)
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.is_owner', true)
+        ->assertJsonPath('data.0.acl', n1StoredAcl($owner, $other));
+
+    n1AssertIdKeyedFieldAccess($index, $other);
 });
 
 test('another app user still gets only is_owner false', function (): void {
@@ -261,29 +296,32 @@ test('another app user still gets only is_owner false', function (): void {
 });
 
 test('a server-side key still sees the acl and the owner id, and no ownership verdict', function (AppKeyType $type): void {
-    ['app' => $app, 'collection' => $collection, 'owner' => $owner, 'record' => $record] = n1Fixture();
+    ['app' => $app, 'collection' => $collection, 'owner' => $owner, 'other' => $other, 'record' => $record] = n1Fixture();
     $headers = n1Key($app, $type);
 
     $this->getJson(n1Url($app, $collection, $record), $headers)
         ->assertOk()
         ->assertJsonPath('data.created_by', $owner->id)
         ->assertJsonPath('data.acl.write.app_users', [$owner->id])
+        ->assertJsonPath('data.acl', n1StoredAcl($owner, $other))
         ->assertJsonMissingPath('data.is_owner');
 
     $this->getJson(n1Url($app, $collection), $headers)
         ->assertOk()
         ->assertJsonPath('data.0.created_by', $owner->id)
-        ->assertJsonPath('data.0.acl.write.app_users', [$owner->id]);
+        ->assertJsonPath('data.0.acl.write.app_users', [$owner->id])
+        ->assertJsonPath('data.0.acl', n1StoredAcl($owner, $other));
 })->with('n1 server key types');
 
 test('a dashboard member who manages the record still sees the acl over the api', function (): void {
-    ['app' => $app, 'collection' => $collection, 'owner' => $owner, 'record' => $record, 'admin' => $admin] = n1Fixture();
+    ['app' => $app, 'collection' => $collection, 'owner' => $owner, 'other' => $other, 'record' => $record, 'admin' => $admin] = n1Fixture();
 
     $this->actingAs($admin, 'sanctum')
         ->getJson(n1Url($app, $collection, $record))
         ->assertOk()
         ->assertJsonPath('data.created_by', $owner->id)
-        ->assertJsonPath('data.acl.write.app_users', [$owner->id]);
+        ->assertJsonPath('data.acl.write.app_users', [$owner->id])
+        ->assertJsonPath('data.acl', n1StoredAcl($owner, $other));
 });
 
 test('a read-only dashboard member still receives no acl over the api', function (): void {
