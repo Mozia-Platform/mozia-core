@@ -262,3 +262,101 @@ dashboard id, and the server requires the ACL's author to be the record's creato
 Go through `Record::appUserIdsIn()` and `Record::dashboardUserIdsIn()`. They are the only
 readers, they apply the fail-closed rule in one place, and they drop non-integer entries.
 Do not index the array directly — that is how a consumer reintroduces the collision.
+
+## App-user ACLs must name a reader (F4)
+
+A record ACL with no usable `read` grant -- no `read` key, or `read: null` -- reads as
+**public**: every app user with read on the collection can read the record, and so can a
+public key where the collection allows public reads. That is the documented meaning for
+records written by a server key or the dashboard, and it does not change.
+
+App users used to be able to write such an ACL by accident. The owner-only default was
+applied only when the ACL was absent or empty, so a create carrying just `write`, just
+`field_access`, or `read: null` published the record, and so did an update that set the
+ACL to `null` or to a write-only map. An app user's write is now held to the rule that a
+reader must be named, and public access must be asked for:
+
+| App-user input | Create | Update (PUT and PATCH) |
+|---|---|---|
+| no `acl`, `acl: null`, `acl: {}` | owner default: read + write `app_users: [creator]` (unchanged) | `null`: **422** on `acl`; no `acl` key or `acl: {}`: ACL untouched, data applied (unchanged) |
+| `write` and/or `field_access`, no `read` | `read.app_users: [creator]` added, the rest kept as sent | **422** on `acl.read` |
+| `read: null` | replaced with `read.app_users: [creator]` | **422** on `acl.read` |
+| `read: {}` or unknown `read` keys only | dropped by validation, so as above: the full owner default if nothing else was sent, otherwise `read.app_users: [creator]` added and the rest kept | `read` stored as `{app_users: [creator]}`, the rest kept as sent |
+| a `read` that grants nobody: empty `app_users`, `users`, `dashboard_users` or `roles` lists, `public: false`, or any mix of them -- e.g. `read: {app_users: []}`, `read: {public: false, app_users: []}` | `read` replaced with `{app_users: [creator]}`; `write` and `field_access` kept as sent | `read` stored as `{app_users: [creator]}`; `write` and `field_access` kept as sent |
+| a non-empty `read.app_users` list | stored as sent; the creator is not added (they read via `created_by`) | stored as sent |
+| non-empty `read.roles`, `read.dashboard_users` or legacy `read.users`, no non-empty `app_users` | stored as sent; owner-only for app users | stored as sent |
+| `read: {public: true}` | public to app users, as before (not to keys, see below) | public to app users, as before (not to keys, see below) |
+
+Nothing is stored when an update is refused, data included. The 422 is the usual
+`VALIDATION_ERROR` body. Authorization still comes first: someone who may not change the
+ACL at all gets 403 (or 404) whatever ACL they sent.
+
+Why create repairs and update refuses: a create has no ACL yet, and the owner-only
+default is what an app user gets everywhere else, so adding the owner's read grant is the
+least surprising fix. `write` grants never widen reads and `field_access` can only redact,
+so both are kept. An update replaces an ACL the caller can see, and storing something
+other than what they sent would hide the mistake. The one repair on update is a `read`
+map that names nobody: it is replaced with the creator's grant, as on create, so the
+stored ACL names its owner instead of leaving that to `created_by`.
+
+"Names nobody" (`RecordService::readGrantNamesNobody()`) means `read.public` is not
+strictly `true` and none of `app_users`, `users`, `dashboard_users` and `roles` is a
+non-empty list. Validation keeps an empty list (`read: {app_users: []}` reaches the
+service as exactly that), so the test is on the lists' contents, not on which keys are
+present. The whole map is replaced rather than merged: an empty list grants nobody and
+every check reads `public` with `=== true`, so the dropped keys change no decision for
+any principal, and the stored shape is the same whatever empty form was sent. A
+non-empty list is never rewritten, even one that admits no app user (`roles`,
+`dashboard_users`, the fail-closed legacy `users`); such a record is owner-only for app
+users through `created_by`, and its stored ACL does not name the owner.
+
+`acl: {}` (or `[]`) on an update means "no ACL change", as in 1.1.0: the ACL is left
+byte-for-byte as it was and the rest of the update applies. Every SDK sends `{}` when a
+caller passes an empty ACL object, and responses can show `"acl": {}`, so a round-trip
+must not fail. Because nothing about the ACL changes, a collaborator who sends it is not
+held to the creator-only ACL check either. An empty ACL never reaches storage, so it
+never reads as public. Clients should still omit `acl` to leave it unchanged.
+
+**Unchanged:** server keys, the master key and dashboard sessions may still write an ACL
+with no `read` grant (or none at all) and keep the public-to-app-users meaning.
+`Record::canPrincipalRead()` is unchanged, so no stored row is reinterpreted.
+
+**Keys do not read `read.public: true`.** "Public" in this section means public to app
+users. A public key, and a server key other than the master key, reads a record only when
+it carries **no** `read` grant at all (`RecordAuthorizationService::canKeyRead()`); an
+explicit `read.public: true` is a grant, so keys get 404 for it (SEC-ACL-06). Two
+consequences of F4:
+
+- A public key on a public-read collection loses access to records an app user creates
+  with no reader (`write` only, `field_access` only, `read: null`). Those rows are now
+  owner-only, and used to be readable by the key only because they named no reader.
+- Setting `read.public: true` does not give that access back. The only rows a key reads
+  are rows with no `read` grant, which an app user can no longer create or set.
+
+An app whose client reads with a public key and no session must keep those records
+key-written. This inversion of "explicitly public" and "no grant" is pre-existing; it is
+tracked for ADR #33 section 6, which defines public access once for every principal.
+
+### Finding stored records
+
+There is no data migration. Records an app user created or updated before this change may
+still carry an ACL with no reader. They stay readable exactly as before. This read-only
+query lists them (the `read` test is the same clause the record listing uses):
+
+```sql
+SELECT r.id, r.app_id, r.collection_id, r.created_by, r.acl
+FROM records r
+WHERE r.created_by IS NOT NULL
+  AND r.deleted_at IS NULL
+  AND COALESCE(jsonb_typeof(r.acl -> 'read'), 'null') = 'null'
+ORDER BY r.app_id, r.id;
+```
+
+Drop the `created_by` filter to include key- and dashboard-written rows, where no `read`
+grant is usually intended. Review each row with the app owner; only they know whether it
+was meant to be public. To close one, the record's creator or a master key sets an
+explicit ACL through the record API, for example
+`{"read": {"app_users": [<creator>]}, "write": {"app_users": [<creator>]}}`, or
+`{"read": {"public": true}}` to keep it public to app users on purpose. Note that the
+second form also ends key access to the row (see above): a row that public or server keys
+must keep reading has to stay without a `read` grant until ADR #33 section 6 lands.
