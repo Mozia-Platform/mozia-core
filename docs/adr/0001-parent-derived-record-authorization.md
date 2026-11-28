@@ -5,7 +5,7 @@
 | **Status** | Proposed (design only; no code in this change) |
 | **Date** | 2026-11-28 |
 | **Target release** | Core 1.2.0 (minor, additive, opt-in per collection) |
-| **Depends on** | Core 1.1.1: F4 (fail-closed app-user ACLs), F5 (rate limit), N3 (realtime event identity), F6 (authorize before validate) and N1 (public-key ACL visibility) |
+| **Depends on** | Core 1.1.1: F4 (fail-closed app-user ACLs), F5 (rate limit), N3 (realtime event identity), F6 (authorize before validate; readable relation targets by default for app users) and N1 (public-key ACL visibility) |
 | **Findings closed** | F1 (no revocation of history), F2 (sender impersonation), F3 (message injection); N2 as a side effect |
 | **Decision owner** | Core owner (decision D2 of the 38D.0 report: approve generic primitives instead of chat-specific code or a relay) |
 
@@ -78,6 +78,11 @@ PostgreSQL 16.16, Reverb. 35 cases: 17 PASS, 18 XFAIL, 0 XPASS, 0 FAIL.
   The client chooses who can read what it writes, including users that do not exist yet.
 - Runtime: Carol, with no access to the conversation, created a message in it (201). A member saw
   it over REST and received it live (SEC-INJECT-01).
+- **Status after 1.1.1 (F6).** An app user's relation to a record they cannot read is refused
+  exactly like a relation to a missing record (section 1.5), so Carol's create is refused with 422
+  on `data.conversation_id`. What stays open for 1.2.0: a user who can **read** the parent may
+  still create children in it (no read-only members), and the client still chooses the child's
+  ACL. Under the 1.1.1 compatibility override F3 reopens entirely.
 
 ### 1.3 Approved target policies
 
@@ -107,13 +112,31 @@ flag leaves these gaps, each of which this ADR closes explicitly:
 | No membership-administration right | "who may change the parent ACL" stays creator-only with no extension point (policy 6) | 2.3 |
 | Child ACLs and the creator shortcut still grant | a sender grants outsiders read on their message; a removed author keeps their own messages (`Record.php:89-92`) | 2.4 |
 | No rule for changing the parent field | a member moves a message into a conversation they cannot post to (PATCH `conversation_id`) | 2.5, 3.6 |
-| No create-time check beyond read | F3 stays open for read-only members; relation errors stay an oracle | 3.5 |
+| No create-time check beyond read | F3 stays open for read-only members (1.1.1 already refuses users who cannot read the parent, and its relation errors are no longer an oracle, 1.5) | 3.5 |
 | Realtime evaluates the snapshot only | no signal at removal time; the client keeps rendering history it may no longer read | 3.8 |
 | No parent lifecycle | `on_delete` is validated (`app/Support/Schema/CollectionSchemaValidator.php:78-80`) but enforced nowhere; deleting a parent leaves orphans with undefined access | 5.2 |
 | No identifier canonicalisation | relation values may be numeric strings (`RecordSchemaValidator.php:222-238`); an SQL join and the PHP check would disagree on `"12"`, `"12.0"` or `"1e1"` | 3.2 |
 | No depth or cycle rule | relations may target their own collection (`CollectionSchemaValidator.php:58-71`) | 5.4 |
 | No author | F2 stays open | 4 |
 | No key or public semantics | public keys read "no `read` key" rows but not `read.public: true` rows (SEC-ACL-06) | 6 |
+
+### 1.5 Relation targets in Core 1.1.1 (agreed security model)
+
+Owner-agreed for 1.1.1 and the baseline this ADR builds on:
+
+- An app user's relation to a record (any relation field whose target is a collection, create,
+  `PUT` and `PATCH`, `mode: one` and `mode: many`) requires the target to be **readable** by that
+  app user: the target collection's app-user `read` gate, then the record's read ACL, which is
+  exactly what `GET /records/{id}` answers. This is the default.
+- An unreadable target and a missing one are indistinguishable: same status, error key, message,
+  error order and other fields' errors (`RelationAccessGuard`, `docs/operations/IDENTIFIER_DISCLOSURE.md`).
+- The compatibility override `MOZIA_RECORDS_RELATION_REQUIRE_READABLE=false`
+  (`mozia.records.relation_require_readable`) is global, explicit and documented as **reopening
+  the vulnerability** (the oracle and F3). It is a bridge, not a policy.
+- Keys and dashboard principals keep the existence-only check. Relations to `app_users` keep it
+  too (there is no "readable app user"; a documented residual).
+- **Advanced per-relation authorization policies belong to 1.2.0** (decision D7): per-field
+  exceptions, allow-lists, and the parent rights of this ADR.
 
 ---
 
@@ -399,8 +422,10 @@ In `RecordService::create` (`:172-243`), for an inheriting collection and an app
 1. canonicalise the parent id (3.2);
 2. `SELECT … FROM records WHERE app_id = ? AND collection_id = :parent AND id = ? AND deleted_at IS NULL FOR SHARE`;
 3. if the row is missing **or not readable by P**: 422 on `data.<field>` with one message for
-   both cases ("The conversation_id relation does not reference a record you can use."), so the
-   error is not an existence oracle (F6);
+   both cases, so the error is not an existence oracle (F6). It reuses the 1.1.1 message
+   ("The conversation_id relation references missing records in conversations."), so inheriting
+   and non-inheriting fields answer alike. This check is part of the policy: it applies even
+   when the 1.1.1 override `mozia.records.relation_require_readable` is off;
 4. if readable but `create_child` is not granted (read-only member): **403 `PARENT_FORBIDDEN`**.
    The parent's existence is not secret to someone who can read it;
 5. apply `child_read_acl` (2.4) and `author.field` (4.3);
@@ -410,9 +435,11 @@ In `RecordService::create` (`:172-243`), for an inheriting collection and an app
 the message commits while the sender was a member, or the removal commits first and the create
 is refused. Without the lock, a send racing a removal could commit after the removal.
 
-The existence-only relation check in `RecordSchemaValidator::validateRelationValue` (`:138-220`)
-stays for non-inheriting relations. Requiring read access to every relation target is the
-separate, generic decision D7.
+For non-inheriting relations, 1.1.1 already requires an app user's relation target to be
+readable, by default and for every relation field (`RelationAccessGuard`, section 1.5); key and
+dashboard principals keep the existence-only check in `RecordSchemaValidator::validateRelationValue`
+(`:138-220`). 1.2.0 does not change that default. Per-relation policies on top of it (per-field
+exceptions, allow-lists) are the separate, generic decision D7.
 
 ### 3.6 Update authorization and moving a child
 
@@ -699,6 +726,8 @@ principal kind that passes its collection gate.
 - **Behaviour change outside opted-in collections:** only section 6 (public keys may read
   `read.public: true` rows of collections whose `public_key_permissions.read` is true) and N2
   (`created_by` in the internal realtime snapshot, not in payloads). Both are in the release notes.
+  The readable-relation-target default (section 1.5) is a 1.1.1 change, not a 1.2.0 one; 1.2.0
+  keeps it and its global override as they are.
 - **Documentation:** a new `docs/operations/ACCESS_POLICIES.md`, updates to
   `docs/COLLECTION_APP_USER_PERMISSIONS.md` ("Layering" gains a fourth step), `FIELD_CONFIDENTIALITY.md`
   (author projection) and `QUERY_SEMANTICS_CONTRACT.md` (C8.1 and C9 under inheritance), and an
@@ -733,8 +762,9 @@ Core must emit these codes through `ApiResponse` (`app/Http/Traits/ApiResponse.p
     app-user writes outside inheriting collections, and the parent predicate inherits it.
   - **N3** monotonic realtime event identity: without it, `access.revoked` and `record.removed`
     can be suppressed (3.8).
-  - **F6** authorize before validating PUT/PATCH and uniform relation errors: 3.5 and 3.6 build on
-    that order.
+  - **F6** authorize before validating PUT/PATCH, and readable relation targets by default for
+    app users with indistinguishable unreadable and missing targets (section 1.5): 3.5 and 3.6
+    build on that order and reuse its error shape.
   - **N1** no ACL or `created_by` for public keys: section 6 assumes it.
   - **F5** per-principal rate limits: the membership-change fan-out and `access.granted` re-queries
     must not be able to starve other users of the app.
@@ -754,7 +784,7 @@ Proposed files under `tests/Feature/Access/`:
 | `AccessPolicyValidationTest` | 2.1 rules: field type and mode, same app, one level, rename and schema-edit guards, `on_delete`, malformed policy fails closed, visibility of the column |
 | `ParentDerivedReadTest` | show, list, query, count, cursor pages for members, removed members, late joiners, the parent creator, the child creator after removal, narrowing rows, legacy rows, soft-deleted parent, non-canonical parent id |
 | `ParentDerivedScopeParityTest` | for a generated matrix of parent and child ACL shapes and principals, `RecordReadScope` SQL equals the model decision row for row (the `RecordAclQuerySecurityTest` pattern), and `filterByAcl` drops nothing (REL-03 guard silent) |
-| `ParentDerivedCreateTest` | `create_child` sources `read`/`write`/`acl`; read-only member 403 `PARENT_FORBIDDEN`; missing and unreadable parent give identical 422; `child_read_acl` reject and narrow; `FOR SHARE` race with a removal (two connections) |
+| `ParentDerivedCreateTest` | `create_child` sources `read`/`write`/`acl`; read-only member 403 `PARENT_FORBIDDEN`; missing and unreadable parent give identical 422, also with `mozia.records.relation_require_readable` off; `child_read_acl` reject and narrow; `FOR SHARE` race with a removal (two connections) |
 | `ParentDerivedWriteTest` | update and delete rules of 2.5; `PARENT_IMMUTABLE`; key moves; child ACL changes |
 | `ParentMembershipManageTest` | `manage: creator` (SEC-ADMIN-01 shape) and `creator_and_acl`; delegated managers cannot touch `write`, `manage`, `field_access` or the creator |
 | `ParentDerivedIncludeSearchTest` | `?include=` both directions, search plugin, devtools |
@@ -767,7 +797,8 @@ Proposed files under `tests/Feature/Access/`:
 Existing suites that pin today's behaviour and must be **deliberately** updated, not
 suppressed: `Fix02SdkWriteAuthTest` (`:532`, `:549`, redaction of `created_by`),
 `Phase0RealtimeConfidentialityTest` (realtime payload shape), `RecordSchemaValidationTest`
-(existence-only relations, `:152`, `:230`, for non-inheriting fields they stay),
+(existence-only relations, `:152`, `:230`: they stay for key and dashboard principals; app users
+are covered by the 1.1.1 F6 tests),
 `Fix02bCollectionAuthorizationTest` (`:602-645`, key-readable legacy rows; extended for
 `read.public`).
 
@@ -783,7 +814,7 @@ removed in the new template, not tolerated.
 
 | Case | v1.1.0 | Expected on 1.2.0 with the new template | Mechanism |
 |---|---|---|---|
-| SEC-INJECT-01 | XFAIL (201) | **XPASS → reclassify secure**: 422 on `data.conversation_id`, no event | 3.5 |
+| SEC-INJECT-01 | XFAIL (201) | **XPASS from 1.1.1** (F6: the outsider cannot read the conversation): 422 on `data.conversation_id`, no event. 1.2.0 keeps it | 1.5, 3.5 |
 | SEC-SENDER-01 | XFAIL | **XPASS**: 422 `FIELD_SERVER_ASSIGNED` on `data.sender_id` (accepted by the case as a refusal), or `author.id = bob` without `author.field` | 4.1, 4.3 |
 | SEC-SENDER-02 | XFAIL | **XPASS**: raw realtime payload has `author.id = bob` (the harness uses Pusher directly, not the SDK) | 4.4 |
 | SEC-REVOKE-01 | PASS | PASS | 2.4 |
@@ -795,11 +826,13 @@ removed in the new template, not tolerated.
 | SEC-ISO-01..05 | PASS | PASS | 3.3-3.9, 2.5 |
 | SEC-ACL-06 (observation) | public key cannot read `read.public` | becomes a case: public key **can** read it | 6 |
 | SEC-PUBKEY-01 | XFAIL (N1) | XPASS from 1.1.1 | N1 |
+| SEC-ORACLE-01, SEC-ORACLE-02 | XFAIL (F6) | XPASS from 1.1.1 | F6, 1.5 |
+| SEC-ORACLE-03 (relation to an app user) | XFAIL (F6) | XFAIL (documented `app_users` residual) | 1.5 |
 | RT-DEDUP-01 | XFAIL (N3) | XPASS from 1.1.1 | N3 |
 
 New cases to add with the template: SEC-INJECT-02 (read-only member, 403 `PARENT_FORBIDDEN`),
-SEC-MOVE-01 (PATCH `conversation_id`, 422 `PARENT_IMMUTABLE`), SEC-ORACLE-03 (missing versus
-unreadable parent, identical 422), SEC-REVOKE-06 (`access.revoked` received at removal),
+SEC-MOVE-01 (PATCH `conversation_id`, 422 `PARENT_IMMUTABLE`), SEC-ORACLE-05 (missing versus
+unreadable parent, identical 422, with the 1.1.1 override both on and off), SEC-REVOKE-06 (`access.revoked` received at removal),
 SEC-PARENT-DEL-01 (deleted conversation hides messages), SEC-SENDER-03 (author in `?include=`),
 SEC-ADMIN-02 (delegated manager, once D3 is decided).
 
@@ -850,9 +883,9 @@ Slices 5 and 6 depend only on slice 1 and can proceed in parallel with 2-4. SDK 
 | D2 | Approve this ADR's generic primitives (versus relay or chat-specific code) | approve |
 | D3 | Admin roles: is `manage: creator_and_acl` enough; may delegated managers add other managers or remove the creator | ship `creator_and_acl`; only the creator edits `acl.manage`; nobody removes the creator |
 | D4 | A removed member's own messages: keep, delete or redact | keep, readable by remaining members (policy 3) |
-| D7 | Generic relation-read requirement for **non-inheriting** relations (`relation_requires_read`) | opt-in per field in 1.2.0; default unchanged; mandatory under inheritance already |
+| D7 | Per-relation authorization policies for **non-inheriting** relations, on top of the 1.1.1 baseline (section 1.5: readable targets required for app users by default, one global override that reopens the oracle) | 1.1.1 baseline is agreed and not reopened here. 1.2.0: a per-field `relation_requires_read` that can only be relaxed for fields the owner names (so the global override can be retired), and target allow-lists if needed; mandatory under inheritance whatever the override says |
 | D8 | May parent managers delete other members' children (moderation) | not by default; a later `moderate` right |
-| D9 | Validate that ACL app-user ids exist in the app on membership writes (closes "grants to future users", but is an existence oracle like relation errors) | validate on parent membership writes only, 422 `ACL_UNKNOWN_PRINCIPAL` |
+| D9 | Validate that ACL app-user ids exist in the app on membership writes (closes "grants to future users", but is an existence oracle like relations to `app_users`) | validate on parent membership writes only, 422 `ACL_UNKNOWN_PRINCIPAL` |
 | D10 | Pre-1.1.1 app-user rows with no usable `read` (public today): reinterpret as owner-only, or audit only | audit command in 1.2.0; reinterpretation only with an explicit operator flag |
 | D11 | Default `child_read_acl`: `reject` or `narrow` | `reject` (makes the 1.1-era "send-time member list" mistake visible immediately) |
 | D12 | Default `on_delete` for inheritance fields when unspecified | require it explicitly (no default) |
