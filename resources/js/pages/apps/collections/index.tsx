@@ -347,7 +347,7 @@ export default function CollectionsIndex({
                                                     {field.type ===
                                                         'relation' && (
                                                         <div className="space-y-3">
-                                                            <div className="grid gap-3 md:grid-cols-3">
+                                                            <div className="grid gap-3 md:grid-cols-2">
                                                                 <div className="space-y-2">
                                                                     <Label
                                                                         htmlFor={`field-target-${index}`}
@@ -432,45 +432,8 @@ export default function CollectionsIndex({
                                                                         </option>
                                                                     </select>
                                                                 </div>
-                                                                <div className="space-y-2">
-                                                                    <Label
-                                                                        htmlFor={`field-delete-${index}`}
-                                                                    >
-                                                                        On
-                                                                        Delete
-                                                                    </Label>
-                                                                    <select
-                                                                        id={`field-delete-${index}`}
-                                                                        value={
-                                                                            field.on_delete ??
-                                                                            'restrict'
-                                                                        }
-                                                                        onChange={(
-                                                                            e,
-                                                                        ) =>
-                                                                            updateField(
-                                                                                index,
-                                                                                'on_delete',
-                                                                                e
-                                                                                    .target
-                                                                                    .value,
-                                                                            )
-                                                                        }
-                                                                        className="w-full rounded-md border border-input bg-card px-3 py-2 text-sm"
-                                                                    >
-                                                                        <option value="restrict">
-                                                                            restrict
-                                                                        </option>
-                                                                        <option value="nullify">
-                                                                            nullify
-                                                                        </option>
-                                                                        <option value="cascade">
-                                                                            cascade
-                                                                        </option>
-                                                                    </select>
-                                                                </div>
                                                             </div>
-                                                            <div className="grid gap-2 text-xs text-muted-foreground md:grid-cols-3">
+                                                            <div className="grid gap-2 text-xs text-muted-foreground md:grid-cols-2">
                                                                 <p className="font-normal text-muted-foreground">
                                                                     Target
                                                                     collection
@@ -491,18 +454,17 @@ export default function CollectionsIndex({
                                                                     many record
                                                                     IDs.
                                                                 </p>
-                                                                <p className="font-normal text-muted-foreground">
-                                                                    On delete is
-                                                                    reserved for
-                                                                    future
-                                                                    relation
-                                                                    cleanup
-                                                                    rules when a
-                                                                    referenced
-                                                                    record is
-                                                                    removed.
-                                                                </p>
                                                             </div>
+                                                            <p className="text-xs font-normal text-muted-foreground">
+                                                                Relations are
+                                                                not enforced on
+                                                                delete: deleting
+                                                                a referenced
+                                                                record leaves
+                                                                the IDs that
+                                                                point to it in
+                                                                place.
+                                                            </p>
                                                         </div>
                                                     )}
                                                 </div>
@@ -571,7 +533,6 @@ function createEmptyField(): DraftCollectionField {
         indexed: false,
         target_collection: null,
         mode: null,
-        on_delete: null,
     };
 }
 
@@ -584,7 +545,6 @@ function normalizeCollectionField(field: CollectionField): CollectionField {
 
     if (field.type === 'relation') {
         normalized.mode = field.mode ?? 'one';
-        normalized.on_delete = field.on_delete ?? 'restrict';
     }
 
     return normalized;

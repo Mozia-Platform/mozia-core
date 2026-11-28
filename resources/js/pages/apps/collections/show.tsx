@@ -19,7 +19,6 @@ type SchemaField = {
     indexed: boolean;
     target_collection?: string | null;
     mode?: 'one' | 'many' | null;
-    on_delete?: 'restrict' | 'nullify' | 'cascade' | null;
 };
 
 export default function CollectionShow({
@@ -43,7 +42,6 @@ export default function CollectionShow({
             indexed: f.indexed ?? false,
             target_collection: f.target_collection ?? null,
             mode: f.mode ?? null,
-            on_delete: f.on_delete ?? null,
         })),
     );
 
@@ -383,42 +381,6 @@ export default function CollectionShow({
                                                     or an array of related IDs.
                                                 </p>
                                             </div>
-                                            <div className="w-28 space-y-2">
-                                                <div className="space-y-1">
-                                                    <Label className="text-xs">
-                                                        On Delete
-                                                    </Label>
-                                                    <select
-                                                        value={
-                                                            field.on_delete ??
-                                                            'restrict'
-                                                        }
-                                                        onChange={(e) =>
-                                                            updateField(
-                                                                i,
-                                                                'on_delete',
-                                                                e.target.value,
-                                                            )
-                                                        }
-                                                        className="w-full rounded-md border border-input bg-card px-2 py-2 text-sm"
-                                                    >
-                                                        <option value="restrict">
-                                                            restrict
-                                                        </option>
-                                                        <option value="nullify">
-                                                            nullify
-                                                        </option>
-                                                        <option value="cascade">
-                                                            cascade
-                                                        </option>
-                                                    </select>
-                                                </div>
-                                                <p className="text-xs text-muted-foreground">
-                                                    Predefine how this relation
-                                                    should behave when the
-                                                    target record is deleted.
-                                                </p>
-                                            </div>
                                         </>
                                     )}
                                     <div className="flex items-center gap-3 pb-1">
@@ -509,7 +471,6 @@ function normalizeSchemaField(field: SchemaField): SchemaField {
 
     if (field.type === 'relation') {
         normalized.mode = field.mode ?? 'one';
-        normalized.on_delete = field.on_delete ?? 'restrict';
     }
 
     return normalized;

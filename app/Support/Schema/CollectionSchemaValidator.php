@@ -9,6 +9,13 @@ use Modules\Collections\app\Models\Collection;
 class CollectionSchemaValidator
 {
     /**
+     * Refusal for any non-null `on_delete`. Relations are plain stored ids: deleting a
+     * target record neither restricts, nullifies nor cascades to the records that point
+     * at it, so a schema may not declare that it does.
+     */
+    public const ON_DELETE_UNSUPPORTED_MESSAGE = 'on_delete is not supported in this version: relations are not enforced when a target record is deleted. Remove on_delete or set it to null.';
+
+    /**
      * @param  array<string, mixed>|null  $schema
      *
      * @throws ValidationException
@@ -44,13 +51,20 @@ class CollectionSchemaValidator
                 $errors["schema.fields.{$index}.type"][] = "The {$type} field type is not supported.";
             }
 
+            // 1.1.2 (A2): restrict, nullify and cascade were accepted and stored but never
+            // enforced. Refused on every field, not only relations, so no schema can claim
+            // a delete behaviour Core does not have. Stored values are left in place and
+            // are not returned by CollectionResource.
+            if (($field['on_delete'] ?? null) !== null) {
+                $errors["schema.fields.{$index}.on_delete"][] = self::ON_DELETE_UNSUPPORTED_MESSAGE;
+            }
+
             if ($type !== 'relation') {
                 continue;
             }
 
             $targetCollection = trim((string) ($field['target_collection'] ?? ''));
             $mode = (string) ($field['mode'] ?? '');
-            $onDelete = $field['on_delete'] ?? null;
 
             if ($targetCollection === '') {
                 $errors["schema.fields.{$index}.target_collection"][] = 'Relation fields require a target collection.';
@@ -73,10 +87,6 @@ class CollectionSchemaValidator
 
             if (! in_array($mode, ['one', 'many'], true)) {
                 $errors["schema.fields.{$index}.mode"][] = 'Relation mode must be one or many.';
-            }
-
-            if ($onDelete !== null && ! in_array((string) $onDelete, ['restrict', 'nullify', 'cascade'], true)) {
-                $errors["schema.fields.{$index}.on_delete"][] = 'Delete behavior must be restrict, nullify, or cascade.';
             }
         }
 

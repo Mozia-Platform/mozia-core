@@ -116,7 +116,6 @@ test('collection creation accepts relation schema fields that target another col
                         'type' => 'relation',
                         'target_collection' => 'customers',
                         'mode' => 'one',
-                        'on_delete' => 'restrict',
                         'required' => true,
                         'indexed' => true,
                     ],

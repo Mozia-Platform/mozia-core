@@ -38,7 +38,6 @@ export type CollectionField = {
     indexed?: boolean;
     target_collection?: string | null;
     mode?: 'one' | 'many' | null;
-    on_delete?: 'restrict' | 'nullify' | 'cascade' | null;
 };
 
 export type MoziaRecord = {
