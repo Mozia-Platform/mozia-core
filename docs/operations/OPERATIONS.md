@@ -3,6 +3,7 @@
 Routine operation of an installation set up per [INSTALL.md](INSTALL.md). The deployment
 shapes and what each serves are in [DEPLOYMENT_MODES.md](DEPLOYMENT_MODES.md); backups are
 in [BACKUP_RESTORE.md](BACKUP_RESTORE.md); retention is in [RETENTION.md](RETENTION.md).
+SDK rate limits, and the `TRUSTED_PROXIES` setting they depend on, are in [RATE_LIMITS.md](RATE_LIMITS.md).
 
 ## Health
 
