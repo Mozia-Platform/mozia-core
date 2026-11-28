@@ -40,7 +40,8 @@ Master and secret keys are unaffected: they bypass `field_access` per record, so
 bypass it here too, and so do super admins. A field nobody hides from you stays fully
 queryable. **Public client keys** (`javascript_key`, `client_key`, `dotnet_key`) are not
 administrative — they ship inside the client, so they do not receive app-user contact
-details through a relation include.
+details through a relation include, and they do not bypass `field_access` at all: a
+public key is denied every field the map hides from anyone (N4, below).
 
 A hidden field name containing a dot reaches into nested data: `profile.ssn` removes
 that key and leaves the rest of `profile`. Without it such a name redacted nothing while
@@ -187,3 +188,52 @@ a public key now finds them absent. `MoziaRecord.acl`, `created_by` and `is_owne
 already optional in `@mozia/js`, and the SDK documents them as returned only to principals
 that may change the ACL. A client that needs ownership signs the user in and reads
 `is_owner`; a server that needs the ACL uses a secret key.
+
+## Hidden fields and public keys (N4)
+
+`Record::getHiddenFieldsForPrincipal()` returned an empty list for every key principal,
+public keys included, and `FieldVisibility` did the same for the query gate. A field
+hidden by `field_access.hidden_fields` therefore came back in full — and stayed
+filterable and orderable — to anyone holding the app's `javascript_key`, `client_key` or
+`dotnet_key`. That includes the very app user the field was hidden from: an SDK client
+holds the public key, and dropping the session token is all it takes to present the key
+alone.
+
+`hidden_fields` names principals — app users by id, dashboard members by id or role, and
+the legacy ambiguous `users` key. It has no "everyone" or "public" entry, and a public key
+is none of the principals it names. It is, however, **indistinguishable from all of
+them**, since each of them can present it. So a public key sees what the most restricted
+of them sees:
+
+**A public key is denied every field named under any `hidden_fields` entry** — every
+space (`app_users`, `dashboard_users`, `users`, `roles`, and any other space a writer
+stored), every subject. Over-redaction is the safe error; it never grants anything.
+Shapes that restrict nobody else (a flat list, a scalar entry) restrict a public key no
+further.
+
+| Surface | Public key, before | Public key, now |
+|---|---|---|
+| `GET` one record, the listing, `GET /search` (body) | hidden field returned | withheld |
+| `?where=` / `?order=` on a hidden field, beneath it, or a parent of it | answered | **422**, collection-wide, as for app users |
+| `?include=` — a hidden relation field on the parent | resolved under `included` | not resolved |
+| `?include=` — a hidden field of the related record | returned | withheld (the related record's own ACL) |
+| Realtime payload | hidden field delivered | withheld |
+| Realtime subscription whose query reads a hidden field | delivered | withheld per record |
+
+Unchanged: which records a public key may read (collection gate and record ACL), and
+everything master keys, secret keys (`rest_api_key`, `admin` / `read` / `write` API keys),
+app users and dashboard members receive. Public keys cannot write, so `readonly_fields`
+does not arise for them.
+
+**Not closed by N4: search membership.** `Plugins\Search\SearchService::termIsVisibleIn()`
+re-checks a match against the *filtered* data for app users and dashboard members, but
+for any key principal it matches against the raw `data`. A public key searching for a
+guessed value of a hidden field still gets the record back as a hit — body redacted —
+and the hit, and `total`, confirm the value. Closing it is a one-line change in the
+search plugin (filter for every principal but the master key).
+
+**Compatibility.** A client authenticated with only a public key no longer receives
+fields that any `hidden_fields` entry names, and its `?where=` / `?order=` on such a field
+is refused with 422 — including fields hidden only from a specific app user or dashboard
+role. A client that needs a field hidden from someone else signs the user in, so the
+user's own field ACL applies; a server that needs every field uses a secret key.
