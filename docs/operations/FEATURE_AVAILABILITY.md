@@ -224,9 +224,9 @@ for policies Core does not enforce itself. What 1.1.2 changed is in
 - **Sequential numeric keys become a list.** Since 1.1.2, record `data` and `included` maps
   with numeric keys are returned as stored. A map whose keys are exactly `0`, `1`, `2`, …
   in order (for example `{"0": "a", "1": "b"}`) is still stored as the list `["a", "b"]`,
-  and an empty object `{}` as `[]`, at any depth: the request body is decoded before Core
-  sees it. Use keys that are not sequential integers from 0, or nest them under a named
-  field.
+  and an empty object `{}` as `[]`, at any depth: the request body is decoded into arrays
+  that cannot tell such a map from a list. Use keys that are not sequential integers from
+  0, or nest them under a named field.
 
 ### Version history
 
