@@ -19,6 +19,11 @@ use Modules\Records\app\Models\Record;
  * on an existing id and 404 on a missing one (SEC-ORACLE-01). The question is now asked
  * first: such a caller gets the same 404 for an existing and a missing id, whatever the
  * body. Callers who may write keep every 422 they had.
+ *
+ * Keys without records.update / records.delete -- every public key, and the read-only
+ * secret key -- never reach the form request: AuthenticateAppUser refuses them with 403 at
+ * its capability check. Their test needs #31 (authentication before route-model binding)
+ * for a missing id to get that 403 too; see the section that covers them.
  */
 function f6aSession(App $app, AppUser $appUser): array
 {
@@ -237,72 +242,116 @@ test('a dashboard member without records.update is refused before the body is va
         ->assertForbidden();
 });
 
-test('a public key is refused before the body is validated', function (AppKeyType $type): void {
+/*
+|--------------------------------------------------------------------------
+| Keys without write capability: one 403 for existing and missing ids
+|--------------------------------------------------------------------------
+|
+| No public key type (javascript_key, client_key, dotnet_key) holds records.update or
+| records.delete, and neither does the read-only secret key (AppKeyCapabilityRegistry).
+| AuthenticateAppUser refuses them at its capability check with 403 FORBIDDEN, "This API
+| key only has read access." -- before the form request, the controller and, with #31
+| (F5 M1: authentication before route-model binding), the {record} lookup. The answer
+| depends on the key type, the route and the method, never on the id.
+|
+| DEPENDS ON #31. On a tree where SubstituteBindings still runs before mozia.app-auth, a
+| missing id is a binding 404 while an existing one is the middleware 403, and the first
+| test below fails on the missing id. That split is the existence oracle this test exists
+| to catch, so it asserts 403 for both and does not accept 404.
+|
+| Headers: the capability refusal leaves no principal on the request, so
+| ThrottleUnauthenticatedSdkRequests counts it in the client-address bucket and adds
+| X-RateLimit-Limit / X-RateLimit-Remaining. Every id lands in that one bucket: the limit is
+| the same, and Remaining drops by exactly one per request in request order, whatever the
+| id. Remaining is the only field that legitimately differs between the responses.
+*/
+
+test('a key without write capability gets the same 403 for an existing record and a missing id', function (AppKeyType $type, string $method, array $body): void {
     $f = f6aFixture();
     $f['collection']->update(['public_key_permissions' => ['read' => true]]);
-    $open = Record::factory()->create([
+
+    // A record the key can read (no ACL, collection open to public reads) and Alice's
+    // owner-only record, which it cannot; then an id past every row, trashed ones included.
+    $readable = Record::factory()->create([
         'app_id' => $f['app']->id,
         'collection_id' => $f['collection']->id,
         'data' => ['body' => 'public'],
         'acl' => null,
     ]);
-    $headers = ['X-Mozia-App-Key' => AppKey::factory()->ofType($type)->create(['app_id' => $f['app']->id])->rawKey];
+    $missingId = (int) Record::withTrashed()->max('id') + 1_000_000;
+    expect(Record::withTrashed()->whereKey($missingId)->exists())->toBeFalse();
 
-    // A record the key can read: 403, as FIX-02 documents, and no longer 422 first.
-    $this->putJson(f6aUrl($f['app'], $f['collection'], $open), ['data' => 1], $headers)->assertForbidden();
-    $this->patchJson(f6aUrl($f['app'], $f['collection'], $open), ['data' => 1], $headers)->assertForbidden();
+    $snapshot = fn (): array => Record::withTrashed()->orderBy('id')->get()
+        ->map(fn (Record $record): array => $record->getRawOriginal())
+        ->all();
+    $before = $snapshot();
+
+    $headers = ['X-Mozia-App-Key' => AppKey::factory()->ofType($type)->create(['app_id' => $f['app']->id])->rawKey];
+    $responses = [];
+    foreach (['readable' => $readable->id, 'unreadable' => $f['record']->id, 'missing' => $missingId] as $label => $id) {
+        $responses[$label] = $this->json($method, f6aUrl($f['app'], $f['collection'], $id), $body, $headers);
+    }
+
+    $first = $responses['readable'];
+    $first->assertHeader('X-RateLimit-Limit')->assertHeader('X-RateLimit-Remaining');
+    $firstRemaining = (int) $first->headers->get('X-RateLimit-Remaining');
+
+    $step = 0;
+    foreach ($responses as $label => $response) {
+        $response->assertForbidden()->assertExactJson([
+            'success' => false,
+            'message' => 'This API key only has read access.',
+            'code' => 'FORBIDDEN',
+        ]);
+        expect($response->json())->toBe($first->json(), "{$label}: decoded body")
+            ->and($response->getContent())->toBe($first->getContent(), "{$label}: raw body");
+
+        $response->assertHeader('X-RateLimit-Limit', $first->headers->get('X-RateLimit-Limit'));
+        expect((int) $response->headers->get('X-RateLimit-Remaining'))->toBe($firstRemaining - $step, "{$label}: same bucket");
+        $step++;
+    }
+
+    // Nothing was written, created or deleted, soft deletes included.
+    expect($snapshot())->toBe($before)
+        ->and(Record::withTrashed()->count())->toBe(count($before))
+        ->and(Record::query()->whereKey([$readable->id, $f['record']->id])->count())->toBe(2)
+        ->and(Record::withTrashed()->whereKey($missingId)->exists())->toBeFalse();
 })->with([
     'javascript key' => AppKeyType::JavascriptKey,
     'client key' => AppKeyType::ClientKey,
     'dotnet key' => AppKeyType::DotnetKey,
-]);
-
-test('a public key gets the same 404 for a record it cannot read and a missing one', function (AppKeyType $type, string $method, array $body): void {
-    $f = f6aFixture();
-    $headers = ['X-Mozia-App-Key' => AppKey::factory()->ofType($type)->create(['app_id' => $f['app']->id])->rawKey];
-
-    // A record carrying no ACL in a collection the key was never granted, and Alice's
-    // owner-only record in a collection it was: neither is readable by the key.
-    $serverOnly = Record::factory()->create([
-        'app_id' => $f['app']->id,
-        'collection_id' => $f['collection']->id,
-        'data' => ['body' => 'server'],
-        'acl' => null,
-    ]);
-    $missingUrl = f6aUrl($f['app'], $f['collection'], $f['missing']);
-    $missing = $this->json($method, $missingUrl, $body, $headers)->assertNotFound();
-
-    $this->json($method, f6aUrl($f['app'], $f['collection'], $serverOnly), $body, $headers)
-        ->assertNotFound()
-        ->assertExactJson($missing->json());
-
-    $f['collection']->update(['public_key_permissions' => ['read' => true]]);
-
-    $this->json($method, f6aUrl($f['app'], $f['collection'], $f['record']), $body, $headers)
-        ->assertNotFound()
-        ->assertExactJson($missing->json());
-
-    expect($f['record']->fresh()->data)->toBe(['body' => 'private'])
-        ->and(Record::query()->whereKey($serverOnly->id)->exists())->toBeTrue();
-})->with([
-    'javascript key' => AppKeyType::JavascriptKey,
-    'client key' => AppKeyType::ClientKey,
-    'dotnet key' => AppKeyType::DotnetKey,
+    'read-only secret key' => AppKeyType::Read,
 ])->with([
     'PUT, invalid body' => ['PUT', ['data' => 1]],
     'PUT, valid body' => ['PUT', ['data' => ['body' => 'tampered']]],
     'PATCH, invalid body' => ['PATCH', ['data' => 1]],
+    'PATCH, valid body' => ['PATCH', ['data' => ['body' => 'tampered']]],
     'DELETE' => ['DELETE', []],
 ]);
 
-test('a secret key without write capability keeps its 403', function (): void {
+test('a key with write capability still updates and deletes', function (AppKeyType $type): void {
     $f = f6aFixture();
-    $headers = ['X-Mozia-App-Key' => AppKey::factory()->ofType(AppKeyType::Read)->create(['app_id' => $f['app']->id])->rawKey];
+    $record = Record::factory()->create([
+        'app_id' => $f['app']->id,
+        'collection_id' => $f['collection']->id,
+        'data' => ['body' => 'original'],
+        'acl' => null,
+    ]);
+    $headers = ['X-Mozia-App-Key' => AppKey::factory()->ofType($type)->create(['app_id' => $f['app']->id])->rawKey];
+    $url = f6aUrl($f['app'], $f['collection'], $record);
 
-    // Secret keys are server credentials; only public keys changed.
-    $this->putJson(f6aUrl($f['app'], $f['collection'], $f['record']), ['data' => ['body' => 'x']], $headers)->assertForbidden();
-    $this->deleteJson(f6aUrl($f['app'], $f['collection'], $f['record']), [], $headers)->assertForbidden();
-});
+    $this->putJson($url, ['data' => ['body' => 'put']], $headers)->assertOk();
+    expect($record->fresh()->data['body'])->toBe('put');
+
+    $this->patchJson($url, ['data' => ['body' => 'patched']], $headers)->assertOk();
+    expect($record->fresh()->data['body'])->toBe('patched');
+
+    $this->deleteJson($url, [], $headers)->assertOk()->assertJsonPath('success', true);
+    expect(Record::query()->whereKey($record->id)->exists())->toBeFalse();
+})->with([
+    'master key' => AppKeyType::MasterKey,
+    'rest api key' => AppKeyType::RestApiKey,
+]);
 
 /*
 |--------------------------------------------------------------------------
