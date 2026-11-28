@@ -18,10 +18,11 @@ The relation answer also let an app user attach a record to a parent they cannot
 
 ## Now
 
-**Writes authorize before they validate.** `UpdateRecordRequest::authorize()` asks
-`RecordWriteAuthorizer` (the decision `RecordController` already made) before any rule
-runs. An app user who may not update the record gets the same 404 as for a missing id,
-whatever the body. The decision is unchanged: callers who may write keep every 422, and
+**Writes authorize before they validate.** `StoreRecordRequest::authorize()` and
+`UpdateRecordRequest::authorize()` ask `RecordWriteAuthorizer` (the decision
+`RecordController` already made) before any rule runs. An app user who may not update
+the record gets the same 404 as for a missing id, whatever the body; one who may not
+create in a collection gets the same 404 as for a missing collection id. The decision is unchanged: callers who may write keep every 422, and
 dashboard members keep their 403, now regardless of the body.
 
 **Public keys get 404 for writes to records they cannot read.** A public key never writes.
@@ -72,11 +73,9 @@ surfaces.
 
 ## Still open
 
-**Creating a record.** `StoreRecordRequest` still validates before the collection gate is
-asked, so an app user who may not create in a collection gets 422 for an invalid body
-and 404 for a missing collection id. Closing it takes the same `authorize()` as the
-update request. The same holds for public keys on create: 403 for an existing
-collection, 404 for a missing one.
+**Public keys on create.** A public key still gets 403 for a create in an existing
+collection and 404 for a missing collection id, whatever the body. That reveals only
+which collection ids exist.
 
 **Relations to app users.** There is no "readable app user", so the existence check
 stays: 201 for an existing user id, 422 "references missing app users" for a missing one.
