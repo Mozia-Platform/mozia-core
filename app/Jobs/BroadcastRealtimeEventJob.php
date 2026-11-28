@@ -20,6 +20,7 @@ use Illuminate\Support\Facades\Log;
 use Modules\Apps\app\Models\App;
 use Modules\Collections\app\Models\Collection;
 use Modules\Records\app\Models\Record;
+use Modules\Records\app\Services\RecordAuthorizationService;
 
 class BroadcastRealtimeEventJob implements ShouldQueue
 {
@@ -250,6 +251,11 @@ class BroadcastRealtimeEventJob implements ShouldQueue
             $user = User::find($principal->dashboardUserId);
 
             return $user !== null && $record->canUserRead($user, $app);
+        }
+
+        // A7: a key that reads every record of its app over REST gets its events too.
+        if ($principal->isKey() && app(RecordAuthorizationService::class)->keyReadsEveryRecord($principal, $app)) {
+            return true;
         }
 
         return $record->canPrincipalRead($principal, $app);

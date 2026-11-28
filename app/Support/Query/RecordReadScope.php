@@ -7,6 +7,7 @@ use App\Support\PrincipalDTO;
 use Illuminate\Database\Eloquent\Builder;
 use Modules\Apps\app\Models\App;
 use Modules\Records\app\Models\Record;
+use Modules\Records\app\Services\RecordAuthorizationService;
 
 /**
  * REL-03: the record-level read ACL, as a WHERE clause applied before count, offset,
@@ -23,6 +24,7 @@ use Modules\Records\app\Models\Record;
  *
  *   dashboard user (session or principal)  Record::canUserRead
  *   master key, super admin, app owner      everything
+ *   secret key with records.read + .update  everything (A7, keyReadsEveryRecord)
  *   app user                                Record::canPrincipalRead
  *   any other key, or no principal          ACL absent or `read` absent/null only
  *
@@ -72,7 +74,9 @@ class RecordReadScope
             }
 
             if ($principal->isKey()) {
-                return new static(self::UNRESTRICTED_ONLY, $app);
+                return app(RecordAuthorizationService::class)->keyReadsEveryRecord($principal, $app)
+                    ? new static(self::FULL, $app)
+                    : new static(self::UNRESTRICTED_ONLY, $app);
             }
 
             if ($principal->isDashboardUser()) {

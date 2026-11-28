@@ -212,6 +212,10 @@ class RecordRelationResolver
             }
 
             if ($principal->isKey()) {
+                if (app(RecordAuthorizationService::class)->keyReadsEveryRecord($principal, $app)) {
+                    return true;
+                }
+
                 $acl = $record->acl;
 
                 return empty($acl) || ! isset($acl['read']);
