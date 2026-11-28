@@ -1,6 +1,7 @@
 <?php
 
 use App\Enums\AppKeyType;
+use Illuminate\Support\Facades\DB;
 use Modules\Apps\app\Models\App;
 use Modules\Apps\app\Models\AppKey;
 use Modules\Apps\app\Models\AppSession;
@@ -254,7 +255,6 @@ test('an app-user update to an acl naming no reader is refused and nothing is st
 
     $acl = match ($shape) {
         'null' => null,
-        'empty' => [],
         'write only' => ['write' => ['app_users' => [$owner->id]]],
         'read null' => ['read' => null, 'write' => ['app_users' => [$owner->id]]],
         'field_access only' => ['field_access' => ['readonly_fields' => ['app_users' => [(string) $owner->id => ['title']]]]],
@@ -276,7 +276,6 @@ test('an app-user update to an acl naming no reader is refused and nothing is st
     $this->getJson(f4Url($app, $collection, $record), f4Session($app, $other))->assertNotFound();
 })->with('f4 update methods')->with([
     'null' => ['null', 'acl'],
-    'empty' => ['empty', 'acl'],
     'write only' => ['write only', 'acl.read'],
     'read null' => ['read null', 'acl.read'],
     'field_access only' => ['field_access only', 'acl.read'],
@@ -387,8 +386,35 @@ test('a collaborator who is not the creator still cannot change the acl', functi
 })->with('f4 update methods')->with([
     'a valid acl' => [['read' => ['public' => true], 'write' => ['app_users' => [999999]]]],
     'a null acl' => [null],
-    'an empty acl' => [[]],
 ]);
+
+test('an empty acl object on update leaves the acl untouched and applies the data', function (string $method, string $caller): void {
+    ['app' => $app, 'collection' => $collection, 'owner' => $owner, 'other' => $collaborator] = f4Fixture();
+
+    $record = Record::factory()->create([
+        'app_id' => $app->id,
+        'collection_id' => $collection->id,
+        'created_by' => $owner->id,
+        'data' => ['title' => 'before'],
+        'acl' => [
+            'read' => ['app_users' => [$owner->id, $collaborator->id]],
+            'write' => ['app_users' => [$owner->id, $collaborator->id]],
+        ],
+    ]);
+    $storedAcl = fn (): ?string => DB::table('records')->where('id', $record->id)->value('acl');
+    $aclBefore = $storedAcl();
+
+    // Every SDK sends `{}` for an empty ACL object, and 1.1.0 treated it as "no ACL
+    // change". It reads as public only if stored, so it is not stored: no 422 for the
+    // creator, and no creator-only 403 for a collaborator, because no ACL is changing.
+    $this->json($method, f4Url($app, $collection, $record), [
+        'data' => ['title' => 'after'],
+        'acl' => [],
+    ], f4Session($app, $caller === 'owner' ? $owner : $collaborator))->assertOk();
+
+    expect($storedAcl())->toBe($aclBefore)
+        ->and($record->fresh()->data['title'])->toBe('after');
+})->with('f4 update methods')->with(['owner', 'collaborator']);
 
 /*
 |--------------------------------------------------------------------------

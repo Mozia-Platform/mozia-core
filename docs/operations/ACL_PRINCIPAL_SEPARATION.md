@@ -278,7 +278,7 @@ reader must be named, and public access must be asked for:
 
 | App-user input | Create | Update (PUT and PATCH) |
 |---|---|---|
-| no `acl`, `acl: null`, `acl: {}` | owner default: read + write `app_users: [creator]` (unchanged) | `null` / `{}`: **422** on `acl`; no `acl` key: ACL untouched |
+| no `acl`, `acl: null`, `acl: {}` | owner default: read + write `app_users: [creator]` (unchanged) | `null`: **422** on `acl`; no `acl` key or `acl: {}`: ACL untouched, data applied (unchanged) |
 | `write` and/or `field_access`, no `read` | `read.app_users: [creator]` added, the rest kept as sent | **422** on `acl.read` |
 | `read: null` | replaced with `read.app_users: [creator]` | **422** on `acl.read` |
 | `read: {}`, `read: {app_users: []}`, unknown `read` keys only | `read.app_users: [creator]` added (the full owner default if nothing else was sent) | stored as `read.app_users: [creator]`, the rest kept |
@@ -297,9 +297,12 @@ other than what they sent would hide the mistake. The one repair on update is a 
 map that names nobody: the creator is written into it, as on create, so the stored ACL
 names its owner instead of leaving that to `created_by`.
 
-`acl: {}` on an update used to be dropped by request validation and leave the ACL as it
-was. An app user who sends it now gets 422 (the creator) or 403 (anyone else). Clients
-should omit `acl` to leave it unchanged.
+`acl: {}` (or `[]`) on an update means "no ACL change", as in 1.1.0: the ACL is left
+byte-for-byte as it was and the rest of the update applies. Every SDK sends `{}` when a
+caller passes an empty ACL object, and responses can show `"acl": {}`, so a round-trip
+must not fail. Because nothing about the ACL changes, a collaborator who sends it is not
+held to the creator-only ACL check either. An empty ACL never reaches storage, so it
+never reads as public. Clients should still omit `acl` to leave it unchanged.
 
 **Unchanged:** server keys, the master key and dashboard sessions may still write an ACL
 with no `read` grant (or none at all) and keep the public-to-app-users meaning.
