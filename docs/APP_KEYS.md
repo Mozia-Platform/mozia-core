@@ -1,8 +1,9 @@
 # App keys: types and what they can do
 
-What each app key type may do in Core 1.1.1, and which records each can read. The source of
+What each app key type may do in Core 1.1.2, and which records each can read. The source of
 truth is `App\Support\Security\AppKeyCapabilityRegistry` (capabilities per type) and
-`RecordAuthorizationService::canKeyRead()` (which records a key reads).
+`RecordAuthorizationService::canKeyRead()` and `keyReadsEveryRecord()` (which records a key
+reads).
 
 A request carries exactly one principal. If it sends an app user's session token
 (`X-Mozia-Session-Token`), any key sent with it is ignored and the request acts as that app
@@ -34,27 +35,39 @@ Records first pass the **collection gate**, then the **record ACL**.
 
 | Principal | Collection gate | Records it reads |
 |---|---|---|
-| Public key | only collections with `public_key_permissions.read: true` | only records whose ACL has **no `read` grant** |
-| Non-master secret key (`rest_api_key`, `admin`, `read`, `write`) | every collection of the app | only records whose ACL has **no `read` grant** |
+| Public key (`client_key`, `javascript_key`, `dotnet_key`) | only collections with `public_key_permissions.read: true` | only records whose ACL has **no `read` grant** |
+| `read` key, and a `rest_api_key`, `admin` or `write` key whose `scopes` leave out `records.update` | every collection of the app | only records whose ACL has **no `read` grant** |
+| Secret key holding both `records.read` and `records.update`: `rest_api_key`, `admin` and `write`, unless scoped without either | every collection of the app | **every record of its app**, whatever its ACL (since 1.1.2) |
 | `master_key` | every collection | **every record**, whatever its ACL |
 
 "No `read` grant" means no ACL at all, or an ACL without a `read` key (or `read: null`).
-`read.public: true` **is** a grant, so a record marked public is hidden from public and
-non-master keys over REST, listing, search and `?include=` (it is delivered to their
-realtime subscriptions, a known inconsistency).
+`read.public: true` **is** a grant, so a record marked public is hidden from public keys
+and from the keys in the second row over REST, listing, search and `?include=` (it is
+delivered to their realtime subscriptions, a known inconsistency).
 
-**Consequence since 1.1.1 (F4):** every record an app user creates is stored with a `read`
-grant (owner-only when the client sends none). A non-master secret key therefore gets `404`
-for **every app-user-created record**, and its listings and searches leave them out. Only
-the master key can read them. Records your backend writes with a key keep whatever ACL it
-sends; with no `read` grant they are readable by every key and by every app user the
-collection lets read.
+**Secret keys that may update records read every record (1.1.2).** A non-public key of
+the app whose type and `scopes` grant both `records.read` and `records.update` reads every
+record of its app, like the master key, on show, listing (including `meta.total` and
+cursors), `?include=`, search and realtime. Such a key could already overwrite or delete
+any record of its app, and its update response returned the record in full, so reading
+gives it nothing it could not already reach. Trusted backends can use such a key instead
+of the master key. It is still a powerful server credential: keep it on a server you
+operate, never in a client. A key of another app never qualifies.
 
-<!-- 1.1.2: A7 -- another change may let non-master secret keys read records inside their collection gate. Coordinator replaces this paragraph if it ships. -->
+**Keys that keep the old rule.** Since 1.1.1 (F4) every record an app user creates is
+stored with a `read` grant (owner-only when the client sends none). Public keys, the
+read-only `read` key and any secret key scoped without `records.update` therefore get
+`404` for **every app-user-created record**, and their listings and searches leave them
+out. To give a backend a key that cannot read user data, create it with `scopes` that
+leave out `records.update` (for example `["records.read", "records.create"]`), or use the
+`read` type. Records your backend writes with a key keep whatever ACL it sends; with no
+`read` grant they are readable by every key and by every app user the collection lets
+read.
 
 **Writes are not limited the same way.** A key holding `records.update` or `records.delete`
-may update or delete **any** record of the app, whatever its ACL, including records it
-cannot read, and the update response returns the full record. A key write stores
+may update or delete **any** record of the app, whatever its ACL, and the update response
+returns the full record. A key scoped with `records.delete` but without `records.update`
+can delete records it cannot read. A key write stores
 `created_by = null`: the record has no app-user owner, so only keys and the Dashboard can
 change its ACL afterwards.
 
@@ -75,16 +88,16 @@ secret and master keys (and to Dashboard members granted `app_users.read`).
 The master key bypasses every record ACL and every field rule, and it also manages the
 app's keys, roles and sessions and can delete the app. Anyone holding it controls the whole
 app. Keep it on a backend you operate, never in a client, and rotate it if it may have been
-exposed (`POST /api/apps/{app}/keys/{key}/regenerate`). In 1.1.1 a backend that must read
-records created by app users needs it (see above); give such a backend nothing else that
-widens its reach, and keep its use to the reads that need it.
+exposed (`POST /api/apps/{app}/keys/{key}/regenerate`). Since 1.1.2 a backend that must
+read records created by app users does not need it: a `rest_api_key` or `write` key reads
+them (see above) without managing keys, roles or the app.
 
 ## Related
 
 - [COLLECTION_APP_USER_PERMISSIONS.md](COLLECTION_APP_USER_PERMISSIONS.md): the collection
   gate for app users and public keys.
 - [operations/ACL_PRINCIPAL_SEPARATION.md](operations/ACL_PRINCIPAL_SEPARATION.md): ACL
-  grants per principal, F4, and why keys do not read `read.public: true`.
+  grants per principal, F4, and why most keys do not read `read.public: true`.
 - [operations/FIELD_CONFIDENTIALITY.md](operations/FIELD_CONFIDENTIALITY.md): N1 and N4.
 - [operations/API_KEYS_MIGRATION.md](operations/API_KEYS_MIGRATION.md): hash-only storage
   and rotation.

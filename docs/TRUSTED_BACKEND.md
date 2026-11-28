@@ -1,11 +1,11 @@
 # Developer responsibilities and trusted backends
 
-What Mozia Core 1.1.1 enforces for you, what stays your application's job, and one way to
+What Mozia Core 1.1.2 enforces for you, what stays your application's job, and one way to
 enforce a policy Core does not express itself: a backend you run that is the only writer of
 a collection.
 
 > **Status.** The trusted-writer pattern below is a **design recommendation** derived from
-> Core 1.1.1's code. It is **not production-proven**: neither Core's test suite nor the
+> Core 1.1.2's code. It is **not production-proven**: neither Core's test suite nor the
 > Mozia examples exercise it end to end. Test it against your own policy before relying on
 > it.
 
@@ -85,7 +85,7 @@ public keys never write.
 
 ## Limitations
 
-Each limit below is a property of Core 1.1.1; plan for it.
+Each limit below is a property of Core 1.1.2; plan for it.
 
 - **The bypass protection holds only while the collection grants app users no `create`,
   `update` or `delete`.** If any of them is granted, clients can write directly, choose
@@ -114,20 +114,22 @@ Each limit below is a property of Core 1.1.1; plan for it.
   creator and to keys, and a key write leaves it null anyway. Your backend must stamp the
   author into `data` from the identity `GET /auth/me` returned. Readers can trust that
   field only because no client can write the collection.
-- **Scoped credentials.** In 1.1.1 a non-master secret key reads only records with no
-  `read` grant ([APP_KEYS.md](APP_KEYS.md)). The records this pattern writes carry a `read`
-  grant, as does every record an app user creates, so a backend that must **read or list**
-  them (for example to find every message of a conversation before rewriting its ACLs)
-  needs the **master key**, or must keep its own index of record ids: a non-master key can
-  still update a record by id without being able to read it. The master key also manages
-  keys and roles and can delete the app, so protect it accordingly.
-  <!-- 1.1.2: A7 -- coordinator updates if non-master secret keys can read records within their collection gate in 1.1.2. -->
+- **Scoped credentials.** The records this pattern writes carry a `read` grant, as does
+  every record an app user creates. Since 1.1.2 a secret key that holds both
+  `records.read` and `records.update` (a `rest_api_key` or `write` key, unless its `scopes`
+  leave either out) reads every record of its app, so a backend that must **read or list**
+  them (for example to find every message of a conversation before rewriting its ACLs) no
+  longer needs the master key ([APP_KEYS.md](APP_KEYS.md)). Such a key is still a powerful
+  server credential: it reads and rewrites every record of the app, so keep it on your
+  server and never ship it in a client. Keep the master key, which also manages keys and
+  roles and can delete the app, for administration. A key scoped without
+  `records.update`, and the `read` key, still read only records with no `read` grant.
 - **Keys skip the relation readability check.** Your backend must itself validate any
   parent or related id it writes.
 - **Your backend is in the write path.** Core cannot notify it of client writes (no hooks,
   no webhooks), and every write shares the backend key's rate-limit bucket unless you raise
   it or use several keys.
-- **`GET /auth/me` has no SDK rate limit** in 1.1.1. Put an edge limit in front of Core.
+- **`GET /auth/me` has no SDK rate limit** in 1.1.2. Put an edge limit in front of Core.
 
 ## Related
 

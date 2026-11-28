@@ -262,8 +262,8 @@ export API="http://127.0.0.1:8080/api/apps/${APP_ID}"
 | `rest_api_key`, `master_key`, `webhook_key`, `file_key` | **yes** | **Server-side only.** `webhook_key` authorizes nothing (Core has no outbound webhooks); `file_key` reaches files only. |
 
 **Never ship a secret key in a browser bundle or a mobile binary.** Anything shipped to a
-device can be read out of it, and `rest_api_key` and `master_key` can write every record
-in the app; the master key also reads every record and manages the app's keys. What each
+device can be read out of it, and `rest_api_key` and `master_key` can read and write every
+record in the app; the master key also manages the app's keys. What each
 type may do: [APP_KEYS.md](APP_KEYS.md). Client applications authenticate with a public
 key plus the end user's own session token.
 
