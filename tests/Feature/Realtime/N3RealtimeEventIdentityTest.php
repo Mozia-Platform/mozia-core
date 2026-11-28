@@ -307,6 +307,46 @@ it('does not deliver a redelivered job a second time', function (): void {
     ]);
 });
 
+it('still suppresses a redelivery that arrives long after the old five-second window', function (): void {
+    $c = n3Conversation();
+    Queue::fake([BroadcastRealtimeEventJob::class]);
+    n3Edit($c, $c['record'], 'edited');
+    $job = Queue::pushed(BroadcastRealtimeEventJob::class)->sole();
+
+    expect(config('mozia.realtime.event_dedup_ttl'))->toBeGreaterThanOrEqual(90 + 5 + 10 + 15);
+
+    n3Handle($job);
+    // Past the old 5 s window and the first backoffs, and as late as the database queue's
+    // retry_after (90 s) hands out a job whose worker died. Within 120 s, so the
+    // subscriptions themselves have not expired from the registry.
+    $this->travel(95)->seconds();
+    n3Handle(n3Redelivered($job));
+
+    expect(n3Received())->toBe([
+        'alice' => ['record.updated'],
+        'bob' => ['record.updated'],
+    ]);
+});
+
+it('sends a redelivered job again once its claim has expired', function (): void {
+    $c = n3Conversation();
+    // A short window so the subscriptions (120 s in the registry) outlive it.
+    config(['mozia.realtime.event_dedup_ttl' => 30]);
+    Queue::fake([BroadcastRealtimeEventJob::class]);
+    n3Edit($c, $c['record'], 'edited');
+    $job = Queue::pushed(BroadcastRealtimeEventJob::class)->sole();
+
+    n3Handle($job);
+    $this->travel(31)->seconds();
+    n3Handle(n3Redelivered($job));
+
+    // Documented: at most once within the window, a repeat after it.
+    expect(n3Received())->toBe([
+        'alice' => ['record.updated', 'record.updated'],
+        'bob' => ['record.updated', 'record.updated'],
+    ]);
+});
+
 it('retries in full a job that failed before sending to anyone', function (): void {
     $c = n3Conversation();
     Queue::fake([BroadcastRealtimeEventJob::class]);

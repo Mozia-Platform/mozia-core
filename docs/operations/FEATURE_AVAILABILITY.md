@@ -52,10 +52,13 @@ Delivery (REL-09B):
 Event identity (N3):
 - **One event per write.** Each record write gets its own event id (a ULID) when it is
   announced, and the job claims that id in the cache before sending. The claim lasts
-  `MOZIA_REALTIME_EVENT_DEDUP_TTL` seconds (default 5, never less than 1; one key of fixed
-  length per event that has subscribers). A repeat of the same event is sent once: the
-  event raised twice, the broadcaster registered twice, or the job handed out again within
-  that window. Two writes in the same second are two events. Before N3 the key was the
+  `MOZIA_REALTIME_EVENT_DEDUP_TTL` seconds (default 300, never less than 1; one key of
+  fixed length per event that has subscribers). The default outlasts the queue's
+  `retry_after` (90 s) plus the job's backoff (5 + 10 + 15 s); because the key is the
+  event's own id, a long window never suppresses a different write. A repeat of the same
+  event is sent once: the event raised twice, the broadcaster registered twice, or the job
+  handed out again within that window. **After the claim expires, a redelivered job is
+  sent again.** If you raise `retry_after`, raise this setting above it. Two writes in the same second are two events. Before N3 the key was the
   record's `updated_at`, which has whole-second precision, so the second write in a second
   was dropped as a duplicate, together with any `record.removed` it owed (RT-DEDUP-01). A
   job queued before the upgrade has no event id and is keyed by its full content instead.
@@ -70,8 +73,9 @@ Event identity (N3):
   the remaining recipients.` and is not retried, so nobody receives the event twice.
 - **No delivery or ordering guarantee.** Delivery is best effort and at most once within the
   claim window. An event can be missed (outage, disconnect, a failure part-way). A job that
-  the queue hands out again after the claim expired (for example one that outlived the
-  queue's `retry_after`) can repeat it, as can the extra `record.removed` above. Events
+  the queue hands out again after the claim expired (more than
+  `MOZIA_REALTIME_EVENT_DEDUP_TTL` seconds later) repeats it, as can the extra
+  `record.removed` above. Events
   handled by different workers can arrive out of order.
   Clients must treat events as hints: apply them idempotently by record id, and re-run an
   authoritative query when a subscription becomes ready and after every reconnect.

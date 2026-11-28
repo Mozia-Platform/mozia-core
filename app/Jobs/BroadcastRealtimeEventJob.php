@@ -381,12 +381,16 @@ class BroadcastRealtimeEventJob implements ShouldQueue
     /**
      * Take the event's delivery claim; false when another run already holds it.
      *
-     * Bounded by `mozia.realtime.event_dedup_ttl`. At least one second: the cache refuses an
-     * add with a TTL of zero or less, which would have made every event a "duplicate".
+     * Held for `mozia.realtime.event_dedup_ttl` (default 300 s): longer than the queue's
+     * retry_after (90 s) plus this job's backoff (30 s), so a job the queue hands out again
+     * is still caught. The key is one event's own id, so a long window cannot swallow a
+     * different write. Once it expires, a redelivered job is sent again. At least one
+     * second: the cache refuses an add with a TTL of zero or less, which would have made
+     * every event a "duplicate".
      */
     protected function claimDelivery(string $key): bool
     {
-        $ttl = max(1, (int) config('mozia.realtime.event_dedup_ttl', 5));
+        $ttl = max(1, (int) config('mozia.realtime.event_dedup_ttl', 300));
 
         return Cache::add($key, 1, $ttl);
     }
