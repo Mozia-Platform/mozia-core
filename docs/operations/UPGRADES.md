@@ -66,6 +66,29 @@ partition; existing collections stay in `records_default` and keep working, and
 `mozia:deployment-check` reports them as `WARN` (see [PARTITIONS.md](PARTITIONS.md)). No
 partition maintenance is needed for an upgrade.
 
+## Upgrading to 1.1.2
+
+From 1.1.1, 1.1.2 adds **no migrations**, changes no dependencies and adds no settings.
+Follow the procedure above; `migrate` reports nothing to run. What changes is behaviour
+(full list: [RELEASE_NOTES_1.1.2.md](RELEASE_NOTES_1.1.2.md)).
+
+- **From 1.1.0 or earlier:** follow [Upgrading to 1.1.1](#upgrading-to-111) too. The
+  [legacy ACL audit](#legacy-acl-audit-required-before-upgrading) stays mandatory for any
+  installation that has run 1.1.0 or earlier. An installation whose audit was run and
+  recorded on the way to 1.1.1 does not run it again, unless a backup taken before
+  remediation has been restored since.
+- **No cache action.** Do not run `php artisan cache:clear` for this upgrade. If you cache
+  configuration or routes, run `php artisan config:cache` and `php artisan route:cache`
+  again after deploying, as for any code change: the search route's rate limits and the
+  Dashboard password-route throttles are attached to routes, and a route cache built from
+  1.1.1 does not have them.
+- **Server keys now read more.** A `rest_api_key`, `write` or `admin` key (any secret key
+  holding `records.read` and `records.update`) reads every record of its app. Check where
+  those keys are stored, and replace a key that must not read user data with one scoped
+  without `records.update`, or with a `read` key ([APP_KEYS.md](../APP_KEYS.md)).
+- **Stored `on_delete` values** stay in the database, are no longer returned, and are
+  dropped the next time the collection's schema is saved. Nothing is rewritten on upgrade.
+
 ## Upgrading to 1.1.1
 
 From 1.1.0, 1.1.1 adds **no migrations** and changes no dependencies. Follow the procedure
@@ -110,10 +133,12 @@ After deploying:
 - has an ACL that names **no reader**: no ACL, JSON `null`, `{}`, or no `read` key (for example
   `write` or `field_access` only), or `read: null`.
 
-Core 1.1.0 and 1.1.1 both treat such a record as public by omission. It is readable by:
+Core 1.1.0, 1.1.1 and 1.1.2 treat such a record as public by omission. It is readable by:
 - every app user the collection lets read (`app_user_permissions.read`);
 - every non-master secret key of the app (`rest_api_key` and the `admin`, `read` and
-  `write` API keys), which read exactly the records that carry no `read` grant;
+  `write` API keys), which in 1.1.0 and 1.1.1 read exactly the records that carry no
+  `read` grant (from 1.1.2 a key holding `records.update` reads every record anyway, and
+  the `read` key still reads these);
 - where the collection grants public-key read (`public_key_permissions.read`), anyone
   holding the app's public client key, without signing in.
 
@@ -197,13 +222,14 @@ collection list.
    **Idempotent:** a row that already has a `read` grant is never changed, so running it again
    changes nothing. `write` and `field_access` are kept.
 4. **After applying:**
-   - **No cache action is needed.** Record reads by app users, public keys, non-master
-     secret keys and dashboard members without full access are never served from the
-     query cache: their results depend on the ACL, so Core computes them on every request.
-     Only results for callers that read every record whatever the ACL (the master key, the
-     app owner, a super admin) are cached, for at most 60 seconds, and only on a cache
-     store that supports tags. For those callers a listing can show the previous `acl`
-     value for up to a minute; which records they see does not change.
+   - **No cache action is needed.** Record reads by app users, public keys, the `read`
+     key, keys scoped without `records.update` and dashboard members without full access
+     are never served from the query cache: their results depend on the ACL, so Core
+     computes them on every request. Only results for callers that read every record
+     whatever the ACL (the master key, from 1.1.2 a secret key holding `records.read` and
+     `records.update`, the app owner, a super admin) are cached, for at most 60 seconds,
+     and only on a cache store that supports tags. For those callers a listing can show
+     the previous `acl` value for up to a minute; which records they see does not change.
    - **Do not run `php artisan cache:clear` for this.** The cache also holds the realtime
      subscription registry, realtime delivery claims and rate-limit counters. Clearing it
      drops live subscriptions, can let an in-flight realtime event be sent twice, and
