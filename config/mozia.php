@@ -187,4 +187,18 @@ return [
         'key_prefix' => 'mozia:rate',
     ],
 
+    /*
+     * F6: an app user's relation to a record they cannot read (the target collection's
+     * app-user `read` gate, then the record ACL) is refused exactly like a relation to a
+     * missing record: 422 "The {field} relation references missing records in {target}."
+     * Setting this to false restores the existence-only check, and with it the oracle:
+     * an app user can again tell an existing unreadable record from a missing one.
+     * Only "false", "0", "off" or "no" turns it off; unset, empty or anything else
+     * leaves it on. Keys, dashboard users and relations to app_users are unaffected
+     * either way. See docs/operations/IDENTIFIER_DISCLOSURE.md.
+     */
+    'records' => [
+        'relation_require_readable' => ! in_array(env('MOZIA_RECORDS_RELATION_REQUIRE_READABLE', true), [false, '0', 'off', 'no'], true),
+    ],
+
 ];

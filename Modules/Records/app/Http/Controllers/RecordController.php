@@ -21,6 +21,7 @@ use Modules\Records\app\Models\Record;
 use Modules\Records\app\Services\RecordAuthorizationService;
 use Modules\Records\app\Services\RecordService;
 use Modules\Records\app\Support\RecordWriteAuthorizer;
+use Modules\Records\app\Support\RelationAccessGuard;
 use Modules\Records\app\Transformers\RecordResource;
 
 class RecordController extends Controller
@@ -34,6 +35,7 @@ class RecordController extends Controller
         protected RecordAuthorizationService $recordAuthorization,
         protected FieldVisibility $fieldVisibility,
         protected RecordWriteAuthorizer $writeAuthorizer,
+        protected RelationAccessGuard $relationGuard,
     ) {}
 
     /**
@@ -203,11 +205,15 @@ class RecordController extends Controller
     public function store(StoreRecordRequest $request, App $app, Collection $collection): JsonResponse
     {
         $appUser = $this->writeAuthorizer->authorizeCreate($app, $collection);
+        $input = $request->validated();
+
+        // F6: a relation to a record this app user cannot read is refused as missing.
+        $this->relationGuard->guardCreate($input['data'], $app, $collection, $appUser);
 
         $record = $this->recordService->create(
             $app,
             $collection,
-            $request->validated(),
+            $input,
             principal: $appUser,
         );
 
@@ -266,6 +272,11 @@ class RecordController extends Controller
         if ($appUser && array_key_exists('acl', $input)
             && ! $this->recordAuthorization->canChangeAcl($appUser, $app, $collection, $record)) {
             throw new AuthorizationException('Only the record owner can change its ACL.');
+        }
+
+        // F6: a relation to a record this app user cannot read is refused as missing.
+        if (isset($input['data']) && is_array($input['data'])) {
+            $this->relationGuard->guardUpdate($input['data'], $app, $collection, $appUser);
         }
 
         $record = $this->recordService->update(
