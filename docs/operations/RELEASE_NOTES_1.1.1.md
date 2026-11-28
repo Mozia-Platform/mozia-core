@@ -54,8 +54,10 @@ Details, sizing and proxy requirements: [RATE_LIMITS.md](RATE_LIMITS.md).
 - **Writes authorize before they validate.** An app user who may not create in a
   collection, or may not update a record, now gets `404` whatever the body. They used to
   get `422` for an invalid body on an existing id and `404` on a missing one.
-- **Public keys:** a public client key refused a `PUT`/`PATCH`/`DELETE` on a record it
-  cannot read now gets `404` (was `403`). Where it can read the record, `403` stays.
+- **Public keys:** a `PUT`/`PATCH`/`DELETE` with a public client key still gets
+  `403 FORBIDDEN` (public keys hold no write capability). With authentication before id
+  lookup (#31), a missing id now gets that same `403` and body instead of `404`, so a
+  public key can no longer tell which record ids exist by writing to them.
 - **Relations:** an app user who points a relation at a record they cannot read gets the
   same `422` as for a missing record: `The <field> relation references missing records
   in <target>.` This also stops an app user attaching a record to a parent they cannot
@@ -124,7 +126,7 @@ that leave the field out. Details: [SCHEMA_VALIDATION.md](SCHEMA_VALIDATION.md).
 | SDK traffic over budget | one bucket per app | per principal + app ceiling; failed auth per address | raise the limits (see below) |
 | Over-budget request that fails authentication | `401`/`403`/`404` | `429 RATE_LIMIT` | none |
 | App-user write without permission, invalid body | `422` (existing id) | `404` | none |
-| Public-key write to a record it cannot read | `403` | `404` | none |
+| Public-key write (`PUT`/`PATCH`/`DELETE`), existing vs missing record id | `403` existing, `404` missing | same `403` for both (#31) | none |
 | Unauthenticated (or wrong-app) request for a record, collection or file id | `404` if the id does not exist, `401` if it does | `401`/`403` whatever the id | none |
 | Signed-in request for a missing id vs an existing unreadable one | same `404` body, different rate-limit headers | same `404` and the same headers; both count against the caller's budget | none |
 | App-user relation to an unreadable record | `201` | `422` as for a missing record | `MOZIA_RECORDS_RELATION_REQUIRE_READABLE=false` (reopens the vulnerability) |
@@ -198,7 +200,8 @@ which SDK paths surface them; they were not re-verified against each SDK for thi
 - `422 VALIDATION_ERROR` with `errors["data.<field>"]` for blank required fields (#26) and
   for relations to unreadable records (F6); `errors.acl` or `errors["acl.read"]` for an
   ACL without a reader (F4).
-- `404 NOT_FOUND` instead of `422` or `403` where the caller may not write (F6).
+- `404 NOT_FOUND` instead of `422` where an app user may not write (F6). Public-key
+  writes keep `403 FORBIDDEN`, now also for a missing id (was `404`; #31).
 - `429 RATE_LIMIT` with `Retry-After` and `X-RateLimit-*` headers (F5). A client behind a
   shared address that keeps failing authentication can now see `429` instead of `401`.
 - `created_by`, `acl` and `is_owner` are absent for public-key callers (N1); they are
