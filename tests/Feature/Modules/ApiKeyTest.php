@@ -229,7 +229,9 @@ test('app owner can revoke an app key', function () {
     $app = App::factory()->create(['owner_id' => $user->id]);
     $app->users()->attach($user->id, ['role' => 'admin']);
 
-    $appKey = AppKey::factory()->create(['app_id' => $app->id]);
+    // An explicit revocable type: the factory's random type can be the application id,
+    // which is not a credential and is refused with 422 (covered in ApiKeysP0Test).
+    $appKey = AppKey::factory()->ofType(AppKeyType::RestApiKey)->create(['app_id' => $app->id]);
 
     $response = $this->actingAs($user, 'sanctum')
         ->postJson("/api/apps/{$app->id}/keys/{$appKey->id}/revoke");
