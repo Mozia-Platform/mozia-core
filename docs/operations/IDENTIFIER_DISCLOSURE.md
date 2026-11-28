@@ -25,10 +25,19 @@ the record gets the same 404 as for a missing id, whatever the body; one who may
 create in a collection gets the same 404 as for a missing collection id. The decision is unchanged: callers who may write keep every 422, and
 dashboard members keep their 403, now regardless of the body.
 
-**Public keys get 404 for writes to records they cannot read.** A public key never writes.
-Refused a `PUT`/`PATCH`/`DELETE` on a record it could not `GET` either, it now gets the
-404 a missing id gets. On a record it can read the 403 stays: it learns nothing it could
-not learn from `GET`. Secret keys are server credentials and are unchanged.
+**Public-key writes get the same 403 for an existing record and a missing id.** The
+status is unchanged: a public key (`javascript_key`, `client_key`, `dotnet_key`) holds no
+`records.update` or `records.delete` capability (`AppKeyCapabilityRegistry`), so
+`AuthenticateAppUser` refuses every `PUT`/`PATCH`/`DELETE` it sends with 403 `FORBIDDEN`,
+"This API key only has read access.", as FIX-02 documents. That answer depends on the key
+type, the route and the method, not on the record. What closes the oracle is the order:
+with #31 (F5 M1) authentication runs before route-model binding, so a missing id never
+reaches the binding 404 and gets the same 403, the same body and the same
+`X-RateLimit-Limit` as an existing record, readable or not. Without #31 a missing id is
+still a binding 404. The read-only secret key (`read`) takes the same path. Keys that may
+write and dashboard users are unchanged. Creates follow the same rule: no public key holds
+`records.create`, so with #31 a create in an existing collection and one in a missing
+collection id both get that 403, whatever the body.
 
 **A relation target the app user cannot read answers as missing.** For app-user
 principals, `RelationAccessGuard` runs before the record service. "Cannot read" means
@@ -98,10 +107,6 @@ surfaces.
 
 ## Still open
 
-**Public keys on create.** A public key still gets 403 for a create in an existing
-collection and 404 for a missing collection id, whatever the body. That reveals only
-which collection ids exist.
-
 **Relations to app users.** There is no "readable app user", so the existence check
 stays: 201 for an existing user id, 422 "references missing app users" for a missing one.
 Any app user can probe app-user ids in their own app. They learn whether an id exists
@@ -131,3 +136,7 @@ if wanted, belongs with the parent-derived authorization work (ADR 0001, D7).
 conversations the outsider cannot read: the create is refused with 422 on
 `data.conversation_id`. `SEC-ORACLE-03` (app users) is unchanged. `SEC-ORACLE-04` still
 passes.
+
+The public-key test ("a key without write capability gets the same 403 for an existing
+record and a missing id") needs #31: on a tree where binding still runs before
+authentication, its missing-id request gets 404 and the test fails, as it should.
