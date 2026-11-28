@@ -9,6 +9,7 @@ use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\Request;
 use Illuminate\Support\InteractsWithTime;
+use Laravel\Sanctum\Sanctum;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -20,10 +21,14 @@ use Symfony\Component\HttpFoundation\Response;
  * invalid credentials, a key of another app, an unknown app -- so a credential-less flood
  * never touches any app's authenticated budget.
  *
- * Once a client address is over budget, its next unauthenticated request is answered with
- * 429 RATE_LIMIT instead of 401/403/404. A request from that address that DOES
- * authenticate still goes through: an attacker sharing an address (or IPv6 /64) with a
- * signed-in user cannot lock that user out by failing authentication.
+ * Once a client address is over budget:
+ *  - a request carrying NO credential (see carriesCredential()) is refused with 429
+ *    RATE_LIMIT before anything downstream runs -- no route-model binding, no app or key
+ *    lookup -- because it cannot authenticate anyway;
+ *  - a request carrying a credential still goes through authentication. If it
+ *    authenticates it proceeds normally, so an attacker sharing an address (or IPv6 /64)
+ *    with a signed-in user cannot lock that user out by failing authentication; if it
+ *    does not, it gets 429 instead of 401/403/404.
  *
  * bootstrap/app.php puts this class in the middleware priority list ahead of
  * SubstituteBindings, so it also counts the 404s that route-model binding answers for
@@ -44,6 +49,10 @@ class ThrottleUnauthenticatedSdkRequests
 
         $exhausted = $this->limiter->tooManyAttempts($key, $limit->maxAttempts);
 
+        if ($exhausted && ! $this->carriesCredential($request)) {
+            throw $this->tooManyAttempts($key, $limit);
+        }
+
         $response = $next($request);
 
         if ($request->attributes->get('principal') instanceof PrincipalDTO) {
@@ -51,14 +60,7 @@ class ThrottleUnauthenticatedSdkRequests
         }
 
         if ($exhausted) {
-            $retryAfter = $this->limiter->availableIn($key);
-
-            throw new ThrottleRequestsException('Too Many Attempts.', null, [
-                'X-RateLimit-Limit' => $limit->maxAttempts,
-                'X-RateLimit-Remaining' => 0,
-                'Retry-After' => $retryAfter,
-                'X-RateLimit-Reset' => $this->availableAt($retryAfter),
-            ]);
+            throw $this->tooManyAttempts($key, $limit);
         }
 
         $this->limiter->hit($key, $limit->decaySeconds);
@@ -69,6 +71,42 @@ class ThrottleUnauthenticatedSdkRequests
         ]);
 
         return $response;
+    }
+
+    /**
+     * Whether the request carries anything the SDK auth middleware could authenticate.
+     *
+     * AuthenticateAppUser reads X-Mozia-Session-Token, then X-Mozia-App-Key or
+     * X-Mozia-Api-Key, then the Sanctum guard; AuthenticateWithMoziaKey reads
+     * X-Mozia-Api-Key, then the Sanctum guard. The Sanctum guard authenticates from the
+     * `web` guard (the session cookie, or a remember-me cookie) or from the bearer token
+     * in the Authorization header. So any of those headers, or ANY cookie, counts as a
+     * credential; a custom Sanctum token-retrieval callback could read anything, so with
+     * one registered every request counts. This only decides whether an over-budget
+     * request may still try to authenticate -- it never lets a request skip the budget.
+     */
+    protected function carriesCredential(Request $request): bool
+    {
+        foreach (['X-Mozia-Session-Token', 'X-Mozia-App-Key', 'X-Mozia-Api-Key', 'Authorization'] as $header) {
+            if ($request->headers->has($header)) {
+                return true;
+            }
+        }
+
+        return $request->cookies->count() > 0
+            || is_callable(Sanctum::$accessTokenRetrievalCallback);
+    }
+
+    protected function tooManyAttempts(string $key, Limit $limit): ThrottleRequestsException
+    {
+        $retryAfter = $this->limiter->availableIn($key);
+
+        return new ThrottleRequestsException('Too Many Attempts.', null, [
+            'X-RateLimit-Limit' => $limit->maxAttempts,
+            'X-RateLimit-Remaining' => 0,
+            'Retry-After' => $retryAfter,
+            'X-RateLimit-Reset' => $this->availableAt($retryAfter),
+        ]);
     }
 
     protected function limit(Request $request): Limit

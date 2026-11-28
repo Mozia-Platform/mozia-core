@@ -6,9 +6,11 @@ use App\Http\Middleware\AuthenticateWithMoziaKey;
 use App\Http\Middleware\ThrottleSdkRequests;
 use App\Http\Middleware\ThrottleUnauthenticatedSdkRequests;
 use App\Support\PrincipalDTO;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Middleware\SubstituteBindings;
 use Illuminate\Routing\Middleware\ThrottleRequests;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Testing\TestResponse;
@@ -141,6 +143,8 @@ test('every SDK route runs the unauthenticated budget, then authentication, then
             'api.realtime.subscribe', 'api.realtime.unsubscribe', 'api.realtime.heartbeat', 'api.realtime.disconnect',
             'api.broadcasting.auth',
             'api.push.send', 'api.functions.index', 'api.functions.invoke', 'api.hooks.index', 'api.hooks.store',
+            // POST /analytics accepts public keys; it had no limit at all before F5.
+            'api.analytics.index', 'api.analytics.store', 'api.analytics.summary',
         );
 });
 
@@ -204,6 +208,64 @@ test('an address over the unauthenticated budget gets 429 RATE_LIMIT with retry 
     // A client that does not ask for JSON is refused the same way on the API.
     $plain = $this->withServerVariables(['REMOTE_ADDR' => '127.0.0.1'])->get($url);
     $plain->assertStatus(429)->assertJsonPath('code', 'RATE_LIMIT')->assertHeader('Retry-After');
+});
+
+/**
+ * Count the queries that read the apps table from now on. Route-model binding of {app}
+ * and both SDK auth middleware read it, so zero means neither ran.
+ */
+function f5WatchAppLookups(int &$lookups): void
+{
+    DB::listen(function (QueryExecuted $query) use (&$lookups): void {
+        if (preg_match('/\\bfrom\\s+["`]?apps["`]?/i', $query->sql) === 1) {
+            $lookups++;
+        }
+    });
+}
+
+test('an over-budget address with no credential is refused before binding or authentication run', function (): void {
+    f5Limits(perPrincipal: 100, unauthenticated: 2);
+    [$app, $collection, $url] = f5Fixture();
+    $lookups = 0;
+    f5WatchAppLookups($lookups);
+
+    f5Get($url)->assertUnauthorized();
+    f5Get($url)->assertUnauthorized();
+
+    // Control: while under budget the downstream does run and reads the app.
+    expect($lookups)->toBeGreaterThan(0);
+
+    $lookups = 0;
+    f5AssertRateLimited(f5Get($url), 2);
+    expect($lookups)->toBe(0);
+
+    // A missing record would be a route-binding 404; it is not reached either.
+    $lookups = 0;
+    f5AssertRateLimited(f5Get("/api/apps/{$app->id}/collections/{$collection->id}/records/999999999"), 2);
+    expect($lookups)->toBe(0);
+});
+
+test('an over-budget address still authenticates a request that carries a credential', function (): void {
+    f5Limits(perPrincipal: 100, unauthenticated: 2);
+    [$app, , $url] = f5Fixture();
+
+    f5Get($url)->assertUnauthorized();
+    f5Get($url)->assertUnauthorized();
+    f5AssertRateLimited(f5Get($url), 2);
+
+    // Valid credentials from the same address pass.
+    f5Get($url, f5Session($app))->assertOk();
+    f5Get($url, f5Key($app, AppKeyType::Read))->assertOk();
+
+    // An invalid one is checked (the app is read) and then refused for the address.
+    $lookups = 0;
+    f5WatchAppLookups($lookups);
+    f5AssertRateLimited(f5Get($url, ['X-Mozia-Session-Token' => 'mz_session_'.str_repeat('0', 32)]), 2);
+    expect($lookups)->toBeGreaterThan(0);
+
+    $lookups = 0;
+    f5AssertRateLimited(f5Get($url, ['Authorization' => 'Bearer 1|not-a-real-token']), 2);
+    expect($lookups)->toBeGreaterThan(0);
 });
 
 /*

@@ -163,7 +163,11 @@ class AppServiceProvider extends ServiceProvider
 
             // The per-principal limit comes first: a principal already over its own
             // budget is refused before the app ceiling is touched, so one user hammering
-            // after a 429 cannot drain the ceiling the others share.
+            // after a 429 cannot drain the ceiling the others share. The converse costs one
+            // slot: ThrottleRequests counts each limit as it passes it, so a request the
+            // ceiling refuses has already been counted against its principal. Deferring the
+            // counts with Limit::after() would avoid that, but only by counting after the
+            // response, which lets any number of concurrent requests through the check.
             $limits = [
                 Limit::perMinute($this->positiveRateLimitSetting('sdk_requests_per_minute', 120))
                     ->by("{$prefix}:app:{$principal->appId}:".$this->sdkPrincipalKey($request, $principal)),
