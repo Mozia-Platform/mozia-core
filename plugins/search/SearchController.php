@@ -39,7 +39,7 @@ class SearchController extends Controller
 
         $principal = $request->attributes->get('principal');
 
-        // Search read no capability at all: `mozia.context` admits a dashboard session on
+        // Search read no capability at all: `mozia.app-auth` admits a dashboard session on
         // membership, and a dashboard principal is exempt from the collection gate
         // (`readableCollectionIds()` returns null = every collection), so a role holding
         // no permissions searched the whole app. App users are gated per collection as

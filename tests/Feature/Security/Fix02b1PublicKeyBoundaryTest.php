@@ -461,11 +461,12 @@ test('a public key cannot search another app', function (): void {
     $collectionB = b1Collection($appB, ['read' => true], 'announcements');
     b1Record($appB, $collectionB, 'NEEDLE other app');
 
-    // 401 here, 403 on the records route: ResolveAppContext scopes the key lookup by app
-    // so a foreign key is simply unknown, while AuthenticateAppUser recognises it and
-    // refuses. Both deny; the search path happens to confirm less.
+    // A1: search now authenticates through AuthenticateAppUser like the records route, so
+    // it refuses a foreign key the same way, 403. It used to answer 401 through
+    // ResolveAppContext, which scoped the key lookup by app.
     $this->getJson("/api/apps/{$appB->id}/search?q=NEEDLE", b1Key($appA, AppKeyType::JavascriptKey))
-        ->assertUnauthorized();
+        ->assertForbidden()
+        ->assertJsonMissingPath('data');
 });
 
 /*
