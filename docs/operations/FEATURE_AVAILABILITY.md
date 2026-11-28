@@ -58,7 +58,9 @@ Event identity (N3):
   event's own id, a long window never suppresses a different write. A repeat of the same
   event is sent once: the event raised twice, the broadcaster registered twice, or the job
   handed out again within that window. **After the claim expires, a redelivered job is
-  sent again.** If you raise `retry_after`, raise this setting above it. Two writes in the same second are two events. Before N3 the key was the
+  sent again.** Keep `MOZIA_REALTIME_EVENT_DEDUP_TTL` above the queue's `retry_after` plus
+  30 s of backoff: if you raise `DB_QUEUE_RETRY_AFTER` or `REDIS_QUEUE_RETRY_AFTER`, raise
+  it too. Two writes in the same second are two events. Before N3 the key was the
   record's `updated_at`, which has whole-second precision, so the second write in a second
   was dropped as a duplicate, together with any `record.removed` it owed (RT-DEDUP-01). A
   job queued before the upgrade has no event id and is keyed by its full content instead.
