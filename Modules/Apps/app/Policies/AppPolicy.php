@@ -129,6 +129,20 @@ class AppPolicy
         return $app->userHasPermission($user, Permission::AnalyticsRead);
     }
 
+    /**
+     * Determine if the user can record analytics events for the app.
+     *
+     * Membership used to be enough. A dashboard member is not a client of the app: an
+     * event they post lands in the same table as the app's real events, and nothing
+     * marks it as theirs. Writing needs `analytics.write`, the permission keys already
+     * need for the same route. The owner and the admin role hold it; the editor and
+     * viewer roles do not.
+     */
+    public function trackAnalytics(User $user, App $app): bool
+    {
+        return $app->userHasPermission($user, Permission::AnalyticsWrite);
+    }
+
     public function readFiles(User $user, App $app): bool
     {
         return $app->userHasPermission($user, Permission::FilesRead);

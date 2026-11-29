@@ -59,11 +59,12 @@ class AnalyticsController extends Controller
      * Track a new analytics event.
      *
      * POST /api/apps/{app}/analytics
+     *
+     * StoreAnalyticRequest authorizes (`analytics.write`; app users refused) before it
+     * validates, and validates the event name and payload limits. See that class.
      */
     public function store(StoreAnalyticRequest $request, App $app): JsonResponse
     {
-        $this->authorize('view', $app);
-
         $analytic = $this->analyticsService->track($app, $request->validated());
 
         return $this->createdResponse(new AnalyticResource($analytic));
