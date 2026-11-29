@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\User;
+use App\Support\Database\Dialect\DialectResolver;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -21,18 +22,22 @@ use Illuminate\Validation\Rules\Password;
  * anything. The password is read from a hidden prompt or, for automation, from standard
  * input -- never from an argument, so it does not land in shell history or `ps`.
  *
- * Two concurrent runs are serialized by a database advisory lock held for the whole run
- * (PostgreSQL; MySQL/MariaDB use GET_LOCK). The second one is told another bootstrap is
- * running. The account is written in one transaction after re-checking under that lock, so
- * an interrupted run leaves nothing behind.
+ * Two concurrent runs are serialized by a database application lock held for the whole run
+ * (the dialect's LockingSql: a PostgreSQL advisory lock, GET_LOCK on MySQL/MariaDB). The
+ * second one is told another bootstrap is running. The account is written in one
+ * transaction after re-checking under that lock, so an interrupted run leaves nothing
+ * behind.
  *
  * Later administrators are managed with mozia:make-super-admin, which also needs shell
  * access.
  */
 class BootstrapAdmin extends Command
 {
-    /** The advisory-lock key; any constant works as long as nothing else uses it. */
+    /** The advisory-lock key (PostgreSQL); any constant works as long as nothing else uses it. */
     public const LOCK_KEY = 7430150001;
+
+    /** The same lock's name on MySQL and MariaDB (GET_LOCK). */
+    public const LOCK_NAME = 'mozia:bootstrap-admin';
 
     protected $signature = 'mozia:bootstrap-admin
                             {--name= : Display name of the administrator}
@@ -172,22 +177,24 @@ class BootstrapAdmin extends Command
 
     protected function acquireLock(): bool
     {
-        return match (DB::getDriverName()) {
-            'pgsql' => (bool) DB::selectOne('SELECT pg_try_advisory_lock(?) AS locked', [self::LOCK_KEY])->locked,
-            'mysql', 'mariadb' => (int) DB::selectOne('SELECT GET_LOCK(?, 0) AS locked', ['mozia:bootstrap-admin'])->locked === 1,
-            // SQLite is not a supported production database; its single writer serializes the
-            // transaction below on its own.
-            default => true,
-        };
+        $dialect = app(DialectResolver::class)->for(DB::connection());
+
+        // SQLite is not a supported production database; its single writer serializes the
+        // transaction below on its own.
+        if (! $dialect->engine()->isSupported()) {
+            return true;
+        }
+
+        return $dialect->locks()->tryApplicationLock(DB::connection(), self::LOCK_KEY, self::LOCK_NAME);
     }
 
     protected function releaseLock(): void
     {
-        match (DB::getDriverName()) {
-            'pgsql' => DB::selectOne('SELECT pg_advisory_unlock(?)', [self::LOCK_KEY]),
-            'mysql', 'mariadb' => DB::selectOne('SELECT RELEASE_LOCK(?)', ['mozia:bootstrap-admin']),
-            default => null,
-        };
+        $dialect = app(DialectResolver::class)->for(DB::connection());
+
+        if ($dialect->engine()->isSupported()) {
+            $dialect->locks()->releaseApplicationLock(DB::connection(), self::LOCK_KEY, self::LOCK_NAME);
+        }
     }
 
     protected function refuse(string ...$messages): int
