@@ -489,11 +489,19 @@ class RecordQueryBuilder
         // context anyway -- `json_extract(...) = 0` matched a row storing the string
         // "not-a-number" on MariaDB, which is the eq_zero case in C3b.
         $numericOperand = is_int($value) || is_float($value);
-        $useNumeric = $numericOperand && in_array(
-            $operator,
-            [Operators::Gt, Operators::Gte, Operators::Lt, Operators::Lte],
-            true,
-        );
+        $isRange = in_array($operator, [Operators::Gt, Operators::Gte, Operators::Lt, Operators::Lte], true);
+        $useNumeric = $numericOperand && $isRange;
+
+        // C1 audit: a range operand that is neither a number nor a string used to reach the
+        // raw extraction (`json_extract(...) > ?`). On MariaDB that is utf8mb4_bin text meeting
+        // a parameter (1267); on PostgreSQL a boolean was `text > boolean` (42883) and an array
+        // could not be bound, both 500; a null matched nothing. There is no order between a
+        // stored value and true, null or a list, so the question is refused on every engine.
+        if ($isRange && ! $numericOperand && ! is_string($value)) {
+            throw ValidationException::withMessages([
+                'where' => ["{$operator->value} for {$field} requires a number or a string."],
+            ]);
+        }
 
         $extract = $useNumeric
             ? $this->jsonNumericExpression($field)
@@ -637,10 +645,13 @@ class RecordQueryBuilder
             return [$this->jsonIsNullExpression($field), []];
         }
 
-        // Anything else: unchanged.
-        $extract = $this->jsonExtract($field);
-
-        return ["({$extract} = ?)", [$value]];
+        // Anything else is an array or an object (every scalar and null is handled above).
+        // C1 audit: this used to be `json_extract(...) = ?`, raw extraction text meeting a
+        // parameter (1267 on MariaDB), with an array PDO cannot bind (500 on every engine).
+        // Equality of whole containers is not part of the query language: refused.
+        throw ValidationException::withMessages([
+            'where' => ["Comparing {$field} with an array or an object is not supported; use \$in for a list of values."],
+        ]);
     }
 
     /**
