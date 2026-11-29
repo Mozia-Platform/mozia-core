@@ -187,14 +187,14 @@ server and client versions in the manifest, with the engine.
 | Engine | Client | Where Core looks |
 |---|---|---|
 | PostgreSQL | `pg_dump`, `pg_restore`, `psql` | `MOZIA_PG_BIN_DIR`, then `PATH` (unchanged) |
-| MariaDB 10.11 / 11.4 | `mariadb-dump`, `mariadb`, of the server's series or newer | `MOZIA_MARIADB_BIN_DIR`, then `PATH` |
+| MariaDB 10.11 / 11.4 | `mariadb-dump`, `mariadb`, of the server's series or newer | `MOZIA_MARIADB_BIN_DIR`, then `PATH`; the Docker image ships an 11.4 or newer client |
 | MySQL 8.4 | Oracle's `mysqldump` and `mysql` 8.4 | `MOZIA_MYSQL_BIN_DIR`, then `PATH` |
 
 - A client is used only when its `--version` names the right vendor at the server's series
   or newer. A missing client, an older client, or a MariaDB binary named `mysqldump` is
   refused with what to install.
 - **MySQL 8.4 and the Docker image:** the image is Alpine-based and cannot run Oracle's
-  client, so `mozia:backup` refuses on MySQL 8.4 inside the image and says what to install.
+  client (it ships no binary under a MySQL name), so `mozia:backup` refuses on MySQL 8.4 inside the image and says what to install.
   Run the backup and restore on the host, or in a sidecar container from the official
   `mysql:8.4.x` image. Host and VM installations (glibc) use `MOZIA_MYSQL_BIN_DIR` or `PATH`.
 - Credentials go to the client in a temporary option file (mode 0600, removed afterwards),

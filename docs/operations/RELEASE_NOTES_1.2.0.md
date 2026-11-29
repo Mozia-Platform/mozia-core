@@ -91,7 +91,8 @@ inside the image refuses on MySQL 8.4 and says what to install:
   unrunnable client, and a MariaDB client, with the sidecar procedure.
 
 MariaDB backs up with `mariadb-dump` of the server's series or newer
-(`MOZIA_MARIADB_BIN_DIR`, or `PATH`). PostgreSQL is unchanged.
+(`MOZIA_MARIADB_BIN_DIR`, or `PATH`). The Docker image ships a MariaDB 11.4 or newer client,
+which serves both 10.11 and 11.4 servers. PostgreSQL is unchanged.
 
 ### Backup and restore on MySQL and MariaDB
 
@@ -131,14 +132,30 @@ no longer match. A record whose `data` is not an object matches nothing.
 | `{"meta": {"tag": "red"}}` | `red` | match | match |
 | `{"a": "x", "b": "y"}` | `x", "b` | match | no match (spans fields) |
 
-Case-insensitive matching is guaranteed for **case pairs** (simple lowercase mapping, one code
-point to one) in Basic Latin, Latin-1 Supplement, Latin Extended-A, Greek and Coptic, and
-Cyrillic; caseless scripts and emoji match literally. There is no normalisation and matching
-is accent- and width-sensitive. Engine-dependent and not guaranteed: `ß`/`ẞ`, Turkic `İ`/`ı`,
-Greek final sigma, titlecase digraphs, mappings changed after Unicode 9.0, and compatibility
-forms such as `ª º ¹ ² ³ µ` and fullwidth letters. On PostgreSQL, case folding follows the
-database's `LC_CTYPE`: `mozia:deployment-check` warns when it is `C` or `POSIX` and no ICU
-collation is available (PGC-7).
+**What is guaranteed on every engine:** case-insensitive matching of **case pairs** (simple
+lowercase mapping, one code point to one) in Basic Latin, Latin-1 Supplement, Latin
+Extended-A, Greek and Coptic, and Cyrillic. Caseless scripts and emoji match literally.
+Matching is accent-sensitive.
+
+**Not guaranteed, and different between engines:**
+
+| Characters | PostgreSQL | MySQL / MariaDB |
+|---|---|---|
+| Fullwidth letters (`Ａ` vs `A`) and compatibility forms (`ª º ¹ ² ³ µ`) | distinct | can match their base letters |
+| Zero-width and other default-ignorable characters (ZWJ, soft hyphen) | literal: they must be in the term | ignored |
+| `ß` vs `ss`, `Œ` vs `OE` (expansions) | distinct | can match |
+| Precomposed `é` vs `e` + combining accent | distinct (no normalisation) | to be confirmed by the engine probes |
+| `ß`/`ẞ`, Turkic `İ`/`ı`, Greek final sigma, titlecase digraphs, mappings changed after Unicode 9.0 | engine-dependent | engine-dependent |
+
+The PostgreSQL behaviour in this table is PostgreSQL-only; do not rely on it if your
+installation may move to MySQL or MariaDB.
+
+<!-- PGC-1/PGC-7 WORDING, pending PRB-24. Keep exactly one of the two paragraphs below when the probe result is known, and adjust the PGC-7 section and upgrade step 4 to match.
+(A) No ICU (current code): On PostgreSQL, case folding follows the database's `LC_CTYPE`: `mozia:deployment-check` warns when it is `C` or `POSIX` and no ICU collation is available (PGC-7).
+(B) ICU adopted: On PostgreSQL, case folding uses the ICU root collation (`und-x-icu`) when the server provides it, so it no longer depends on `LC_CTYPE`; `mozia:deployment-check` warns only when neither ICU nor a UTF-8 `LC_CTYPE` is available (PGC-7).
+-->
+On PostgreSQL, case folding follows the database's `LC_CTYPE`: `mozia:deployment-check` warns
+when it is `C` or `POSIX` and no ICU collation is available (PGC-7).
 
 **Migration advice:** to find records by a number or boolean, use a field filter
 (`where`) instead of search. Search for top-level names or string values only.
