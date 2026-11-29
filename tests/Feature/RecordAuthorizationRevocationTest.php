@@ -141,15 +141,6 @@ function rrvSession(array $f): array
     return ['X-Mozia-Session-Token' => $raw];
 }
 
-/** The model-evaluated listing path, which every non-PostgreSQL engine takes. */
-class RrvModelEvaluatedScope extends RecordReadScope
-{
-    protected function translatesToSql(\Illuminate\Database\Eloquent\Builder $builder): bool
-    {
-        return false;
-    }
-}
-
 /** A scope whose SQL admits everything: forces the SQL/model disagreement path. */
 class RrvAdmitAllScope extends RecordReadScope
 {
@@ -197,17 +188,39 @@ it('denies a write on the next request after a direct write grant is revoked', f
     expect(Record::query()->find($f['records']['direct']->id)->data['v'])->toBe(1);
 })->group('security');
 
-it('drops a revoked record from the model-evaluated listing on the next request', function (): void {
+/**
+ * The names the model rule admits for the dashboard user, judged on each record as read
+ * back from the engine: the reference the SQL scope is held to (F-3; there is no longer a
+ * model-evaluated listing path to compare with).
+ *
+ * @return array<int, string>
+ */
+function rrvOracleNames(array $f): array
+{
+    $app = App::query()->find($f['app']->id);
+    $scope = RecordReadScope::resolve(User::query()->find($f['dash']->id), $app);
+
+    return Record::query()->where('collection_id', $f['collection']->id)->get()
+        ->filter(fn (Record $r): bool => $scope->allows($r))
+        ->map(fn (Record $r): string => $r->data['name'])->sort()->values()->all();
+}
+
+it('drops a revoked record from the SQL-scoped listing on the next request, as the model rule does', function (): void {
     $f = rrv();
     $dto = new QueryDTO(orders: [['field' => 'n', 'direction' => 'asc']], limit: 50);
     $names = fn (array $r) => $r['items']->map(fn (Record $r) => $r->data['name'])->sort()->values()->all();
 
-    expect($names(rrvServiceList($f, RrvModelEvaluatedScope::class, $dto)))->toBe(['direct', 'public', 'role']);
+    $before = rrvServiceList($f, RecordReadScope::class, $dto);
+    expect($names($before))->toBe(['direct', 'public', 'role'])
+        ->and($names($before))->toBe(rrvOracleNames($f))
+        ->and($before['total'])->toBe(3);
 
     rrvSetAcl($this, $f, 'direct', ['read' => ['dashboard_users' => []]]);
 
-    $after = rrvServiceList($f, RrvModelEvaluatedScope::class, $dto);
-    expect($names($after))->toBe(['public', 'role'])->and($after['total'])->toBe(2);
+    $after = rrvServiceList($f, RecordReadScope::class, $dto);
+    expect($names($after))->toBe(['public', 'role'])
+        ->and($names($after))->toBe(rrvOracleNames($f))
+        ->and($after['total'])->toBe(2);
 })->group('security');
 
 it('admits a newly granted record on the next request, with intact metadata', function (): void {

@@ -425,7 +425,7 @@ it('agrees with the model ACL on malformed and edge-case ACL shapes', function (
     }
 })->group('security');
 
-it('matches loose role comparison exactly for a numeric role slug', function (): void {
+it('grants a numeric role slug only through the same JSON string (D2)', function (): void {
     $f = racl();
 
     AppRole::query()->updateOrCreate(['app_id' => $f['app']->id, 'slug' => '7'], [
@@ -458,40 +458,38 @@ it('matches loose role comparison exactly for a numeric role slug', function ():
     $body = raclGet($this, [fn ($t) => $t->actingAs($seven, 'sanctum'), []],
         raclUrl($f['app'], $f['collection'], 'where='.urlencode('{"n":2000}').'&limit=100'));
 
-    expect(collect($body['data'])->pluck('data.shape')->sort()->values()->all())->toBe($expected)
+    // PGC-2: up to 1.1 the comparison was loose, so 7, 7.0, "07", "7.0", "0.7e1" and true
+    // all granted the slug "7". Now only the string "7" does, in SQL and in the model.
+    expect($expected)->toBe(['string'])
+        ->and(collect($body['data'])->pluck('data.shape')->sort()->values()->all())->toBe($expected)
         ->and($body['meta']['total'])->toBe(count($expected));
 })->group('security');
 
 /*
 |--------------------------------------------------------------------------
-| The two evaluation paths: SQL translation and model-evaluated ids
+| The SQL scope against the model rule (F-3)
 |--------------------------------------------------------------------------
 |
-| Engines without the SQL translation take the model-evaluated path. No such engine is
-| available everywhere this suite runs, so the path is forced here on the same database,
-| and both paths must return the same rows, totals and cursors.
+| Until 1.2 this compared the SQL translation with a model-evaluated path forced on the
+| same engine. That path is gone: no engine may decide membership by filtering the match
+| set in PHP. The SQL answer is held to the model rule itself instead -- the scope's
+| allows() on every record as read back from the engine under test -- for rows, totals
+| and a whole cursor walk, on every engine the suite runs on.
 */
 
-class RaclModelEvaluatedScope extends \App\Support\Query\RecordReadScope
-{
-    protected function translatesToSql(\Illuminate\Database\Eloquent\Builder $builder): bool
-    {
-        return false;
-    }
-}
-
-it('returns the same rows through the SQL translation and through the model', function (): void {
+it('returns exactly the rows the model rule admits, with totals and cursors to match', function (): void {
     $f = racl();
     $twin = $f['twin'];
 
-    // Malformed shapes too, including the ones on which the PHP rules throw: both paths
-    // must exclude those rather than answer differently.
+    // Malformed shapes too, including the ones on which the PHP rules used to throw: the
+    // SQL and the model must both exclude them unless another clause grants.
     $shapes = [
         [], [1, 2], ['read' => null], ['read' => []], ['read' => 'x'], ['read' => [$twin]],
         ['read' => ['public' => 'true']], ['read' => ['app_users' => ['a' => $twin]]],
         ['read' => ['app_users' => [(string) $twin]]], ['read' => ['app_users' => $twin]],
         ['read' => ['dashboard_users' => ['x' => $twin]]], ['read' => ['roles' => 'member']],
         ['read' => ['roles' => [true]]], ['read' => ['roles' => ['x' => 'member']]], ['read' => ['roles' => [7, '7']]],
+        ['read' => ['roles' => 'member', 'public' => true]],
     ];
     foreach ($shapes as $i => $acl) {
         Record::factory()->create([
@@ -520,23 +518,42 @@ it('returns the same rows through the SQL translation and through the model', fu
     ];
 
     $builder = app(\App\Support\Query\RecordQueryBuilder::class);
-    $summary = fn (array $r) => [
-        $r['items']->pluck('id')->all(), $r['total'], $r['next_cursor'] ?? null, $r['prev_cursor'] ?? null,
-    ];
+    $stored = Record::query()->where('collection_id', $f['collection']->id)->get();
 
     foreach ($callers as $label => [$user, $principal]) {
-        foreach (['asc', 'desc'] as $direction) {
-            foreach ([[2, 0, null], [2, 2, null], [3, 0, raclSeedCursor($direction === 'asc' ? 0 : 1000)], [100, 0, null]] as [$limit, $skip, $cursor]) {
-                $dto = new \App\Support\Query\QueryDTO(
-                    orders: [['field' => 'n', 'direction' => $direction]],
-                    limit: $limit, skip: $skip, cursor: $cursor,
-                );
+        $scope = \App\Support\Query\RecordReadScope::resolve($user, $f['app'], $principal);
+        $readable = $stored->filter(fn (Record $r): bool => $scope->allows($r))->sortBy('id');
 
-                $sql = $builder->execute($f['collection'], $dto, \App\Support\Query\RecordReadScope::resolve($user, $f['app'], $principal));
-                $model = $builder->execute($f['collection'], $dto, RaclModelEvaluatedScope::resolve($user, $f['app'], $principal));
+        foreach (['asc' => $readable, 'desc' => $readable->reverse()] as $direction => $ordered) {
+            $expected = $ordered->pluck('id')->values()->all();
 
-                expect($summary($sql))->toBe($summary($model), "{$label} {$direction} limit {$limit} skip {$skip}".($cursor ? ' cursor' : ''));
+            foreach ([[2, 0], [2, 2], [100, 0]] as [$limit, $skip]) {
+                $dto = new \App\Support\Query\QueryDTO(orders: [['field' => 'id', 'direction' => $direction]], limit: $limit, skip: $skip);
+                $result = $builder->execute($f['collection'], $dto, $scope);
+
+                expect($result['items']->pluck('id')->all())->toBe(array_slice($expected, $skip, $limit), "{$label} {$direction} limit {$limit} skip {$skip}")
+                    ->and($result['total'])->toBe(count($expected), "{$label} {$direction} total");
             }
+
+            // Ordered by id, which every engine sorts the same way; the walk starts at the
+            // first page and follows next_cursor to the end.
+            $cursor = null;
+            $walked = [];
+
+            for ($guard = 0; ($guard === 0 || $cursor !== null) && $guard < 20; $guard++) {
+                $dto = new \App\Support\Query\QueryDTO(orders: [['field' => 'id', 'direction' => $direction]], limit: 3, cursor: $cursor);
+                $result = $builder->execute($f['collection'], $dto, $scope);
+
+                foreach (['next_cursor', 'prev_cursor'] as $key) {
+                    $token = raclDecodeCursor($result[$key] ?? null);
+                    expect($token === null || in_array($token['id'], $expected, true))->toBeTrue("{$label} {$direction} {$key}");
+                }
+
+                $walked = array_merge($walked, $result['items']->pluck('id')->all());
+                $cursor = $result['next_cursor'] ?? null;
+            }
+
+            expect($walked)->toBe($expected, "{$label} {$direction} cursor walk");
         }
     }
 })->group('security');
