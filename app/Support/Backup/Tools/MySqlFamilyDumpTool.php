@@ -21,14 +21,22 @@ use Throwable;
  * what to do instead. The directory may hold wrapper scripts that run the tools elsewhere
  * (a sidecar, a host binary); they pass the same checks.
  *
- * Credentials reach the client in a temporary option file (mode 0600, removed afterwards),
- * never on the command line, where `ps` would show them.
+ * Credentials reach the client in a temporary option file (mode 0600, in a 0700 directory
+ * under storage/, removed afterwards and at shutdown; files a killed run left behind are
+ * swept on the next run), never on the command line, where `ps` would show them.
+ *
+ * Every dump, made here or outside, is read in full (MySqlDumpInspection) and must hold
+ * exactly this database: every table it has, with its data and the same number of rows as
+ * the consistent snapshot taken with it, and no statement that could reach another
+ * database or drop anything (QA2-DB12-1, -2). The row counts go into the manifest, and a
+ * restore is checked against them.
  *
  * Where no compatible client can run here -- MySQL 8.4 in the official image, which is
  * musl-based while Oracle's client needs glibc (owner decision on Q7) -- the dump is made
  * outside, by the official client on a host or in a sidecar, and adopt() takes it in: it is
- * checked to be a whole dump of this database by a client of the server's series, made
- * after maintenance mode began (the command checks that), and recorded like any other.
+ * checked to be a whole dump of this database as it is now, by a client of the server's
+ * series, finished after maintenance mode began (the command checks that against
+ * MaintenanceWindow), and recorded like any other.
  *
  * Two differences from PostgreSQL, both stated where they matter:
  *  - the dump takes its own InnoDB snapshot, which cannot be shared, so the file list is read
@@ -44,6 +52,18 @@ abstract class MySqlFamilyDumpTool implements DatabaseDumpTool
 
     /** The client version a dump made outside named in its header, once adopted. */
     protected ?string $adoptedClientVersion = null;
+
+    /** @var array<string, int>|null rows per base table, from the snapshot taken with the dump */
+    protected ?array $snapshotRows = null;
+
+    /** @var array<string, MySqlDumpInspection> */
+    protected array $inspections = [];
+
+    /**
+     * Tables whose rows may change while the site is down (the database cache driver), so
+     * only their presence is compared, not their row count.
+     */
+    public const VOLATILE_TABLES = ['cache', 'cache_locks'];
 
     public function __construct(protected Connection $connection) {}
 
@@ -120,7 +140,52 @@ abstract class MySqlFamilyDumpTool implements DatabaseDumpTool
             $this->dumpBinary(),
         ));
 
+        // The dump took its own snapshot; in maintenance mode it must hold the same rows.
+        $this->ensureCovers(MySqlDumpInspection::of($file), 'The dump just made');
+
         return $result;
+    }
+
+    /**
+     * The checks a dump made outside must pass before anything is written: a whole dump by
+     * this engine's client, with nothing a restore must not run, of this database, from
+     * this server's series, by a client of that series or newer, with a completion date.
+     */
+    public function inspectExternal(string $source): MySqlDumpInspection
+    {
+        $key = (string) realpath($source).'|'.@filemtime($source).'|'.@filesize($source);
+
+        if (isset($this->inspections[$key])) {
+            return $this->inspections[$key];
+        }
+
+        $inspection = $this->readable($source);
+        $label = $this->engine()->label();
+
+        $database = preg_match('/^-- Host: .*\bDatabase: (\S+)/m', $inspection->head, $m) === 1 ? $m[1] : null;
+
+        if ($database !== $this->database()) {
+            throw new RuntimeException('The dump is of database '.($database ?? '(not named in its header)').", not {$this->database()}.");
+        }
+
+        $server = $this->series($this->serverVersion());
+        $dumped = preg_match('/^-- Server version\s+(\S+)/m', $inspection->head, $m) === 1 ? $this->series($m[1]) : null;
+
+        if ($dumped !== $server) {
+            throw new RuntimeException("The dump comes from a {$label} ".($dumped ?? 'unknown')." server; this one is {$server}. Dump this server.");
+        }
+
+        $client = $this->headerClientVersion($inspection->head);
+
+        if ($client === null || version_compare($this->series($client) ?? '0', (string) $server, '<')) {
+            throw new RuntimeException('The dump was made by '.($client === null ? 'an unknown client' : "client {$client}").", not a {$label} client of the {$server} series or newer. ".$this->installAdvice());
+        }
+
+        if ($inspection->completedAt() === null) {
+            throw new RuntimeException('The dump has no completion date ("-- Dump completed on ..."), so it cannot be shown to come from the maintenance window. Make it without --skip-dump-date.');
+        }
+
+        return $this->inspections[$key] = $inspection;
     }
 
     /**
@@ -135,30 +200,11 @@ abstract class MySqlFamilyDumpTool implements DatabaseDumpTool
      */
     public function adopt(string $source, string $file, Closure $read): mixed
     {
-        $this->verifyArchive($source);
-        $head = $this->head($source);
-        $label = $this->engine()->label();
-
-        $database = preg_match('/^-- Host: .*\bDatabase: (\S+)/m', $head, $m) === 1 ? $m[1] : null;
-
-        if ($database !== $this->database()) {
-            throw new RuntimeException('The dump is of database '.($database ?? '(not named in its header)').", not {$this->database()}.");
-        }
-
-        $server = $this->series($this->serverVersion());
-        $dumped = preg_match('/^-- Server version\s+(\S+)/m', $head, $m) === 1 ? $this->series($m[1]) : null;
-
-        if ($dumped !== $server) {
-            throw new RuntimeException("The dump comes from a {$label} ".($dumped ?? 'unknown')." server; this one is {$server}. Dump this server.");
-        }
-
-        $client = $this->headerClientVersion($head);
-
-        if ($client === null || version_compare($this->series($client) ?? '0', (string) $server, '<')) {
-            throw new RuntimeException('The dump was made by '.($client === null ? 'an unknown client' : "client {$client}").", not a {$label} client of the {$server} series or newer. ".$this->installAdvice());
-        }
+        $inspection = $this->inspectExternal($source);
+        $client = (string) $this->headerClientVersion($inspection->head);
 
         $result = $this->readInSnapshot($read);
+        $this->ensureCovers($inspection, 'The dump', ' Was it made before maintenance mode began, or with --where, --ignore-table or a table list?');
 
         if (! @copy($source, $file)) {
             throw new RuntimeException("Cannot copy {$source} into the backup.");
@@ -180,6 +226,21 @@ abstract class MySqlFamilyDumpTool implements DatabaseDumpTool
      */
     protected function readInSnapshot(Closure $read): mixed
     {
+        return $this->inConsistentSnapshot(function () use ($read): mixed {
+            $this->snapshotRows = $this->tableRows();
+
+            return $read();
+        });
+    }
+
+    /**
+     * @template T
+     *
+     * @param  Closure(): T  $read
+     * @return T
+     */
+    protected function inConsistentSnapshot(Closure $read): mixed
+    {
         if ($this->connection->transactionLevel() > 0) {
             return $read();
         }
@@ -194,25 +255,68 @@ abstract class MySqlFamilyDumpTool implements DatabaseDumpTool
         }
     }
 
-    /** The first lines of a dump, where its client writes the header. */
-    protected function head(string $file, int $lines = 8): string
+    /**
+     * Rows in every base table of this database.
+     *
+     * @return array<string, int>
+     */
+    protected function tableRows(): array
     {
-        $handle = @fopen($file, 'rb');
+        $rows = [];
 
-        if ($handle === false) {
-            throw new RuntimeException("Cannot read {$file}.");
+        foreach ($this->connection->select("select table_name as name from information_schema.tables where table_schema = database() and table_type = 'BASE TABLE' order by table_name") as $table) {
+            $name = (string) $table->name;
+            $rows[$name] = (int) $this->connection->scalar('select count(*) from `'.str_replace('`', '``', $name).'`');
         }
 
-        try {
-            $head = '';
-            for ($i = 0; $i < $lines && ($line = fgets($handle)) !== false; $i++) {
-                $head .= $line;
+        return $rows;
+    }
+
+    /**
+     * A dump holds exactly the tables and rows counted in the snapshot: the same tables, each
+     * with a data section, and the same rows (VOLATILE_TABLES only present).
+     */
+    protected function ensureCovers(MySqlDumpInspection $inspection, string $what, string $hint = ''): void
+    {
+        $expected = $this->snapshotRows ?? [];
+        $problems = $this->differences($expected, $inspection->rows, $inspection->tables);
+
+        foreach (array_diff($inspection->tables, $inspection->dataTables) as $table) {
+            $problems[] = "no data section for {$table}";
+        }
+
+        if ($problems !== []) {
+            throw new RuntimeException("{$what} does not hold this database as it is now: ".implode('; ', array_slice($problems, 0, 6)).(count($problems) > 6 ? '; ...' : '').".{$hint}");
+        }
+    }
+
+    /**
+     * @param  array<string, int>  $expected  rows per table that must be there
+     * @param  array<string, int>  $actual  rows per table found
+     * @param  list<string>  $tables  tables found
+     * @return list<string>
+     */
+    protected function differences(array $expected, array $actual, array $tables): array
+    {
+        $problems = [];
+        $missing = array_diff(array_keys($expected), $tables);
+        $extra = array_diff($tables, array_keys($expected));
+
+        if ($missing !== []) {
+            $problems[] = 'tables missing: '.implode(', ', $missing);
+        }
+
+        if ($extra !== []) {
+            $problems[] = 'tables this database does not have: '.implode(', ', $extra);
+        }
+
+        foreach ($expected as $table => $count) {
+            if (in_array($table, $tables, true) && ! in_array($table, self::VOLATILE_TABLES, true) && ($actual[$table] ?? 0) !== $count) {
+                $problems[] = "{$table} has ".($actual[$table] ?? 0)." row(s), {$count} expected";
             }
-
-            return $head;
-        } finally {
-            fclose($handle);
         }
+
+        return $problems;
     }
 
     /**
@@ -231,6 +335,9 @@ abstract class MySqlFamilyDumpTool implements DatabaseDumpTool
             // Tablespace metadata needs the PROCESS privilege, which an application account
             // does not have; InnoDB file-per-table needs none of it.
             '--no-tablespaces',
+            // Restore targets are empty, so nothing needs dropping; a dump without DROP TABLE
+            // cannot destroy a table if it is ever pointed at the wrong database.
+            '--skip-add-drop-table',
             ...$this->engineDumpOptions(),
             '--result-file='.$file,
             $this->database(),
@@ -262,52 +369,74 @@ abstract class MySqlFamilyDumpTool implements DatabaseDumpTool
             'client_version' => $external ? $this->adoptedClientVersion : $this->tools()['version'],
             'dump' => $external ? 'external' : 'local',
             'format' => 'sql',
+            'tables' => $this->snapshotRows ?? [],
         ];
     }
 
     /**
-     * A dump is readable when it is this engine's dump and it is whole: it starts with the
-     * client's header and ends with the "Dump completed" trailer the client writes last, so a
-     * truncated file is refused even when its checksum was recomputed. The entries are its
-     * CREATE TABLE statements.
+     * A dump is readable when it is this engine's dump, whole (the client's header and the
+     * "Dump completed" trailer it writes last, so a truncated file is refused even when its
+     * checksum was recomputed), with a data section for every table, not cut by --where, and
+     * without a statement a restore must never run. The entries are its CREATE TABLE
+     * statements.
      */
     public function verifyArchive(string $file): int
     {
-        $handle = @fopen($file, 'rb');
+        return count($this->readable($file)->tables);
+    }
 
-        if ($handle === false) {
-            throw new RuntimeException("Cannot read {$file}.");
+    protected function readable(string $file): MySqlDumpInspection
+    {
+        $inspection = MySqlDumpInspection::of($file);
+        $label = $this->engine()->label();
+
+        if (! $this->isDumpHeader($inspection->head)) {
+            throw new RuntimeException("The database archive is not a {$label} dump (its header is not one {$this->dumpBinary()} writes).");
         }
 
-        try {
-            $head = $this->head($file, 3);
-
-            if (! $this->isDumpHeader($head)) {
-                throw new RuntimeException('The database archive is not a '.$this->engine()->label().' dump (its header is not one '.$this->dumpBinary().' writes). Nothing was restored.');
-            }
-
-            rewind($handle);
-            $tables = 0;
-            $last = '';
-
-            while (($line = fgets($handle)) !== false) {
-                if (str_starts_with($line, 'CREATE TABLE ')) {
-                    $tables++;
-                }
-
-                if (trim($line) !== '') {
-                    $last = $line;
-                }
-            }
-        } finally {
-            fclose($handle);
+        if (! $inspection->isComplete()) {
+            throw new RuntimeException('The database archive is truncated (no "-- Dump completed" trailer).');
         }
 
-        if (! str_starts_with($last, '-- Dump completed')) {
-            throw new RuntimeException('The database archive is truncated (no "-- Dump completed" trailer). Nothing was restored.');
+        if ($inspection->forbidden !== null) {
+            throw new RuntimeException("The database archive contains \"{$inspection->forbidden}\". A Mozia dump never switches or creates databases and never drops tables: make it of one database without --databases, --all-databases, --add-drop-database or --add-drop-table (use --skip-add-drop-table).");
         }
 
-        return $tables;
+        if ($inspection->partial) {
+            throw new RuntimeException('The database archive was cut with --where, so it does not hold every row.');
+        }
+
+        if ($inspection->tables === []) {
+            throw new RuntimeException('The database archive creates no table.');
+        }
+
+        $empty = array_diff($inspection->tables, $inspection->dataTables);
+
+        if ($empty !== []) {
+            throw new RuntimeException('The database archive has no data for '.implode(', ', array_slice($empty, 0, 5)).(count($empty) > 5 ? ', ...' : '').' (made with --no-data?).');
+        }
+
+        return $inspection;
+    }
+
+    /**
+     * The restored database holds what the backup counted: the same tables and rows
+     * (VOLATILE_TABLES only present). Backups that counted nothing are not checked here.
+     */
+    public function verifyRestored(array $manifest): void
+    {
+        $expected = $manifest['database']['tables'] ?? [];
+
+        if (! is_array($expected) || $expected === []) {
+            return;
+        }
+
+        $actual = $this->tableRows();
+        $problems = $this->differences(array_map('intval', $expected), $actual, array_keys($actual));
+
+        if ($problems !== []) {
+            throw new RuntimeException('The database does not hold this backup: '.implode('; ', array_slice($problems, 0, 6)).(count($problems) > 6 ? '; ...' : '').'.');
+        }
     }
 
     public function targetTables(): array
@@ -370,25 +499,31 @@ abstract class MySqlFamilyDumpTool implements DatabaseDumpTool
             throw new BackupToolUnavailable('No '.$this->dumpBinary().' and '.$this->clientBinary()." {$where}. ".$this->installAdvice());
         }
 
-        try {
-            $output = $this->run([$dump, '--version'], $this->dumpBinary());
-        } catch (Throwable $e) {
-            throw new BackupToolUnavailable($dump.' does not run ('.$e->getMessage().'). '.$this->installAdvice());
-        }
-
-        $version = $this->clientVersion($output);
-
-        if ($version === null) {
-            throw new BackupToolUnavailable("{$dump} is not a {$this->engine()->label()} client: ".Str::limit(trim($output), 120).' '.$this->installAdvice());
-        }
-
         $server = $this->series($this->serverVersion());
+        $versions = [];
 
-        if ($server !== null && version_compare($this->series($version) ?? '0', $server, '<')) {
-            throw new BackupToolUnavailable("{$dump} is version {$version}, older than the {$this->engine()->label()} {$server} server; a dump client reads its own series or older. ".$this->installAdvice());
+        // Both: a MariaDB `mysql` beside an Oracle `mysqldump` would restore into MySQL 8.4.
+        foreach ([$dump, $client] as $binary) {
+            try {
+                $output = $this->run([$binary, '--version'], basename($binary));
+            } catch (Throwable) {
+                throw new BackupToolUnavailable("{$binary} does not run. ".$this->installAdvice());
+            }
+
+            $version = $this->clientVersion($output);
+
+            if ($version === null) {
+                throw new BackupToolUnavailable("{$binary} is not a {$this->engine()->label()} client: ".Str::limit(trim($output), 120).' '.$this->installAdvice());
+            }
+
+            if ($server !== null && version_compare($this->series($version) ?? '0', $server, '<')) {
+                throw new BackupToolUnavailable("{$binary} is version {$version}, older than the {$this->engine()->label()} {$server} server; a client reads its own series or older. ".$this->installAdvice());
+            }
+
+            $versions[] = $version;
         }
 
-        return $this->tools = ['dump' => $dump, 'client' => $client, 'version' => $version];
+        return $this->tools = ['dump' => $dump, 'client' => $client, 'version' => $versions[0]];
     }
 
     protected function find(string $tool): ?string
@@ -417,7 +552,9 @@ abstract class MySqlFamilyDumpTool implements DatabaseDumpTool
 
     /**
      * Run $use with the path of a temporary [client] option file holding this connection's
-     * credentials, and remove the file afterwards.
+     * credentials. It lives in a 0700 directory under storage/ and is removed afterwards, also
+     * when PHP shuts down on a fatal error; a file a killed run could not remove is swept,
+     * once it is an hour old, by the next run.
      *
      * @template T
      *
@@ -426,11 +563,29 @@ abstract class MySqlFamilyDumpTool implements DatabaseDumpTool
      */
     protected function withOptionFile(Closure $use): mixed
     {
-        $file = tempnam(sys_get_temp_dir(), 'mozia-client-');
+        $dir = storage_path('framework/mozia-client');
+
+        if (! is_dir($dir) && ! @mkdir($dir, 0700, true) && ! is_dir($dir)) {
+            throw new RuntimeException('Cannot create a private directory for the database client options.');
+        }
+
+        @chmod($dir, 0700);
+
+        foreach (glob($dir.'/mozia-client-*') ?: [] as $stale) {
+            if (@filemtime($stale) < time() - 3600) {
+                @unlink($stale);
+            }
+        }
+
+        $file = tempnam($dir, 'mozia-client-');
 
         if ($file === false) {
             throw new RuntimeException('Cannot create a temporary file for the database client options.');
         }
+
+        register_shutdown_function(static function () use ($file): void {
+            @unlink($file);
+        });
 
         try {
             chmod($file, 0600);

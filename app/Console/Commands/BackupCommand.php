@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Support\Backup\BackupManifest;
+use App\Support\Backup\MaintenanceWindow;
 use App\Support\Backup\Tools\BackupToolUnavailable;
 use App\Support\Backup\Tools\DatabaseDumpTool;
 use App\Support\Backup\Tools\DumpTools;
@@ -75,15 +76,27 @@ class BackupCommand extends Command
             }
 
             if (! is_file($external) || ! is_readable($external)) {
-                return $this->refuse("Cannot read the database dump {$external}.");
+                return $this->refuse("Cannot read the database dump {$external}. Nothing was written.");
             }
 
-            // The maintenance-mode marker's age is when the window began. A dump older than
-            // it may miss writes made before the site went down.
-            $down = storage_path('framework/down');
+            // A dump that finished before the window began can miss writes made before
+            // `php artisan down`. Its own completion time decides, not a file date, and an
+            // unknown window start is a refusal, not a pass (QA2-DB12-3).
+            $start = MaintenanceWindow::startedAt();
 
-            if (is_file($down) && filemtime($external) < filemtime($down)) {
-                return $this->refuse("The database dump {$external} is older than maintenance mode: writes made before `php artisan down` may be missing from it. Make the dump after `php artisan down`, then run mozia:backup again. Nothing was written.");
+            if ($start === null) {
+                return $this->refuse('Cannot tell when this maintenance window began, so the dump cannot be shown to come from it. Run `php artisan up`, then `php artisan down` on this installation (Mozia records the start), make the dump, and run mozia:backup again. Nothing was written.');
+            }
+
+            // Every check on the dump itself runs now, before anything is written.
+            try {
+                $completed = $tool->inspectExternal($external)->completedAt();
+            } catch (Throwable $e) {
+                return $this->refuse("The database dump {$external} cannot be used: ".$e->getMessage().' Nothing was written.');
+            }
+
+            if ($completed === null || $completed->lt($start)) {
+                return $this->refuse("The database dump {$external} completed at ".($completed?->format('Y-m-d H:i:s') ?? 'an unknown time').' UTC, before this maintenance window began at '.$start->format('Y-m-d H:i:s').' UTC: writes made before `php artisan down` may be missing from it. Make the dump after `php artisan down` (with the client in UTC, as the official image is), then run mozia:backup again. Nothing was written.');
             }
         }
 
@@ -103,7 +116,7 @@ class BackupCommand extends Command
                 $tool->ensureUsable();
             }
         } catch (BackupToolUnavailable $e) {
-            return $this->refuse($e->getMessage().' If this container cannot run the client, make the dump on a host or in a sidecar with the official client and pass it with --database-dump (see BACKUP_RESTORE.md). Nothing was written.');
+            return $this->refuse($e->getMessage().' Nothing was written.');
         }
 
         $root = rtrim((string) $this->argument('destination'), '/');
@@ -116,6 +129,13 @@ class BackupCommand extends Command
         try {
             $manifest = $this->capture($tool, $directory, array_values(array_diff($disks, $externalDisks)), $externalDisks !== [], $external);
         } catch (Throwable $e) {
+            // An adopted dump that does not hold this database fails before anything is
+            // written: the directory is still empty, and only then is it removed (rmdir never
+            // removes a directory with something in it).
+            if (@rmdir($directory)) {
+                return $this->refuse('Backup FAILED: '.$e->getMessage().' Nothing was written.');
+            }
+
             // Whatever was written stays for inspection; without a manifest it cannot be restored.
             return $this->refuse('Backup FAILED: '.$e->getMessage()." Partial output left in {$directory}; it has no manifest and cannot be restored.");
         }

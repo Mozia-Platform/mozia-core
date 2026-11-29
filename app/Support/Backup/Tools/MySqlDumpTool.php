@@ -52,16 +52,16 @@ class MySqlDumpTool extends MySqlFamilyDumpTool
         return preg_match('/^-- MySQL dump .*$/m', $head, $m) === 1 && stripos($m[0], 'mariadb') === false;
     }
 
-    /**
-     * GTID metadata would make the restore try to set gtid_purged on the target, which fails
-     * on a server that has executed any transaction.
-     */
     /** "-- MySQL dump 10.13  Distrib 8.4.3, for Linux (x86_64)" */
     public function headerClientVersion(string $head): ?string
     {
         return $this->isDumpHeader($head) && preg_match('/^-- MySQL dump .*\bDistrib (\d+\.\d+\.\d+)/m', $head, $m) === 1 ? $m[1] : null;
     }
 
+    /**
+     * GTID metadata would make the restore try to set gtid_purged on the target, which fails
+     * on a server that has executed any transaction.
+     */
     protected function engineDumpOptions(): array
     {
         return ['--set-gtid-purged=OFF'];
@@ -75,6 +75,6 @@ class MySqlDumpTool extends MySqlFamilyDumpTool
 
     protected function installAdvice(): string
     {
-        return "MySQL backups need Oracle's MySQL client tools (mysqldump and mysql), 8.4 or newer; MariaDB's tools are not a supported client for MySQL. Install them and set MOZIA_MYSQL_BIN_DIR to their directory, or put them on PATH. The official Docker image does not include them.";
+        return "MySQL backups need Oracle's MySQL client tools (mysqldump and mysql), 8.4 or newer; MariaDB's tools are not a supported client for MySQL. Install them and set MOZIA_MYSQL_BIN_DIR to their directory, or put them on PATH. The official Docker image does not include them: run the backup on a host that has them, or make the dump with the official client in a sidecar and pass it with --database-dump (BACKUP_RESTORE.md).";
     }
 }

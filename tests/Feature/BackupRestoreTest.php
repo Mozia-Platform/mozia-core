@@ -4,6 +4,7 @@ use App\Casts\EncryptedPluginConfig;
 use App\Models\AppPlugin;
 use App\Models\User;
 use App\Support\Backup\BackupManifest;
+use App\Support\Backup\MaintenanceWindow;
 use App\Support\Backup\Tools\BackupToolUnavailable;
 use App\Support\Backup\Tools\DatabaseDumpTool;
 use App\Support\Backup\Tools\DumpTools;
@@ -145,6 +146,11 @@ function brTools(array $override = []): void
                 public function restore(string $file): void
                 {
                     $this->__call('restore', [$file]);
+                }
+
+                public function verifyRestored(array $manifest): void
+                {
+                    $this->__call('verifyRestored', [$manifest]);
                 }
 
                 public function restoresAtomically(): bool
@@ -316,21 +322,68 @@ test('backup refuses clearly when no compatible client is present, and writes no
 
 // --- MySQL 8.4 from a host or sidecar (owner decision on Q7) ------------------------------
 
-test('a dump made outside is taken in on MySQL and MariaDB only, and only if made after the site went down', function (): void {
-    $dump = brDir().'/sidecar.sql';
-    file_put_contents($dump, "-- MySQL dump\n");
-    touch($dump, time() - 3600);
+/**
+ * A dump of the database under test as the engine's own client writes it: a header naming
+ * this database and server, one table with its data section, and the completion trailer.
+ */
+function brDump(string $completedAt): string
+{
+    $server = (string) DB::selectOne('select version() as v')->v;
+    preg_match('/^\d+\.\d+\.\d+/', $server, $m);
+    $header = brEngine() === Engine::MySql
+        ? "-- MySQL dump 10.13  Distrib {$m[0]}, for Linux (x86_64)"
+        : "-- MariaDB dump 10.19-{$m[0]}-MariaDB, for Linux (x86_64)";
+    $file = brDir().'/sidecar.sql';
+    file_put_contents($file, "{$header}\n--\n-- Host: 127.0.0.1    Database: ".DB::connection()->getConfig('database')."\n-- ------------------------------------------------------\n-- Server version\t{$server}\n\n"
+        ."CREATE TABLE `apps` (\n  `id` bigint\n);\n\n--\n-- Dumping data for table `apps`\n--\n\n-- Dump completed on {$completedAt}\n");
+
+    return $file;
+}
+
+test('a dump made outside is taken in on MySQL and MariaDB only, and only if it finished inside the maintenance window', function (): void {
     $this->artisan('down');
 
     try {
+        if (! brEngine()->isMySqlFamily()) {
+            $this->artisan('mozia:backup', ['destination' => brDir(), '--database-dump' => brDir().'/any.sql'])
+                ->expectsOutputToContain('--database-dump is for MySQL and MariaDB')
+                ->assertExitCode(1);
+
+            return;
+        }
+
+        // `down` recorded the window start (BackupServiceProvider); its own time decides.
+        expect(MaintenanceWindow::startedAt())->not->toBeNull();
+        $destination = brDir();
+
+        $this->artisan('mozia:backup', ['destination' => $destination, '--database-dump' => brDump(now()->utc()->subHour()->format('Y-m-d H:i:s'))])
+            ->expectsOutputToContain('before this maintenance window began')
+            ->assertExitCode(1);
+
+        expect(File::glob("{$destination}/mozia-backup-*"))->toBe([]);
+    } finally {
+        $this->artisan('up');
+    }
+});
+
+test('a dump made outside is refused when the start of the maintenance window is unknown', function (): void {
+    $this->artisan('down');
+    MaintenanceWindow::clear();
+    config(['app.maintenance.driver' => 'cache']);
+
+    try {
         $expected = brEngine()->isMySqlFamily()
-            ? 'older than maintenance mode'
+            ? 'Cannot tell when this maintenance window began'
             : '--database-dump is for MySQL and MariaDB';
+
+        // On PostgreSQL the option is refused before the file is read.
+        $dump = brEngine()->isMySqlFamily() ? brDump(now()->utc()->format('Y-m-d H:i:s')) : brDir().'/any.sql';
 
         $this->artisan('mozia:backup', ['destination' => brDir(), '--database-dump' => $dump])
             ->expectsOutputToContain($expected)
             ->assertExitCode(1);
     } finally {
+        config(['app.maintenance.driver' => 'file']);
         $this->artisan('up');
     }
 });

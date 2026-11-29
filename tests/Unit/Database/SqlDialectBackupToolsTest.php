@@ -1,8 +1,10 @@
 <?php
 
+use App\Support\Backup\MaintenanceWindow;
 use App\Support\Backup\Tools\BackupToolUnavailable;
 use App\Support\Backup\Tools\DumpTools;
 use App\Support\Backup\Tools\MariaDbDumpTool;
+use App\Support\Backup\Tools\MySqlDumpInspection;
 use App\Support\Backup\Tools\MySqlDumpTool;
 use App\Support\Backup\Tools\PgDumpTool;
 use App\Support\Database\Dialect\Engine;
@@ -75,9 +77,19 @@ function btDir(): string
 /** Stub client binaries that print $version for --version. */
 function btBinaries(array $tools, string $version): string
 {
+    return btBinaryVersions(array_fill_keys($tools, $version));
+}
+
+/**
+ * Stub client binaries, each printing its own --version line.
+ *
+ * @param  array<string, string>  $versions  tool => version line
+ */
+function btBinaryVersions(array $versions): string
+{
     $dir = btDir();
 
-    foreach ($tools as $tool) {
+    foreach ($versions as $tool => $version) {
         file_put_contents("{$dir}/{$tool}", "#!/bin/sh\necho '{$version}'\n");
         chmod("{$dir}/{$tool}", 0755);
     }
@@ -133,7 +145,8 @@ test('the PostgreSQL manifest section keeps its keys', function (): void {
 test('the MySQL-family dump and restore commands', function (): void {
     $mysql = new MySqlDumpTool(btConnection('mysql'));
     $mariadb = new MariaDbDumpTool(btConnection('mariadb'));
-    $common = ['--single-transaction', '--routines', '--triggers', '--hex-blob', '--default-character-set=utf8mb4', '--no-tablespaces'];
+    // Never --databases (no USE, no CREATE DATABASE) and no DROP TABLE (QA2-DB12-1, -5).
+    $common = ['--single-transaction', '--routines', '--triggers', '--hex-blob', '--default-character-set=utf8mb4', '--no-tablespaces', '--skip-add-drop-table'];
 
     expect($mysql->dumpCommand('/opt/mysql/bin/mysqldump', '/tmp/opts', '/b/database.dump'))
         ->toBe(['/opt/mysql/bin/mysqldump', '--defaults-extra-file=/tmp/opts', ...$common, '--set-gtid-purged=OFF', '--result-file=/b/database.dump', 'mozia_prod'])
@@ -183,7 +196,7 @@ test('each tool recognises only its own client', function (): void {
 
 test('a dump is readable only when it is whole and of the right engine', function (): void {
     $dir = btDir();
-    $body = "\n/*!40101 SET NAMES utf8mb4 */;\nCREATE TABLE `apps` (\n  `id` bigint\n);\nCREATE TABLE `records` (\n  `id` bigint\n);\n\n-- Dump completed on 2026-11-29  0:00:00\n";
+    $body = "\n/*!40101 SET NAMES utf8mb4 */;\nCREATE TABLE `apps` (\n  `id` bigint\n);\n--\n-- Dumping data for table `apps`\n--\n\nCREATE TABLE `records` (\n  `id` bigint\n);\n--\n-- Dumping data for table `records`\n--\n\n-- Dump completed on 2026-11-29  0:00:00\n";
     file_put_contents("{$dir}/mysql.sql", "-- MySQL dump 10.13  Distrib 8.4.3, for Linux (x86_64)\n".$body);
     file_put_contents("{$dir}/maria114.sql", "/*M!999999\\- enable the sandbox mode */ \n-- MariaDB dump 10.19-11.4.4-MariaDB, for Linux (x86_64)\n".$body);
     file_put_contents("{$dir}/maria1011.sql", "-- MySQL dump 10.19  Distrib 10.11.9-MariaDB, for debian-linux-gnu (x86_64)\n".$body);
@@ -223,7 +236,17 @@ test('a MariaDB binary named mysqldump, a missing client or an older client is r
     config(['mozia.backup.mysql_bin_dir' => btBinaries(['mysqldump', 'mysql'], 'mysqldump  Ver 8.0.36 for Linux (MySQL Community Server - GPL)')]);
     expect(fn () => $server('8.4.3')->ensureUsable())->toThrow(BackupToolUnavailable::class, 'older than the MySQL 8.4 server');
 
-    config(['mozia.backup.mysql_bin_dir' => btBinaries(['mysqldump', 'mysql'], 'mysqldump  Ver 8.4.3 for Linux (MySQL Community Server - GPL)')]);
+    // The restore client is checked too: a MariaDB `mysql` beside an Oracle `mysqldump`.
+    config(['mozia.backup.mysql_bin_dir' => btBinaryVersions([
+        'mysqldump' => 'mysqldump  Ver 8.4.3 for Linux (MySQL Community Server - GPL)',
+        'mysql' => 'mysql from 11.4.4-MariaDB, client 15.2 for Linux',
+    ])]);
+    expect(fn () => $server('8.4.3')->ensureUsable())->toThrow(BackupToolUnavailable::class, 'mysql is not a MySQL client');
+
+    config(['mozia.backup.mysql_bin_dir' => btBinaryVersions([
+        'mysqldump' => 'mysqldump  Ver 8.4.3 for Linux (MySQL Community Server - GPL)',
+        'mysql' => 'mysql  Ver 8.4.3 for Linux on x86_64 (MySQL Community Server - GPL)',
+    ])]);
     expect($server('8.4.3')->describe())->toBe('mysqldump 8.4.3');
 });
 
@@ -255,28 +278,49 @@ test('each engine has its dump tool, and no other engine has one', function (): 
 
 // --- MySQL 8.4 from a host or sidecar (owner decision on Q7) ------------------------------
 
-/** A MySqlDumpTool on an 8.4 server that reads without opening a connection. */
-function btAdopter(): MySqlDumpTool
+/**
+ * A MySqlDumpTool on an 8.4 server whose snapshot holds $rows, without opening a connection.
+ *
+ * @param  array<string, int>  $rows
+ */
+function btAdopter(array $rows = ['apps' => 2]): MySqlDumpTool
 {
-    return new class(btConnection('mysql')) extends MySqlDumpTool
+    return new class(btConnection('mysql'), $rows) extends MySqlDumpTool
     {
+        public function __construct(Connection $connection, private array $rows)
+        {
+            parent::__construct($connection);
+        }
+
         public function serverVersion(): string
         {
             return '8.4.3';
         }
 
-        protected function readInSnapshot(Closure $read): mixed
+        protected function inConsistentSnapshot(Closure $read): mixed
         {
             return $read();
+        }
+
+        protected function tableRows(): array
+        {
+            return $this->rows;
         }
     };
 }
 
-/** A mysqldump-shaped file with the given header values. */
-function btDump(string $dir, string $name, string $distrib = '8.4.3', string $database = 'mozia_prod', string $server = '8.4.3', bool $whole = true): string
+/**
+ * A mysqldump-shaped file: the header values, then `apps` with its data section and two rows,
+ * then $extra, then the trailer.
+ */
+function btDump(string $dir, string $name, string $distrib = '8.4.3', string $database = 'mozia_prod', string $server = '8.4.3', bool $whole = true, string $extra = '', bool $data = true, string $completed = '2026-11-29 10:00:00'): string
 {
     $file = "{$dir}/{$name}";
-    file_put_contents($file, "-- MySQL dump 10.13  Distrib {$distrib}, for Linux (x86_64)\n--\n-- Host: db    Database: {$database}\n-- ------------------------------------------------------\n-- Server version\t{$server}\n\nCREATE TABLE `apps` (\n  `id` bigint\n);\n".($whole ? "\n-- Dump completed on 2026-11-29 10:00:00\n" : ''));
+    file_put_contents($file, "-- MySQL dump 10.13  Distrib {$distrib}, for Linux (x86_64)\n--\n-- Host: db    Database: {$database}\n-- ------------------------------------------------------\n-- Server version\t{$server}\n\n"
+        ."/*!40101 SET NAMES utf8mb4 */;\nCREATE TABLE `apps` (\n  `id` bigint,\n  `name` varchar(255)\n);\n"
+        .($data ? "\n--\n-- Dumping data for table `apps`\n--\n\nLOCK TABLES `apps` WRITE;\nINSERT INTO `apps` VALUES (1,'a),(b'),(2,'it\\'s');\nUNLOCK TABLES;\n" : '')
+        .$extra
+        .($whole ? "\n-- Dump completed".($completed === '' ? '' : " on {$completed}")."\n" : ''));
 
     return $file;
 }
@@ -294,18 +338,120 @@ test('a whole dump of this database by an 8.4 client made outside is taken in an
 
 test('a dump made outside is refused unless it is whole, of this database, from this server series, by a recent client', function (string $file, string $reason): void {
     $dir = btDir();
+    $rows = ['apps' => 2];
     $source = match ($file) {
         'other database' => btDump($dir, 'd.sql', database: 'someone_else'),
         'other series' => btDump($dir, 'd.sql', server: '8.0.36'),
         'old client' => btDump($dir, 'd.sql', distrib: '8.0.36'),
         'truncated' => btDump($dir, 'd.sql', whole: false),
+        // QA2-DB12-1: a --databases dump switches the restore into the source database.
+        'use' => btDump($dir, 'd.sql', extra: "USE `mozia_prod`;\n"),
+        'create database' => btDump($dir, 'd.sql', extra: "CREATE DATABASE /*!32312 IF NOT EXISTS*/ `mozia_prod` /*!40100 DEFAULT CHARACTER SET utf8mb4 */;\n"),
+        'drop database' => btDump($dir, 'd.sql', extra: "/*!40000 DROP DATABASE IF EXISTS `mozia_prod`*/;\n"),
+        'drop table' => btDump($dir, 'd.sql', extra: "DROP TABLE IF EXISTS `apps`;\n"),
+        // QA2-DB12-2: schema only, cut by --where, missing a table, other rows.
+        'no data' => btDump($dir, 'd.sql', data: false),
+        'where' => btDump($dir, 'd.sql', extra: "--\n-- WHERE:  id < 2\n--\n"),
+        'missing table' => (function () use ($dir, &$rows): string {
+            $rows = ['apps' => 2, 'records' => 5];
+
+            return btDump($dir, 'd.sql');
+        })(),
+        'other rows' => (function () use ($dir, &$rows): string {
+            $rows = ['apps' => 3];
+
+            return btDump($dir, 'd.sql');
+        })(),
+        // QA2-DB12-3: the window check needs the dump's own completion time.
+        'no date' => btDump($dir, 'd.sql', completed: ''),
     };
 
-    expect(fn () => btAdopter()->adopt($source, "{$dir}/database.dump", fn () => null))->toThrow(RuntimeException::class, $reason)
+    expect(fn () => btAdopter($rows)->adopt($source, "{$dir}/database.dump", fn () => null))->toThrow(RuntimeException::class, $reason)
         ->and(is_file("{$dir}/database.dump"))->toBeFalse();
 })->with([
     'another database' => ['other database', 'is of database someone_else'],
     'another server series' => ['other series', 'MySQL 8.0 server'],
     'an older client' => ['old client', 'client 8.0.36'],
     'a truncated dump' => ['truncated', 'truncated'],
+    'a dump with USE (--databases)' => ['use', 'contains "USE `mozia_prod`;"'],
+    'a dump with CREATE DATABASE (--databases)' => ['create database', 'contains "CREATE DATABASE'],
+    'a dump with DROP DATABASE in an executable comment' => ['drop database', 'contains "DROP DATABASE IF EXISTS'],
+    'a dump with DROP TABLE (--add-drop-table)' => ['drop table', 'contains "DROP TABLE IF EXISTS `apps`;"'],
+    'a schema-only dump (--no-data)' => ['no data', 'no data for apps'],
+    'a dump cut with --where' => ['where', '--where'],
+    'a dump missing a table' => ['missing table', 'tables missing: records'],
+    'a dump with other rows' => ['other rows', 'apps has 2 row(s), 3 expected'],
+    'a dump without its completion date' => ['no date', 'no completion date'],
 ]);
+
+test('rows are counted per INSERT, whatever the strings hold', function (): void {
+    expect(MySqlDumpInspection::tuples("(1,'a),(b'),(2,'it\\'s'),(3,NULL);"))->toBe(3)
+        ->and(MySqlDumpInspection::tuples('(1,0x28292C2829);'))->toBe(1)
+        ->and(MySqlDumpInspection::tuples(''))->toBe(0);
+
+    $dir = btDir();
+    $inspection = MySqlDumpInspection::of(btDump($dir, 'd.sql', extra: "CREATE TABLE `cache` (\n  `key` varchar(255)\n);\n--\n-- Dumping data for table `cache`\n--\n\n"));
+
+    expect($inspection->tables)->toBe(['apps', 'cache'])
+        ->and($inspection->dataTables)->toBe(['apps', 'cache'])
+        ->and($inspection->rows)->toBe(['apps' => 2])
+        ->and($inspection->forbidden)->toBeNull()
+        ->and($inspection->completedAt()?->format('Y-m-d\TH:i:s\Z'))->toBe('2026-11-29T10:00:00Z');
+
+    expect(MySqlDumpInspection::of(btDump($dir, 'p.sql', completed: '2026-11-29  9:05:07'))->completedAt()?->format('H:i:s'))->toBe('09:05:07');
+});
+
+test('the volatile cache tables need only be present', function (): void {
+    $dir = btDir();
+    $source = btDump($dir, 'd.sql', extra: "CREATE TABLE `cache` (\n  `key` varchar(255)\n);\n--\n-- Dumping data for table `cache`\n--\n\n");
+
+    btAdopter(['apps' => 2, 'cache' => 7])->adopt($source, "{$dir}/database.dump", fn () => null);
+
+    expect(is_file("{$dir}/database.dump"))->toBeTrue();
+});
+
+test('a restore is checked against the tables and rows the backup counted', function (): void {
+    $restored = fn (array $rows) => new class(btConnection('mariadb'), $rows) extends MariaDbDumpTool
+    {
+        public function __construct(Connection $connection, private array $rows)
+        {
+            parent::__construct($connection);
+        }
+
+        protected function tableRows(): array
+        {
+            return $this->rows;
+        }
+    };
+    $manifest = ['database' => ['tables' => ['apps' => 2, 'records' => 600000, 'cache' => 3]]];
+
+    $restored(['apps' => 2, 'records' => 600000, 'cache' => 0])->verifyRestored($manifest);
+    $restored(['apps' => 2])->verifyRestored(['database' => []]);
+
+    expect(fn () => $restored(['apps' => 2, 'records' => 599999, 'cache' => 3])->verifyRestored($manifest))
+        ->toThrow(RuntimeException::class, 'records has 599999 row(s), 600000 expected')
+        ->and(fn () => $restored(['apps' => 2, 'cache' => 3])->verifyRestored($manifest))
+        ->toThrow(RuntimeException::class, 'tables missing: records');
+});
+
+test('the start of the maintenance window is recorded, never guessed', function (): void {
+    $dir = btDir();
+    $marker = "{$dir}/mozia-maintenance-started";
+    $down = "{$dir}/down";
+
+    // Not down: no window.
+    expect(MaintenanceWindow::start(false, 'file', $marker, $down))->toBeNull();
+
+    // Down with the cache driver and nothing recorded: unknown, so the intake refuses.
+    expect(MaintenanceWindow::start(true, 'cache', $marker, $down))->toBeNull();
+
+    // The file driver's own marker, written by `down`.
+    file_put_contents($down, '{}');
+    touch($down, 1795600000);
+    expect(MaintenanceWindow::start(true, 'file', $marker, $down)?->getTimestamp())->toBe(1795600000)
+        ->and(MaintenanceWindow::start(true, 'cache', $marker, $down))->toBeNull();
+
+    // Recorded by Mozia when `down` ran: wins, with either driver.
+    file_put_contents($marker, '2026-11-29T10:00:00Z');
+    expect(MaintenanceWindow::start(true, 'cache', $marker, $down)?->format('Y-m-d\TH:i:s\Z'))->toBe('2026-11-29T10:00:00Z');
+});

@@ -2,6 +2,7 @@
 
 namespace App\Support\Database\Dialect;
 
+use App\Support\Backup\Tools\BackupToolUnavailable;
 use App\Support\Backup\Tools\DumpTools;
 use Illuminate\Database\Connection;
 use Throwable;
@@ -18,8 +19,12 @@ trait ChecksBackupTool
     {
         try {
             $client = app(DumpTools::class)->for($engine, $connection)->describe();
-        } catch (Throwable $e) {
+        } catch (BackupToolUnavailable $e) {
+            // Core's own refusal text: what is missing and what to install, nothing else.
             return new RequirementCheck('backup_tool', RequirementCheck::WARN, 'mozia:backup and mozia:restore would refuse here: '.$e->getMessage());
+        } catch (Throwable $e) {
+            // A driver or process message can name hosts and users: the class only.
+            return new RequirementCheck('backup_tool', RequirementCheck::WARN, 'mozia:backup and mozia:restore would refuse here ('.get_class($e).'); run mozia:backup for the details.');
         }
 
         return new RequirementCheck('backup_tool', RequirementCheck::OK, "mozia:backup uses {$client}.");
