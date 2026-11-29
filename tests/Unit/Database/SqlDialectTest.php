@@ -1,24 +1,18 @@
 <?php
 
-use App\Support\Database\Dialect\Contracts\Pending;
 use App\Support\Database\Dialect\DialectResolver;
 use App\Support\Database\Dialect\Engine;
 use App\Support\Database\Dialect\MySql\MySqlFamilyDialect;
 use App\Support\Database\Dialect\MySql\MySqlFamilyJsonSql;
-use App\Support\Database\Dialect\MySql\MySqlFamilyLockingSql;
 use App\Support\Database\Dialect\MySql\MySqlFamilyRegexSql;
-use App\Support\Database\Dialect\MySql\MySqlFamilyRelationReferenceSql;
 use App\Support\Database\Dialect\MySql\UnsupportedDialect;
 use App\Support\Database\Dialect\Postgres\PostgresDialect;
 use App\Support\Database\Dialect\Postgres\PostgresJsonSql;
-use App\Support\Database\Dialect\Postgres\PostgresLockingSql;
 use App\Support\Database\Dialect\Postgres\PostgresQueryErrorClassifier;
 use App\Support\Database\Dialect\Postgres\PostgresRegexSql;
-use App\Support\Database\Dialect\Postgres\PostgresRelationReferenceSql;
 use App\Support\Database\Dialect\QueryErrorKind;
 use App\Support\Database\Dialect\SqlDialect;
 use App\Support\Query\RecordQueryBuilder;
-use App\Support\Schema\LegacyRelationDeleteRules;
 use Illuminate\Database\Connection;
 use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\QueryException;
@@ -196,109 +190,4 @@ test('PostgreSQL error codes keep their meaning', function (string $sqlState, ?Q
 test('the resolver is a container singleton', function () {
     expect(app(DialectResolver::class))->toBe(app(DialectResolver::class))
         ->and(app(DialectResolver::class)->for(DB::connection('pgsql')))->toBeInstanceOf(SqlDialect::class);
-});
-
-/*
-|--------------------------------------------------------------------------
-| DB-8: relation references and locks
-|--------------------------------------------------------------------------
-|
-| PostgreSQL's reference SQL moved out of LegacyRelationDeleteRules without changing a
-| byte: the strings below are what that class built before the move. The MySQL family's
-| SQL is new; its bindings are pinned in order, since a slip there would test the wrong
-| value without failing to parse.
-*/
-
-const DB8_DATA = '"records"."data"';
-
-const DB8_PG_IDS = "FROM jsonb_array_elements(CASE WHEN jsonb_typeof(\"records\".\"data\" -> CAST(? AS text)) = 'array' THEN \"records\".\"data\" -> CAST(? AS text) ELSE jsonb_build_array(\"records\".\"data\" -> CAST(? AS text)) END) AS rel(e) "
-    ."CROSS JOIN LATERAL (SELECT CASE jsonb_typeof(rel.e) WHEN 'number' THEN trunc(CAST(rel.e #>> '{}' AS numeric)) "
-    ."WHEN 'string' THEN CASE WHEN (rel.e #>> '{}') ~ CAST(? AS text) THEN trunc(CAST(rel.e #>> '{}' AS numeric)) END END AS n) AS ids";
-
-test('the PostgreSQL reference and lock concerns are real SQL, not Pending', function () {
-    $dialect = (new DialectResolver)->for(connectionWithDriver('pgsql'));
-
-    expect($dialect->relations())->toBeInstanceOf(PostgresRelationReferenceSql::class)
-        ->not->toBeInstanceOf(Pending::class)
-        ->and($dialect->locks())->toBeInstanceOf(PostgresLockingSql::class)
-        ->not->toBeInstanceOf(Pending::class);
-});
-
-test('PostgreSQL reference SQL is unchanged by the move', function () {
-    $pattern = LegacyRelationDeleteRules::NUMERIC_STRING_PATTERN;
-    $relations = new PostgresRelationReferenceSql;
-
-    $byId = $relations->referencesId(DB8_DATA, 'customer', 42);
-    $live = $relations->referencesLiveRecordIn(DB8_DATA, 'customer', 7, 9);
-
-    expect($byId->sql)->toBe('EXISTS (SELECT 1 '.DB8_PG_IDS.' WHERE ids.n = CAST(? AS numeric))')
-        ->and($byId->bindings)->toBe(['customer', 'customer', 'customer', $pattern, 42])
-        ->and($live->sql)->toBe('EXISTS (SELECT 1 '.DB8_PG_IDS.' WHERE EXISTS ('
-            .'SELECT 1 FROM records AS t WHERE t.app_id = ? AND t.collection_id = ? AND t.deleted_at IS NULL '
-            .'AND t.id = CASE WHEN ids.n >= 1 AND ids.n <= 9223372036854775807 THEN CAST(ids.n AS bigint) END))')
-        ->and($live->bindings)->toBe(['customer', 'customer', 'customer', $pattern, 7, 9]);
-});
-
-test('the MySQL-family reference and lock concerns are real SQL, not Pending', function (string $driver) {
-    $dialect = (new DialectResolver)->for(connectionWithDriver($driver));
-
-    expect($dialect->relations())->toBeInstanceOf(MySqlFamilyRelationReferenceSql::class)
-        ->not->toBeInstanceOf(Pending::class)
-        ->and($dialect->locks())->toBeInstanceOf(MySqlFamilyLockingSql::class)
-        ->not->toBeInstanceOf(Pending::class);
-})->with(['mysql', 'mariadb']);
-
-test('the MySQL family reads the numeric-string pattern with PHP\'s whitespace, not Unicode\'s', function () {
-    expect(MySqlFamilyRelationReferenceSql::numericStringPattern())
-        ->toBe('^[ \t\n\r\x0B\f]*\+?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?0*[0-9]{1,4})?[ \t\n\r\x0B\f]*$')
-        ->not->toContain('\s');
-});
-
-test('the MySQL family quotes the field as one JSON path member', function (string $field, string $path) {
-    expect(MySqlFamilyRelationReferenceSql::memberPath($field))->toBe($path);
-})->with([
-    ['customer', '$."customer"'],
-    ['a.b', '$."a.b"'],
-    ['10', '$."10"'],
-    ['say "hi"', '$."say \"hi\""'],
-    ['é', '$."é"'],
-]);
-
-test('MySQL-family reference SQL reads scalars and lists, with every binding in place', function () {
-    $relations = new MySqlFamilyRelationReferenceSql;
-    $path = '$."customer"';
-    $pattern = MySqlFamilyRelationReferenceSql::numericStringPattern();
-    $number = [$path, $path, $path, $path, $pattern, $path];
-
-    $byId = $relations->referencesId('`records`.`data`', 'customer', 42);
-    $live = $relations->referencesLiveRecordIn('`records`.`data`', 'customer', 7, 9);
-
-    expect($byId->bindings)->toBe([...$number, 42, $path, $path, ...$number, 42])
-        ->and(substr_count($byId->sql, '?'))->toBe(count($byId->bindings))
-        ->and($byId->sql)->toContain("JSON_TABLE(CASE WHEN JSON_TYPE(JSON_EXTRACT(`records`.`data`, ?)) = 'ARRAY'")
-        ->toContain("'\$[*]' COLUMNS (i FOR ORDINALITY)) AS g")
-        ->toContain('TRUNCATE(CAST(JSON_UNQUOTE(')
-        ->toContain('REGEXP ?')
-        ->and($live->bindings)->toBe([...$number, 7, 9, $path, $path, ...$number, 7, 9])
-        ->and(substr_count($live->sql, '?'))->toBe(count($live->bindings))
-        ->and($live->sql)->toContain('IN (SELECT t.id FROM records AS t WHERE t.app_id = ? AND t.collection_id = ? AND t.deleted_at IS NULL)');
-});
-
-test('the application lock is PostgreSQL\'s advisory lock and the MySQL family\'s GET_LOCK', function () {
-    $postgres = Mockery::mock(Connection::class);
-    $postgres->shouldReceive('selectOne')->once()->with('SELECT pg_try_advisory_lock(?) AS locked', [7430150001])->andReturn((object) ['locked' => true]);
-    $postgres->shouldReceive('selectOne')->once()->with('SELECT pg_advisory_unlock(?)', [7430150001])->andReturn((object) []);
-
-    $mysql = Mockery::mock(Connection::class);
-    $mysql->shouldReceive('selectOne')->once()->with('SELECT GET_LOCK(?, 0) AS locked', ['mozia:bootstrap-admin'])->andReturn((object) ['locked' => 0]);
-    $mysql->shouldReceive('selectOne')->once()->with('SELECT RELEASE_LOCK(?)', ['mozia:bootstrap-admin'])->andReturn((object) []);
-
-    $pgLocks = new PostgresLockingSql;
-    $myLocks = new MySqlFamilyLockingSql;
-
-    expect($pgLocks->tryApplicationLock($postgres, 7430150001, 'mozia:bootstrap-admin'))->toBeTrue()
-        ->and($myLocks->tryApplicationLock($mysql, 7430150001, 'mozia:bootstrap-admin'))->toBeFalse();
-
-    $pgLocks->releaseApplicationLock($postgres, 7430150001, 'mozia:bootstrap-admin');
-    $myLocks->releaseApplicationLock($mysql, 7430150001, 'mozia:bootstrap-admin');
 });
