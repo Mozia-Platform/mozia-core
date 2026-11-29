@@ -226,8 +226,9 @@ for policies Core does not enforce itself. What 1.1.2 changed is in
 - **The read rule does not hold against a key that can write.** A `rest_api_key`, `write`
   or `admin` key (unless scoped without `records.update` and `records.delete`) may update
   or delete any record of its app whatever its ACL, including records it gets `404` for,
-  and the update response returns the full record. The read rule stops passive and bulk
-  reads by such a key, not access to the data.
+  and rewrite its ACL. The read rule stops passive and bulk reads by such a key, not
+  access to the data. (Since 1.1.2 the write response no longer returns a record the
+  caller cannot `GET`; it answers with a receipt instead.)
 - **Keys do not read `read.public: true` over REST, but receive it over realtime.** REST,
   listing, search and `?include=` hide an explicitly public record from public and
   non-master keys. Their realtime subscriptions, however, are delivered records with

@@ -230,6 +230,36 @@ guesses to anyone holding a Dashboard session. Each is now limited to **6 reques
 minute**, with its own bucket: per client address for guests, per Dashboard user once
 signed in. Details: [RATE_LIMITS.md](RATE_LIMITS.md#dashboard-password-routes).
 
+### A write returns the record only to a caller that may read it (A3)
+
+Write permission is not read permission, but a record create or update (`POST`, `PUT`,
+`PATCH`) answered with the full record whatever the caller could read: every field, the
+ACL and the owner id. So a write, including a `PATCH` that changes nothing, was a read of
+any record the caller could write:
+
+- an app user named in `acl.write` but not in `acl.read`, who gets `404` on `GET`;
+- an app user writing to a collection whose `app_user_permissions` allow `create` or
+  `update` but not `read`;
+- a key scoped without `records.read`, which may not `GET` any record;
+- a `rest_api_key`, `write` or `admin` key, for the records with a `read` grant it gets
+  `404` for;
+- a Dashboard member who may update a record but not view it.
+
+The body of a successful create or update is now decided as `GET` would decide it, on the
+record the write produced. A caller that may read that record gets exactly the body `GET`
+returns, with the same field redaction (`field_access`, N4) and metadata rules (N1), as in
+1.1.1. Any other caller gets a receipt:
+
+```json
+{"success": true, "data": {"id": 42, "app_id": 1, "collection_id": 7, "readable": false,
+  "created_at": "…", "updated_at": "…"}}
+```
+
+with no `data`, `included`, `acl`, `created_by` or `is_owner`. The status (`201` or `200`)
+and the write itself are unchanged: every write that succeeded on 1.1.1 still succeeds and
+stores the same values. `DELETE` answers are unchanged; they never carried the record. The
+master key and the app owner read every record, so their answers do not change.
+
 ## Correctness fixes
 
 ### Relation delete rules are enforced as restrict (#40)
@@ -370,6 +400,7 @@ These correct documents shipped with 1.1.1. No behaviour changes with them.
 | Collection delete while another collection's live records reference its live records through a stored rule | deleted | `409 RELATION_DELETE_RESTRICTED` | as above |
 | Record `data` or `included` map with all-numeric keys, over REST and on the Dashboard | renumbered into a list | object, as stored | none |
 | Record update with numeric keys in `data` | appended and renumbered | replaced or added by key | none |
+| Record create or update (`POST`, `PUT`, `PATCH`) of a record the caller may not `GET` afterwards | full record: `data`, `acl`, `created_by` | receipt: `id`, `app_id`, `collection_id`, `readable: false`, timestamps | none; `GET` with a principal that may read it (the master key reads every record) |
 
 Error bodies keep their existing shapes (`{"success": false, "message": …, "code": …}`).
 `RELATION_DELETE_RESTRICTED` is a new code; the others are existing ones
@@ -411,8 +442,8 @@ setting it has no effect.
 
 Applies to `@mozia/js` 0.3.0, `@mozia/react-native` 0.2.0, and the Flutter, iOS and
 Android SDKs 1.0.0. This release needs no SDK change. Each change reaches a client as a
-status code or body shape that already exists in 1.1.1, except the new `409` code below;
-they were not re-verified against each SDK for this release:
+status code or body shape that already exists in 1.1.1, except the new `409` code and the
+write receipt below; they were not re-verified against each SDK for this release:
 
 - Search: `429 RATE_LIMIT` with `Retry-After` and `X-RateLimit-*` headers, as on the
   records routes; `403 FORBIDDEN` instead of `401` for a key of another app; full pages
@@ -430,6 +461,13 @@ they were not re-verified against each SDK for this release:
 - `resend-verification`: still `200` with `success: true`; only `message` changes. A
   client that showed "Email is already verified." now shows the generic text.
 - Analytics export: an app-user session now gets `403`.
+- Records: a create or update of a record the caller may not read afterwards resolves with
+  a receipt (`id`, `app_id`, `collection_id`, `readable: false`, `created_at`,
+  `updated_at`) instead of the record. The SDKs decode it without error: `data` is absent
+  (`undefined` in `@mozia/js` and `@mozia/react-native`, an empty map in Flutter and iOS,
+  `null` in Android despite the non-null Kotlin type). Code that reads fields from a write
+  result must check `readable === false` first, or `GET` the record with a principal
+  that may read it. Records the caller may read come back exactly as before.
 
 ## Known open issues
 
@@ -447,8 +485,9 @@ The full list is in [FEATURE_AVAILABILITY.md](FEATURE_AVAILABILITY.md#known-limi
   records with no `read` grant, and there is no least-privilege read credential. The
   master key also manages the app's keys, roles, sessions, settings and billing.
 - **The read rule does not hold against a key that can write.** `rest_api_key`, `write` and
-  `admin` keys may update or delete any record of their app, whatever its ACL, and the
-  update response returns the full record ([APP_KEYS.md](../APP_KEYS.md)).
+  `admin` keys may update or delete any record of their app, whatever its ACL, and may
+  rewrite its ACL so that they read it ([APP_KEYS.md](../APP_KEYS.md)). Since 1.1.2 the
+  write response itself no longer returns a record the key cannot `GET`.
 - **Keys do not read `read.public: true` over REST, but receive it over realtime.** Public
   and non-master keys read a record only when it has no `read` grant, so an explicitly
   public record is hidden from them over REST; their realtime subscriptions still deliver

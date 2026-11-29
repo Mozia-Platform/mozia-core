@@ -126,8 +126,12 @@ Each limit below is a property of Core 1.1.2; plan for it.
 - **The read rule does not contain a key that can write.** The `rest_api_key`, `write` and
   `admin` keys (unless scoped without `records.update` and `records.delete`) may update or
   delete any record of the app whatever its ACL, including records they get `404` for on
-  `GET`, and the update response returns the full record. A backend holding such a key can
-  therefore reach every record of the app; protect it as you would the data itself.
+  `GET`, and may rewrite its ACL. A backend holding such a key can therefore reach every
+  record of the app; protect it as you would the data itself. The write response is not
+  that reach: since 1.1.2 a create or update of a record the key cannot `GET` afterwards
+  (for example one written with `read.app_users`) answers with a receipt holding the id
+  and timestamps, `readable: false`, and no `data`, `acl` or `created_by`. Keep what you
+  wrote, or read the record with the master key.
 - **Keys skip the relation readability check.** Your backend must itself validate any
   parent or related id it writes.
 - **Your backend is in the write path.** Core cannot notify it of client writes (no hooks,
