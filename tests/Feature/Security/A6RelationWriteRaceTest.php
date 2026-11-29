@@ -343,7 +343,9 @@ test('with the readability flag off no readability lock is taken', function (): 
     $statements = a6Capture(fn () => $this->postJson(a6Url($f['app'], $f['probes']), ['data' => ['conv_ref' => $f['shared']->id]], $f['headers'])
         ->assertCreated());
 
-    expect(a6Locks($statements))->toBe([]);
+    // No target and no target collection. The written collection is still locked: the
+    // app user's `create` gate is re-checked on it whatever the flag (5.7).
+    expect(a6Locks($statements))->toBe(['collections:share']);
 });
 
 /*
@@ -417,7 +419,8 @@ test('an ACL-only update locks the record it changes before it writes', function
     $lockedAt = a6First($statements, ' for update');
     $updatedAt = a6First($statements, 'update "records"') ?? a6First($statements, 'update `records`');
 
-    expect(a6Locks($statements))->toBe(['records:update'])
+    // The record, then its collection: Alice's own `update` gate is re-checked on it (5.7).
+    expect(a6Locks($statements))->toBe(['records:update', 'collections:share'])
         ->and($updatedAt)->not->toBeNull()
         ->and($lockedAt)->toBeLessThan($updatedAt);
 });

@@ -4,6 +4,7 @@ namespace Modules\Records\app\Support;
 
 use App\Support\PrincipalDTO;
 use App\Support\Schema\LegacyRelationDeleteRules;
+use Closure;
 use Illuminate\Validation\ValidationException;
 use Modules\Apps\app\Models\App;
 use Modules\Collections\app\Models\Collection;
@@ -48,15 +49,31 @@ use Modules\Records\app\Services\RecordAuthorizationService;
  * 1. records, ascending id: targets FOR SHARE and, on update, the written record
  *    FOR UPDATE at its own place in that order (two updates pointing records at each
  *    other take the same order);
- * 2. collections, ascending id: target collections FOR SHARE.
- * Record deletes lock one record; collection deletes lock the collection's records in
- * ascending id and only then delete the collection row; collection and record
- * permission/ACL updates lock one row. A deadlock still reported by the engine (InnoDB
- * gap locks, DDL in a collection delete) is retried by the caller's transaction.
+ * 2. collections, ascending id: target collections and, for an app user whose own
+ *    authorization is re-checked (5.7, below), the written collection, FOR SHARE.
+ * Record deletes lock one record (then, for an app user, its collection); collection
+ * deletes lock the collection's records in ascending id and only then delete the
+ * collection row; collection and record permission/ACL updates lock one row. A deadlock
+ * still reported by the engine (InnoDB gap locks, DDL in a collection delete or a schema
+ * rollback) is retried by the caller's transaction.
  *
  * Laravel compiles the locks per driver: `for share` / `for update` on PostgreSQL,
  * `lock in share mode` / `for update` on MySQL and MariaDB; SQLite has no row locks and
  * compiles them to nothing.
+ *
+ * The writer's own authorization (5.7). The controller decides whether the caller may
+ * write at all -- for an app user the written collection's `create`/`update`/`delete`
+ * gate and, on update and delete, the record's `write` ACL; for a dashboard member the
+ * record policy, which reads the same ACL -- before the transaction, on rows it read
+ * unlocked. A revoke that committed in between (the creator rewriting the ACL, the owner
+ * closing the gate) still let the write commit. When the caller passes that decision as
+ * $authorize, it runs again here, on the locked rows, before any relation check, and
+ * refuses exactly as it did the first time: the written record is the row locked
+ * FOR UPDATE above, and, for an app user, the written collection is locked FOR SHARE with
+ * the target collections, in the same ascending statement. A delete takes the same two
+ * locks (lockForDelete()). Record ACL rewrites go through the update path and so hold the
+ * record FOR UPDATE; collection permission updates lock their row FOR UPDATE
+ * (CollectionService::update()). Whichever commits first, the other sees its result.
  */
 class RelationWriteLocks
 {
@@ -80,6 +97,10 @@ class RelationWriteLocks
      * @param  array{acl?: array<string, mixed>|null}  $sentAcl  on update, `['acl' => …]` when
      *                                                           the request replaces the ACL,
      *                                                           `[]` when the stored one stays
+     * @param  (Closure(Collection, Record|null): mixed)|null  $authorize  the caller's own
+     *                                                                     write authorization, re-run on the locked collection
+     *                                                                     and record (null on create); it throws as it did
+     *                                                                     before the transaction
      * @return Record|null the record being written, as locked; null on create, or
      *                     when it no longer exists
      *
@@ -94,12 +115,25 @@ class RelationWriteLocks
         ?PrincipalDTO $principal,
         array $nameableAppUserIds = [],
         array $sentAcl = [],
+        ?Closure $authorize = null,
     ): ?Record {
         $readable = $app !== null && $this->relationGuard->appliesTo($principal);
         $plan = $collection !== null ? $this->plan($collection, $written, $readable) : ['ruled' => [], 'readable' => []];
+        $gated = $authorize !== null && $collection !== null && self::gatedByCollection($principal);
 
         [$live, $self] = $this->lockRecords($collection, $plan, $writing);
-        $collections = $plan['readable'] !== [] ? $this->lockCollections($collection, $plan['readable']) : [];
+
+        $collectionIds = array_column($plan['readable'], 'collection_id');
+
+        if ($gated) {
+            $collectionIds[] = (int) $collection->id;
+        }
+
+        $collections = $collectionIds !== [] ? $this->lockCollections($collection, $collectionIds) : [];
+
+        if ($authorize !== null && $collection !== null) {
+            $this->reauthorize($authorize, $gated ? ($collections[(int) $collection->id] ?? null) : $collection, $self ?? $writing);
+        }
 
         $vanished = $this->vanished($plan['ruled'], $live);
         $unreadable = [];
@@ -119,6 +153,60 @@ class RelationWriteLocks
         }
 
         return $self;
+    }
+
+    /**
+     * The delete's half of lockForWrite(): lock the record FOR UPDATE and, for an app
+     * user, its collection FOR SHARE (records first, then collections, as every writer
+     * does), and re-run the caller's delete authorization on the locked rows. Call inside
+     * the delete's transaction, before anything else reads: A2's reference check then
+     * runs behind the lock as well.
+     *
+     * A record already gone keeps the old behaviour: the decision is re-run on the copy
+     * the request loaded, against the locked collection.
+     *
+     * @param  Closure(Collection, Record|null): mixed  $authorize
+     */
+    public function lockForDelete(Record $record, Collection $collection, ?PrincipalDTO $principal, Closure $authorize): void
+    {
+        $locked = Record::query()
+            ->where('collection_id', $record->collection_id)
+            ->whereKey($record->getKey())
+            ->lockForUpdate()
+            ->first();
+
+        $gated = self::gatedByCollection($principal);
+        $own = $gated
+            ? ($this->lockCollections($collection, [(int) $collection->id])[(int) $collection->id] ?? null)
+            : $collection;
+
+        $this->reauthorize($authorize, $own, $locked ?? $record);
+    }
+
+    /**
+     * Whether the caller's write decision reads the written collection's row: an app
+     * user's, through its app-user gate. Dashboard members and keys are decided by their
+     * role and the record, or by the key's capabilities, so their collection is not locked.
+     */
+    protected static function gatedByCollection(?PrincipalDTO $principal): bool
+    {
+        return $principal !== null && $principal->isAppUser();
+    }
+
+    /**
+     * Run the caller's write authorization on the locked rows. A written collection that
+     * is gone (deleted since the request resolved it) is refused as RecordWriteAuthorizer
+     * refuses an app user: 404, nothing written.
+     *
+     * @param  Closure(Collection, Record|null): mixed  $authorize
+     */
+    protected function reauthorize(Closure $authorize, ?Collection $collection, ?Record $record): void
+    {
+        if ($collection === null) {
+            abort(404);
+        }
+
+        $authorize($collection, $record);
     }
 
     /**
@@ -292,14 +380,16 @@ class RelationWriteLocks
     }
 
     /**
-     * Lock the target collections FOR SHARE, in ascending id, after every record lock.
+     * Lock collections FOR SHARE, in ascending id, after every record lock: the target
+     * collections and, when the caller's authorization is re-run for an app user, the
+     * written collection -- in one statement.
      *
-     * @param  array<string, array{collection_id: int}>  $readable
+     * @param  array<int, int>  $ids
      * @return array<int, Collection>
      */
-    protected function lockCollections(Collection $collection, array $readable): array
+    protected function lockCollections(Collection $collection, array $ids): array
     {
-        $ids = array_values(array_unique(array_column($readable, 'collection_id')));
+        $ids = array_values(array_unique($ids));
         sort($ids);
 
         return Collection::query()

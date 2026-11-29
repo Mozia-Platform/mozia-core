@@ -100,13 +100,27 @@ class CollectionService
     /**
      * Update a collection.
      *
+     * 5.7: the row is locked FOR UPDATE and re-read before it is changed. A record write by
+     * an app user holds its collection FOR SHARE while it re-checks the collection's
+     * app-user gate (RelationWriteLocks), so a permission change and that write wait for
+     * one another, and the change is made to the row as committed, not to the copy the
+     * request loaded. One row, so this lock waits for nothing else while it is held.
+     *
      * @param  array{name?: string, schema?: array<string, mixed>}  $data
      */
     public function update(Collection $collection, array $data): Collection
     {
         $schemaBefore = isset($data['schema']) ? $collection->schema : null;
 
-        $collection = $this->withUniqueName(fn (): Collection => $this->repository->update($collection, $data));
+        $collection = $this->withUniqueName(function () use ($collection, $data): Collection {
+            $locked = Collection::query()->whereKey($collection->getKey())->lockForUpdate()->first();
+
+            if ($locked !== null) {
+                $collection->setRawAttributes($locked->getAttributes(), true);
+            }
+
+            return $this->repository->update($collection, $data);
+        });
 
         if (isset($data['schema'])) {
             $this->migrationService->record(
