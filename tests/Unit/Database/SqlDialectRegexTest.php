@@ -116,6 +116,7 @@ describe('DB-5 portable regex and limits', function () {
         $connection = Mockery::mock(Illuminate\Database\MariaDbConnection::class);
         $connection->shouldReceive('isMaria')->andReturn(true);
         $connection->shouldReceive('getName')->andReturn('mariadb');
+        $connection->shouldReceive('selectOne')->once()->with('SHOW COUNT(*) WARNINGS')->andReturn((object) ['@@session.warning_count' => 2]);
         $connection->shouldReceive('select')->once()->with('SHOW WARNINGS')->andReturn([
             (object) ['Level' => 'Warning', 'Code' => 1265, 'Message' => 'Data truncated'],
             (object) ['Level' => 'Warning', 'Code' => 1139, 'Message' => "Regex error 'match limit exceeded'"],
@@ -133,6 +134,7 @@ describe('DB-5 portable regex and limits', function () {
     test('no PCRE2 warning, or a server that raises its own limits, leaves the read alone (C2)', function () {
         $quiet = Mockery::mock(Illuminate\Database\MariaDbConnection::class);
         $quiet->shouldReceive('isMaria')->andReturn(true);
+        $quiet->shouldReceive('selectOne')->once()->with('SHOW COUNT(*) WARNINGS')->andReturn((object) ['@@session.warning_count' => 1]);
         $quiet->shouldReceive('select')->once()->with('SHOW WARNINGS')->andReturn([
             (object) ['Level' => 'Note', 'Code' => 1003, 'Message' => 'plan'],
         ]);
@@ -141,6 +143,7 @@ describe('DB-5 portable regex and limits', function () {
         $mysql = Mockery::mock(Illuminate\Database\MySqlConnection::class);
         $mysql->shouldReceive('isMaria')->andReturn(false);
         $mysql->shouldNotReceive('select');
+        $mysql->shouldNotReceive('selectOne');
 
         // PostgreSQL never only warns.
         $postgres = Mockery::mock(Connection::class);
@@ -151,6 +154,26 @@ describe('DB-5 portable regex and limits', function () {
         (new PostgresRegexSql)->raiseSuppressedFailure($postgres);
 
         expect(true)->toBeTrue();
+    });
+
+    test('warnings MariaDB did not keep are refused like the match limit (max_error_count)', function () {
+        $connection = Mockery::mock(Illuminate\Database\MariaDbConnection::class);
+        $connection->shouldReceive('isMaria')->andReturn(true);
+        $connection->shouldReceive('getName')->andReturn('mariadb');
+        // 70 warnings raised, 64 kept, and no 1139 among those kept.
+        $connection->shouldReceive('selectOne')->once()->with('SHOW COUNT(*) WARNINGS')->andReturn((object) ['@@session.warning_count' => 70]);
+        $connection->shouldReceive('select')->once()->with('SHOW WARNINGS')->andReturn(
+            array_fill(0, 64, (object) ['Level' => 'Warning', 'Code' => 1292, 'Message' => 'Truncated incorrect value']),
+        );
+
+        try {
+            (new MySqlFamilyRegexSql)->raiseSuppressedFailure($connection);
+            $this->fail('unkept warnings were expected to refuse the read');
+        } catch (QueryException $e) {
+            expect($e->errorInfo[1])->toBe(1139)
+                ->and($e->errorInfo[2])->toContain('70 warnings, 64 kept')
+                ->and((new MySqlFamilyQueryErrorClassifier)->classify($e))->toBe(QueryErrorKind::StatementTimeout);
+        }
     });
 
     test('the MySQL family states the D3 limit once its session concern is in', function () {

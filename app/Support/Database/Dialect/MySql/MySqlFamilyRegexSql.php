@@ -57,18 +57,31 @@ class MySqlFamilyRegexSql implements RegexSql
             return;
         }
 
-        foreach ($connection->select('SHOW WARNINGS') as $warning) {
+        // Both are diagnostic statements: neither clears the warnings of the statement before.
+        $total = (int) (array_values((array) ($connection->selectOne('SHOW COUNT(*) WARNINGS') ?? []))[0] ?? 0);
+        $warnings = $connection->select('SHOW WARNINGS');
+
+        foreach ($warnings as $warning) {
             $row = array_change_key_case((array) $warning, CASE_LOWER);
 
-            if ((int) ($row['code'] ?? 0) !== self::MARIADB_REGEX_ERROR) {
-                continue;
+            if ((int) ($row['code'] ?? 0) === self::MARIADB_REGEX_ERROR) {
+                throw $this->failure($connection, (string) ($row['message'] ?? 'Regex error'));
             }
-
-            $message = (string) ($row['message'] ?? 'Regex error');
-            $pdo = new PDOException($message);
-            $pdo->errorInfo = ['HY000', self::MARIADB_REGEX_ERROR, $message];
-
-            throw new QueryException($connection->getName(), 'SHOW WARNINGS', [], $pdo);
         }
+
+        // MariaDB keeps at most max_error_count warnings (64 by default). If some were not
+        // kept, a 1139 may be among them, so the read is refused as if it were: the safe
+        // answer is the same 422, never rows read as "no match" without proof.
+        if ($total > count($warnings)) {
+            throw $this->failure($connection, "Regex error: {$total} warnings, ".count($warnings).' kept; a match limit cannot be ruled out');
+        }
+    }
+
+    protected function failure(Connection $connection, string $message): QueryException
+    {
+        $pdo = new PDOException($message);
+        $pdo->errorInfo = ['HY000', self::MARIADB_REGEX_ERROR, $message];
+
+        return new QueryException($connection->getName(), 'SHOW WARNINGS', [], $pdo);
     }
 }
