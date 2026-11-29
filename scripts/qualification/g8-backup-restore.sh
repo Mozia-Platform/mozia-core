@@ -236,10 +236,11 @@ env_run $BIGDB "$T/st-big" "$W/key-src" php artisan up >/dev/null
 BB=$(ls -d "$T"/bigbk/mozia-backup-*)
 newdb $FAILDB; newstorage "$T/st-int"
 (env_run $FAILDB "$T/st-int" "$W/key-src" php artisan mozia:restore "$BB" --yes > "$T/interrupted.log" 2>&1 &)
-client_running() { pgrep -f -- "--default-character-set=utf8mb4 $FAILDB\$" >/dev/null; }
+# The restore client's command line ends "--init-command=SET NAMES ... <database>" (N-22-1).
+client_running() { pgrep -f -- "--init-command=SET NAMES utf8mb4.* $FAILDB\$" >/dev/null; }
 for _ in $(seq 1 150); do client_running && break; sleep 0.2; done
 sleep 1; seen=$(client_running && echo running || echo "not running")
-pkill -9 -f "mozia:restore $BB"; pkill -9 -f -- "--default-character-set=utf8mb4 $FAILDB\$"; sleep 2
+pkill -9 -f "mozia:restore $BB"; pkill -9 -f -- "--init-command=SET NAMES utf8mb4.* $FAILDB\$"; sleep 2
 expect "the client was running when killed" "$seen" "running"
 partial=$(tables_in $FAILDB)
 log "after the kill: ${partial} table(s) in the target (the dump's DDL commits as it goes)"

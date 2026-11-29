@@ -77,7 +77,14 @@ section() { log ""; log "## $*"; }
 pass() { MOZQ_PASS=$((MOZQ_PASS + 1)); log "PASS  $*"; }
 fail() { MOZQ_FAIL=$((MOZQ_FAIL + 1)); log "FAIL  $*"; }
 expect() { if [ "$2" = "$3" ]; then pass "$1 ($2)"; else fail "$1: got '$2', expected '$3'"; fi; }
-expect_cmd() { local d=$1 want=$2; shift 2; "$@" >> "$W/commands.log" 2>&1; local got=$?; expect "$d: exit" "$got" "$want"; }
+# On an unexpected exit the command's last 40 lines are printed too, so the gate log shows why.
+expect_cmd() {
+    local d=$1 want=$2 got; shift 2
+    "$@" > "$W/last-command.log" 2>&1; got=$?
+    cat "$W/last-command.log" >> "$W/commands.log"
+    expect "$d: exit" "$got" "$want"
+    [ "$got" = "$want" ] || tail -n 40 "$W/last-command.log" | sed 's/^/    | /'
+}
 
 app() { docker exec -u www-data $P-app "$@"; }
 app2() { docker exec -u www-data $P-app2 "$@"; }
@@ -210,17 +217,24 @@ if [ "$ENGINE" = pgsql ]; then
 # Another partition already covers collection 1, so the worker's CREATE fails and it logs.
 sql mozq_app "create table mozq_overlap_1 partition of records for values in (1)" >/dev/null
 WORKER_LINE='Failed to create partition records_collection_1' WORKER_WHAT='the failed partition'
+WORKER_JOB='event(new \App\Events\CollectionCreated(\Modules\Apps\app\Models\App::findOrFail(1), \Modules\Collections\app\Models\Collection::findOrFail(1))); echo "queued";'
 else
-# No partitions here (D7). The analytics table is renamed away instead, so the worker's
-# queued analytics listener fails on its INSERT and the worker logs the exception.
-sql mozq_app "rename table analytics to mozq_analytics_away" >/dev/null
+# No partitions here (D7). A queued job that reads a table that does not exist fails in the
+# worker, which logs the exception. (The analytics listener cannot serve: it is registered
+# on the abstract MoziaEvent, and Laravel fires listeners for an event's class and
+# interfaces only, so it never runs; F2 diagnostic run b0ee651c.)
 WORKER_LINE='Base table or view not found' WORKER_WHAT='the missing table'
+WORKER_JOB='dispatch(function () { \Illuminate\Support\Facades\DB::table("mozq_g15_missing")->count(); }); echo "queued";'
 fi
 expect "no log file before the worker's line" "$(app sh -c 'test -e storage/logs/laravel.log && echo present || echo absent')" "absent"
-tinker 'event(new \App\Events\CollectionCreated(\Modules\Apps\app\Models\App::findOrFail(1), \Modules\Collections\app\Models\Collection::findOrFail(1))); echo "queued";' >/dev/null
+QUEUED=$(tinker "$WORKER_JOB" 2>&1)
 wait_for 60 "logged '$WORKER_LINE' | awk '{print (\$1 > 0) ? \"yes\" : \"no\"}'" yes || true
 expect "the worker logged $WORKER_WHAT" "$(logged "$WORKER_LINE" | awk '{print ($1 > 0) ? "yes" : "no"}')" "yes"
-[ "$ENGINE" = pgsql ] || sql mozq_app "rename table mozq_analytics_away to analytics" >/dev/null
+if [ "$(logged "$WORKER_LINE" | awk '{print ($1 > 0) ? "yes" : "no"}')" != yes ]; then
+    # Why: did the event queue, and what did the workers say?
+    printf '%s\n' "$QUEUED" | tail -n 20 | sed 's/^/    tinker | /'
+    docker logs --tail 40 $P-app 2>&1 | sed 's/^/    app | /'
+fi
 expect "laravel.log owner" "$(app stat -c '%U:%G' storage/logs/laravel.log 2>/dev/null)" "www-data:www-data"
 RAW=$(tinker 'echo \Modules\Apps\app\Models\AppKey::issue(\Modules\Apps\app\Models\App::findOrFail(1), \App\Enums\AppKeyType::MasterKey)->rawKey;')
 printf 'X-Mozia-App-Key: %s\n' "$RAW" > "$W/key-header"; chmod 600 "$W/key-header"; unset RAW

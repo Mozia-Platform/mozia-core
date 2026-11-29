@@ -20,7 +20,9 @@ use RuntimeException;
  *  - CREATE TABLE blocks: the opening line, indented definition lines, and the closing
  *    ") ...;" line;
  *  - for a table created above: LOCK TABLES ... WRITE, the executable-comment ALTER TABLE ...
- *    DISABLE / ENABLE KEYS, and INSERT INTO ... VALUES lines of literal tuples;
+ *    DISABLE / ENABLE KEYS, and INSERT INTO ... VALUES statements of literal tuples, either
+ *    on one line (mysqldump) or, as current mariadb-dump writes them, "VALUES" ending its
+ *    line and one tuple per following line, each ending "," or the statement's ";";
  *  - UNLOCK TABLES, and MariaDB's `set autocommit=0;` / `commit;`.
  *
  * A statement line ends with its only ";", counted after quoted strings are removed.
@@ -127,6 +129,7 @@ RE;
         $partial = false;
         $trailer = '';
         $creating = false;
+        $inserting = null;
 
         try {
             for ($n = 0; ($raw = fgets($handle)) !== false; $n++) {
@@ -140,9 +143,11 @@ RE;
                     $trailer = rtrim($line);
                 }
 
-                $kind = $creating
-                    ? self::definitionLine($line, $creating)
-                    : self::line($line, $n, $tables, $dataTables, $rows, $tokens, $partial, $creating, $tokenTable);
+                $kind = match (true) {
+                    $creating => self::definitionLine($line, $creating),
+                    $inserting !== null => self::valuesLine($line, $inserting, $rows, $tokens, $tokenTable),
+                    default => self::line($line, $n, $tables, $dataTables, $rows, $tokens, $partial, $creating, $inserting, $tokenTable),
+                };
 
                 if (! $kind && $unexpected === null) {
                     $unexpected = mb_strimwidth(trim($line), 0, 80, '...');
@@ -154,6 +159,10 @@ RE;
 
         if ($creating && $unexpected === null) {
             $unexpected = 'a CREATE TABLE statement that never ends';
+        }
+
+        if ($inserting !== null && $unexpected === null) {
+            $unexpected = 'an INSERT statement that never ends';
         }
 
         return new self($head, $tables, $dataTables, $rows, $unexpected, $partial, $trailer, array_values(array_unique($tokens)));
@@ -182,8 +191,9 @@ RE;
      * @param  list<string>  $dataTables
      * @param  array<string, int>  $rows
      * @param  list<string>  $tokens
+     * @param  string|null  $inserting  set to the table when an INSERT continues on the next lines
      */
-    private static function line(string $line, int $n, array &$tables, array &$dataTables, array &$rows, array &$tokens, bool &$partial, bool &$creating, ?string $tokenTable): bool
+    private static function line(string $line, int $n, array &$tables, array &$dataTables, array &$rows, array &$tokens, bool &$partial, bool &$creating, ?string &$inserting, ?string $tokenTable): bool
     {
         if (trim($line) === '') {
             return true;
@@ -215,22 +225,29 @@ RE;
             return false;
         }
 
-        if (preg_match('/^INSERT INTO `((?:[^`]|``)+)` VALUES /', $code, $m) === 1) {
+        if (preg_match('/^INSERT INTO `((?:[^`]|``)+)` VALUES(?: |$)/', $code, $m) === 1) {
             $table = str_replace('``', '`', $m[1]);
-            $values = substr($code, strlen($m[0]));
 
-            // Literal tuples only, and the line's one ";" at its end.
-            if (! in_array($table, $tables, true) || preg_match('/^\([^;()]*+\)(?:,\([^;()]*+\))*+;$/', $values) !== 1) {
+            if (! in_array($table, $tables, true)) {
                 return false;
             }
 
-            $rows[$table] = ($rows[$table] ?? 0) + substr_count($values, '),(') + 1;
+            // mariadb-dump: "VALUES" ends the line and the tuples follow, one per line.
+            if (rtrim($m[0]) === $code) {
+                $inserting = $table;
 
-            if ($table === $tokenTable && preg_match_all("/'([0-9a-f]{64})'/", $line, $found) > 0) {
-                array_push($tokens, ...$found[1]);
+                return true;
             }
 
-            return true;
+            // mysqldump: literal tuples only, and the line's one ";" at its end; a "," at the
+            // end continues the statement on the next lines, as above.
+            $end = self::tuplesLine(substr($code, strlen($m[0])), $line, $table, $rows, $tokens, $tokenTable);
+
+            if ($end === ',') {
+                $inserting = $table;
+            }
+
+            return $end !== null;
         }
 
         if (preg_match('/^CREATE TABLE `((?:[^`]|``)+)` \($/', $code, $m) === 1) {
@@ -256,6 +273,48 @@ RE;
         }
 
         return in_array($code, ['UNLOCK TABLES;', 'set autocommit=0;', 'commit;'], true);
+    }
+
+    /**
+     * A line of an INSERT whose tuples follow "VALUES" one per line (mariadb-dump): one or
+     * more literal tuples ending "," (more follow) or ";" (the statement ends).
+     *
+     * @param  array<string, int>  $rows
+     * @param  list<string>  $tokens
+     */
+    private static function valuesLine(string $line, ?string &$inserting, array &$rows, array &$tokens, ?string $tokenTable): bool
+    {
+        $code = self::code($line);
+        $end = $code === null ? null : self::tuplesLine($code, $line, (string) $inserting, $rows, $tokens, $tokenTable);
+
+        if ($end !== ',') {
+            $inserting = null;
+        }
+
+        return $end !== null;
+    }
+
+    /**
+     * Count the literal tuples in $values (a lexed line, strings emptied) for $table and
+     * collect the window tokens from the raw $line. Returns the terminator, ";" (the
+     * statement ends) or "," (it goes on), or null when the text is not tuples alone.
+     *
+     * @param  array<string, int>  $rows
+     * @param  list<string>  $tokens
+     */
+    private static function tuplesLine(string $values, string $line, string $table, array &$rows, array &$tokens, ?string $tokenTable): ?string
+    {
+        if (preg_match('/^\([^;()]*+\)(?:,\([^;()]*+\))*+([;,])$/', $values, $m) !== 1) {
+            return null;
+        }
+
+        $rows[$table] = ($rows[$table] ?? 0) + substr_count($values, '),(') + 1;
+
+        if ($table === $tokenTable && preg_match_all("/'([0-9a-f]{64})'/", $line, $found) > 0) {
+            array_push($tokens, ...$found[1]);
+        }
+
+        return $m[1];
     }
 
     /** One of the exact SET bodies the clients write (SETS). */

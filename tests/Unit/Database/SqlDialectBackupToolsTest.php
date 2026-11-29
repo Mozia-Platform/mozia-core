@@ -488,6 +488,64 @@ test('the line kinds the clients write are accepted', function (): void {
     expect(MySqlDumpInspection::of("{$dir}/maria.sql")->unexpected)->toBeNull();
 });
 
+test('mariadb-dump 10.11 / 11.4 output, with one tuple per line after VALUES, is read whole (F2)', function (): void {
+    $dir = btDir();
+    $token = str_repeat('ab', 32);
+    file_put_contents("{$dir}/maria-rows.sql", "/*M!999999\\- enable the sandbox mode */ \n"
+        ."-- MariaDB dump 10.19-11.4.13-MariaDB, for debian-linux-gnu (x86_64)\n--\n-- Host: 127.0.0.1    Database: mozia_prod\n"
+        ."-- ------------------------------------------------------\n-- Server version\t11.4.13-MariaDB-ubu2404\n\n"
+        ."/*!40101 SET @OLD_CHARACTER_SET_CLIENT=@@CHARACTER_SET_CLIENT */;\n/*!40101 SET NAMES utf8mb4 */;\n"
+        ."/*!40103 SET @OLD_TIME_ZONE=@@TIME_ZONE */;\n/*!40103 SET TIME_ZONE='+00:00' */;\n"
+        ."/*!40014 SET @OLD_UNIQUE_CHECKS=@@UNIQUE_CHECKS, UNIQUE_CHECKS=0 */;\n"
+        ."/*M!100616 SET @OLD_NOTE_VERBOSITY=@@NOTE_VERBOSITY, NOTE_VERBOSITY=0 */;\n\n"
+        ."--\n-- Table structure for table `apps`\n--\n\n/*!40101 SET @saved_cs_client     = @@character_set_client */;\n/*!40101 SET character_set_client = utf8mb4 */;\n"
+        ."CREATE TABLE `apps` (\n  `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,\n  `name` varchar(255) NOT NULL,\n  `settings` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL CHECK (json_valid(`settings`)),\n  PRIMARY KEY (`id`)\n) ENGINE=InnoDB AUTO_INCREMENT=3 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;\n"
+        ."/*!40101 SET character_set_client = @saved_cs_client */;\n\n"
+        ."--\n-- Dumping data for table `apps`\n--\n\nLOCK TABLES `apps` WRITE;\n/*!40000 ALTER TABLE `apps` DISABLE KEYS */;\nset autocommit=0;\n"
+        ."INSERT INTO `apps` VALUES\n(1,'Alpha','{\\\"a\\\":\\\"x),(y;z\\\"}'),\n(2,'Beta – ü',NULL);\n"
+        ."/*!40000 ALTER TABLE `apps` ENABLE KEYS */;\nUNLOCK TABLES;\ncommit;\n\n"
+        ."--\n-- Table structure for table `maintenance_windows`\n--\n\n"
+        ."CREATE TABLE `maintenance_windows` (\n  `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,\n  `token` char(64) NOT NULL,\n  PRIMARY KEY (`id`)\n) ENGINE=InnoDB;\n\n"
+        ."--\n-- Dumping data for table `maintenance_windows`\n--\n\nLOCK TABLES `maintenance_windows` WRITE;\nset autocommit=0;\n"
+        ."INSERT INTO `maintenance_windows` VALUES\n(1,'{$token}');\nUNLOCK TABLES;\ncommit;\n\n"
+        ."--\n-- Table structure for table `migrations`\n--\n\n"
+        ."CREATE TABLE `migrations` (\n  `id` int(10) unsigned NOT NULL AUTO_INCREMENT,\n  `migration` varchar(255) NOT NULL,\n  PRIMARY KEY (`id`)\n) ENGINE=InnoDB;\n\n"
+        ."--\n-- Dumping data for table `migrations`\n--\n\nLOCK TABLES `migrations` WRITE;\nset autocommit=0;\nUNLOCK TABLES;\ncommit;\n"
+        ."/*!40103 SET TIME_ZONE=@OLD_TIME_ZONE */;\n/*M!100616 SET NOTE_VERBOSITY=@OLD_NOTE_VERBOSITY */;\n\n-- Dump completed on 2026-11-29 22:43:01\n");
+
+    $inspection = MySqlDumpInspection::of("{$dir}/maria-rows.sql", 'maintenance_windows');
+
+    expect($inspection->unexpected)->toBeNull()
+        ->and($inspection->tables)->toBe(['apps', 'maintenance_windows', 'migrations'])
+        ->and($inspection->dataTables)->toBe(['apps', 'maintenance_windows', 'migrations'])
+        ->and($inspection->rows)->toBe(['apps' => 2, 'maintenance_windows' => 1])
+        ->and($inspection->tokens)->toBe([$token])
+        ->and($inspection->isComplete())->toBeTrue();
+
+    // The mysqldump form and a first tuple on the VALUES line count the same.
+    $mixed = MySqlDumpInspection::of(btLines($dir, "INSERT INTO `apps` VALUES (1,'a'),(2,'b'),\n(3,'c'),\n(4,'d');\n"));
+    expect($mixed->unexpected)->toBeNull()
+        ->and($mixed->rows)->toBe(['apps' => 4]);
+});
+
+test('a tuple line of a multi-line INSERT holds tuples only, and the INSERT must end', function (string $body, string $shown): void {
+    $inspection = MySqlDumpInspection::of(btLines(btDir(), $body));
+
+    expect($inspection->unexpected)->not->toBeNull()
+        ->and($inspection->unexpected)->toContain($shown);
+})->with([
+    'a statement after the last tuple' => ["INSERT INTO `apps` VALUES\n(1,'a');DROP DATABASE mozia_prod;\n", "(1,'a');DROP DATABASE"],
+    'a statement instead of a tuple' => ["INSERT INTO `apps` VALUES\nDROP DATABASE mozia_prod;\n", 'DROP DATABASE'],
+    'a tuple line without its terminator' => ["INSERT INTO `apps` VALUES\n(1,'a')\n", "(1,'a')"],
+    'an INSERT for a table the dump did not create' => ["INSERT INTO `users` VALUES\n(1);\n", 'INSERT INTO `users`'],
+]);
+
+test('the backup names a line it does not know instead of reporting missing rows', function (): void {
+    $source = file_get_contents((new ReflectionClass(\App\Support\Backup\Tools\MySqlFamilyDumpTool::class))->getFileName());
+
+    expect($source)->toContain('which is not a line Mozia knows {$this->dumpBinary()} to write');
+});
+
 test('any other line refuses the dump', function (string $body, string $shown): void {
     $inspection = MySqlDumpInspection::of(btLines(btDir(), $body));
 
