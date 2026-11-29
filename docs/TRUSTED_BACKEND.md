@@ -63,6 +63,10 @@ through your backend, which checks the policy and writes with a server key.
    - the ACL from its membership data, for example
      `{"read": {"app_users": [<member ids>]}, "write": {"app_users": []}}`.
 
+   Because that ACL has a `read` grant, a non-master key cannot read the record it just
+   wrote, so Core answers the write with a receipt (`id`, `app_id`, `collection_id`,
+   `readable: false`, timestamps) instead of the record. Keep the id and what you sent.
+
 Illustrative pseudocode only (not tested, not an SDK API):
 
 ```text
@@ -122,16 +126,18 @@ Each limit below is a property of Core 1.1.2; plan for it.
   is scoped to the app but also manages its keys, roles, sessions, settings and billing,
   and its `scopes` are ignored: treat it as highly privileged, keep it on your server and
   use it only for the reads that need it. There is no least-privilege read credential in
-  1.1.2.
+  1.1.2. Only the app's owner, a member of the system Admin role, a super admin or the
+  master key itself can create or rotate a master key; an `admin` key cannot.
 - **The read rule does not contain a key that can write.** The `rest_api_key`, `write` and
   `admin` keys (unless scoped without `records.update` and `records.delete`) may update or
   delete any record of the app whatever its ACL, including records they get `404` for on
   `GET`, and may rewrite its ACL. A backend holding such a key can therefore reach every
-  record of the app; protect it as you would the data itself. The write response is not
-  that reach: since 1.1.2 a create or update of a record the key cannot `GET` afterwards
-  (for example one written with `read.app_users`) answers with a receipt holding the id
-  and timestamps, `readable: false`, and no `data`, `acl` or `created_by`. Keep what you
-  wrote, or read the record with the master key.
+  record of the app; protect it as you would the data itself. The write response does not
+  add to that reach: since 1.1.2 a create or update of a record the key cannot `GET`
+  afterwards (for example one written with `read.app_users`) answers with a receipt
+  holding the id, `app_id`, `collection_id`, `readable: false` and the timestamps, and no
+  `data`, `acl` or `created_by`. Keep what you wrote, or read the record with the master
+  key.
 - **Keys skip the relation readability check.** Your backend must itself validate any
   parent or related id it writes.
 - **Your backend is in the write path.** Core cannot notify it of client writes (no hooks,

@@ -160,7 +160,8 @@ keep working, and backups taken before the upgrade can contain their values.
 - Keep `APP_KEY` in your secrets backup, apart from database backups: a restore needs it.
 - What each key type may read and write: [App keys](docs/APP_KEYS.md). A non-master server
   key cannot read records created by app users, but a server key that can write records may
-  update or delete any record of its app and gets the full record back from an update.
+  update or delete any record of its app. A create or update returns the record only to a
+  caller that may read it; any other caller gets a receipt without the record's data.
 - Core enforces collection grants, record ACLs and field privacy. Memberships, workflows and
   other app policy are yours: see [Developer responsibilities and trusted backends](docs/TRUSTED_BACKEND.md).
 

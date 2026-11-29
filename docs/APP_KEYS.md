@@ -59,10 +59,14 @@ key is passive and bulk reading: show, listing, `?include=` and search leave tho
 out (realtime differs for `read.public: true`, above). Since 1.1.2 the write response does
 not return such a record either: a create or update of a record the key cannot `GET`
 afterwards (including any record, for a key scoped without `records.read`) answers with a
-receipt, `{"id", "app_id", "collection_id", "readable": false, "created_at", "updated_at"}`,
-and no `data`, `acl` or `created_by`. A record the key can `GET` comes back as `GET`
-returns it. Treat a key that can write records as able to reach every record of its app, and
-keep it server-side. A key scoped with `records.delete` but without `records.update` can
+receipt holding exactly `id`, `app_id`, `collection_id`, `readable: false`, `created_at`
+and `updated_at`, and no `data`, `included`, `acl`, `created_by` or `is_owner`. A record
+the key can `GET` comes back as `GET` returns it. So a backend that writes records with a
+`read` grant through a non-master key gets receipts: keep what it sent, or read the record
+with the master key. (The Android SDK 1.0.0 does not handle a receipt; see
+[Client SDK compatibility](operations/RELEASE_NOTES_1.1.2.md#client-sdk-compatibility).)
+Treat a key that can write records as able to reach every record of its app, and keep it
+server-side. A key scoped with `records.delete` but without `records.update` can
 delete records it cannot read. A key write stores `created_by = null`: the record has no
 app-user owner, so only keys and the Dashboard can change its ACL afterwards.
 
@@ -85,8 +89,10 @@ app user exists ([IDENTIFIER_DISCLOSURE.md](operations/IDENTIFIER_DISCLOSURE.md)
 The master key bypasses every record ACL and every field rule, and it also manages the
 app's keys, roles and sessions and can delete the app. Anyone holding it controls the whole
 app. Keep it on a backend you operate, never in a client, and rotate it if it may have been
-exposed (`POST /api/apps/{app}/keys/{key}/regenerate`). Its `scopes` are ignored, so it
-cannot be narrowed.
+exposed (`POST /api/apps/{app}/keys/{key}/regenerate`). Since 1.1.2 only the master key
+itself, the app's owner, a member of the system Admin role and a super admin can create,
+rotate or revoke a master key (below); an `admin` key cannot. Its `scopes` are ignored, so
+it cannot be narrowed.
 
 **A backend that must read records created by app users needs the master key** in 1.1.2,
 as in 1.1.1. It is scoped to one app, but it also manages that app's keys, roles, sessions,
