@@ -74,9 +74,12 @@ case "${db_connection:-pgsql}" in
     *) fail "DB_CONNECTION must be pgsql, mysql or mariadb" ;;
 esac
 
-# db_exec <shell command> -- run in the database container, with its credentials in MYSQL_PWD
+# db_exec <client> <arguments> -- run a client in the database container. The arguments are
+# shell text for the container's shell. The container's own credentials (its MYSQL_* /
+# MARIADB_* environment) go in an option file (0600), passed first and removed afterwards:
+# never on a command line, never in a process environment.
 db_exec() {
-    compose exec -T "$db_service" sh -c "MYSQL_PWD=\"\$${env_prefix}_PASSWORD\" exec $1"
+    compose exec -T "$db_service" sh -c "umask 077; f=\$(mktemp); printf '[client]\\nuser=%s\\npassword=\"%s\"\\n' \"\$${env_prefix}_USER\" \"\$${env_prefix}_PASSWORD\" > \"\$f\"; $1 --defaults-extra-file=\"\$f\" $2; s=\$?; rm -f \"\$f\"; exit \$s"
 }
 
 case "$command_name" in
@@ -91,7 +94,7 @@ case "$command_name" in
             database_backup="postgres_backup=postgres.sql.gz"
         else
             log "Creating ${db_service} backup with ${dump_bin}"
-            db_exec "$dump_bin -u \"\$${env_prefix}_USER\" --single-transaction --routines --triggers --hex-blob --default-character-set=utf8mb4 --no-tablespaces \"\$${env_prefix}_DATABASE\"" | gzip > "${backup_dir}/database.sql.gz"
+            db_exec "$dump_bin" "--single-transaction --routines --triggers --hex-blob --default-character-set=utf8mb4 --no-tablespaces \"\$${env_prefix}_DATABASE\"" | gzip > "${backup_dir}/database.sql.gz"
             database_backup="database_backup=database.sql.gz (${db_service})"
         fi
 
@@ -155,8 +158,8 @@ EOF
             gunzip -c "${backup_dir}/postgres.sql.gz" | compose exec -T postgres psql -U "$db_user" "$db_name"
         else
             log "Restoring ${db_service} database"
-            db_exec "$client_bin -u \"\$${env_prefix}_USER\" -e \"DROP DATABASE IF EXISTS \\\`\$${env_prefix}_DATABASE\\\`; CREATE DATABASE \\\`\$${env_prefix}_DATABASE\\\` CHARACTER SET utf8mb4 COLLATE ${collation}\""
-            gunzip -c "$database_file" | db_exec "$client_bin -u \"\$${env_prefix}_USER\" --default-character-set=utf8mb4 \"\$${env_prefix}_DATABASE\""
+            db_exec "$client_bin" "-e \"DROP DATABASE IF EXISTS \\\`\$${env_prefix}_DATABASE\\\`; CREATE DATABASE \\\`\$${env_prefix}_DATABASE\\\` CHARACTER SET utf8mb4 COLLATE ${collation}\""
+            gunzip -c "$database_file" | db_exec "$client_bin" "--default-character-set=utf8mb4 \"\$${env_prefix}_DATABASE\""
         fi
 
         log "Restoring MinIO object storage"

@@ -77,12 +77,15 @@ app2() { docker exec -u www-data $P-app2 "$@"; }
 if [ "$ENGINE" = pgsql ]; then
 sql() { docker exec $P-pg psql -U mozia -d "$1" -qAtc "$2"; }
 else
-# Passwords reach the client through the environment (docker exec -e NAME copies the value
-# from this shell), never through a command line.
-sql() { MYSQL_PWD=$PW docker exec -e MYSQL_PWD $DBC $DB_CLI -u mozia -N -B -e "$2" "$1"; }
-rootsql() { MYSQL_PWD=$RPW docker exec -e MYSQL_PWD $DBC $DB_CLI -u root -N -B -e "$1"; }
+# Credentials live in option files (0600) inside the database container, written over stdin
+# by the shell's builtin printf: never on a command line, never in a process environment.
+# --defaults-extra-file must come first.
+APP_CNF=/tmp/mozq-app.cnf ROOT_CNF=/tmp/mozq-root.cnf
+write_cnf() { printf '[client]\nuser=%s\npassword="%s"\n' "$2" "$3" | docker exec -i $DBC sh -c "umask 077; cat > $1"; }
+sql() { docker exec $DBC $DB_CLI --defaults-extra-file=$APP_CNF -N -B -e "$2" "$1"; }
+rootsql() { docker exec $DBC $DB_CLI --defaults-extra-file=$ROOT_CNF -N -B -e "$1"; }
 # A TCP login works only once the entrypoint's initialisation (networking off) is over.
-db_ready() { MYSQL_PWD=$PW docker exec -e MYSQL_PWD $DBC $DB_CLI -h 127.0.0.1 $DB_TCP_OPTS -u mozia -N -B -e 'select 1' mozq_app >/dev/null 2>&1 && echo up; }
+db_ready() { docker exec $DBC $DB_CLI --defaults-extra-file=$APP_CNF -h 127.0.0.1 $DB_TCP_OPTS -N -B -e 'select 1' mozq_app >/dev/null 2>&1 && echo up; }
 fi
 # HOME=/tmp: PsySH keeps its config under HOME, and www-data's may not exist in the image.
 tinker() { docker exec -u www-data -e HOME=/tmp $P-app php artisan tinker --execute "$1" 2>> "$W/commands.log" | tail -1; }
@@ -137,6 +140,7 @@ else
 # tmpfs: InnoDB's default O_DIRECT and native AIO are not reliable on it. The anonymous data
 # volume goes with the container (docker rm -v in cleanup).
 docker run -d --name $DBC --network "$NET" --env-file "$W/db.env" "$DB_IMAGE" >/dev/null
+write_cnf $APP_CNF mozia "$PW"; write_cnf $ROOT_CNF root "$RPW"
 docker run -d --name $P-redis --network "$NET" redis:7-alpine >/dev/null
 wait_for 120 db_ready up || { fail "$LABEL did not start"; }
 fi
@@ -213,7 +217,7 @@ app php artisan down >/dev/null 2>&1
 app php artisan mozia:backup /tmp/mozq-refused > "$W/refused.log" 2>&1
 expect "mozia:backup in the image without a MySQL client" "$([ $? != 0 ] && echo refused) $(grep -c -- '--database-dump' "$W/refused.log")" "refused 1"
 # The sidecar: the official client in the database container, during the same window.
-MYSQL_PWD=$PW docker exec -e MYSQL_PWD $DBC mysqldump -u mozia --single-transaction --routines --triggers --hex-blob \
+docker exec $DBC mysqldump --defaults-extra-file=$APP_CNF --single-transaction --routines --triggers --hex-blob \
     --default-character-set=utf8mb4 --no-tablespaces --set-gtid-purged=OFF mozq_app > "$W/sidecar.sql" 2>> "$W/commands.log"
 docker cp "$W/sidecar.sql" $P-app:/tmp/sidecar.sql >/dev/null && docker exec $P-app chmod 644 /tmp/sidecar.sql
 expect_cmd "mozia:backup --database-dump (sidecar dump, maintenance mode)" 0 app php artisan mozia:backup /tmp/mozq-backup --database-dump=/tmp/sidecar.sql
@@ -222,7 +226,7 @@ B=$(app sh -c 'ls -d /tmp/mozq-backup/mozia-backup-* | head -1')
 expect_cmd "mozia:backup-verify" 0 app php artisan mozia:backup-verify "$B"
 expect "manifest records the external dump" "$(app php -r '$m=json_decode(file_get_contents($argv[1]."/manifest.json"),true); echo $m["database"]["dump"]," ",$m["database"]["client"];' "$B")" "external mysqldump"
 rootsql "create database mozq_restore character set utf8mb4 collate utf8mb4_0900_bin; grant all on mozq_restore.* to 'mozia'@'%'" >/dev/null
-app cat "$B/database.dump" | MYSQL_PWD=$PW docker exec -i -e MYSQL_PWD $DBC mysql -u mozia --default-character-set=utf8mb4 mozq_restore 2>> "$W/commands.log"
+app cat "$B/database.dump" | docker exec -i $DBC mysql --defaults-extra-file=$APP_CNF --default-character-set=utf8mb4 mozq_restore 2>> "$W/commands.log"
 expect "sidecar restore of database.dump" "$?" "0"
 docker run -d --name $P-app2 --network "$NET" --env-file "$W/app2.env" "$IMAGE" >/dev/null
 wait_for 60 "docker exec $P-app2 sh -c 'wget -q -O /dev/null http://127.0.0.1/up && echo up'" up || true
