@@ -27,9 +27,20 @@ use RuntimeException;
  *   InnoDB itself, exactly: information_schema.INNODB_TRX with trx_state 'LOCK WAIT' for
  *   that connection (MySQL 8.4 and MariaDB alike). Reading INNODB_TRX needs the PROCESS
  *   privilege; without it these tests fail with a message saying so, never guess.
+ *   InnoDB serves INNODB_TRX from a cache that it refreshes only when nobody has read it
+ *   for 100 ms, and every read restarts that interval. Polled every 25-50 ms, the cache
+ *   stays as it was while polling goes on, so a lock wait that begins meanwhile is not
+ *   seen and the child sits until innodb_lock_wait_timeout (F1: about 50 s). Reads are
+ *   therefore spaced INNODB_TRX_SPACING_US apart.
  */
 final class RaceLocks
 {
+    /** More than InnoDB's 100 ms cache idle time (trx0i_s CACHE_MIN_IDLE_TIME), so every read is fresh. */
+    private const INNODB_TRX_SPACING_US = 150_000;
+
+    /** When this process's last INNODB_TRX read finished (microtime). */
+    private static ?float $innodbReadAt = null;
+
     /** Asked of the dialect, as feature code asks it: no driver-name check here. */
     public static function isPostgres(Connection $connection): bool
     {
@@ -159,6 +170,14 @@ final class RaceLocks
      */
     private static function innodb(Connection $observer, callable $read): mixed
     {
+        if (self::$innodbReadAt !== null) {
+            $wait = (int) ceil((self::$innodbReadAt - microtime(true)) * 1_000_000) + self::INNODB_TRX_SPACING_US;
+
+            if ($wait > 0) {
+                usleep($wait);
+            }
+        }
+
         try {
             return $read();
         } catch (QueryException $e) {
@@ -168,6 +187,8 @@ final class RaceLocks
                 .'GRANT PROCESS ON *.* TO ...; this test does not fall back to guessing. '.$e->getMessage(),
                 previous: $e,
             );
+        } finally {
+            self::$innodbReadAt = microtime(true);
         }
     }
 
