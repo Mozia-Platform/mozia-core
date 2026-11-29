@@ -13,8 +13,10 @@
 1.2.0 changes the results of some **ordinary, well-formed requests** on PostgreSQL, with no
 opt-out, so that PostgreSQL, MySQL and MariaDB answer alike. It is a minor version under the
 [versioning policy](https://mozia.zossia.com/docs/guide/compatibility#versioning-policy):
-before the public launch, minor releases may change query and search semantics, and every
-such change is listed here. After the public launch such changes require a major version.
+before the public launch, minor releases may change query, search and response-shape
+semantics, and every such change is listed here with a before and after example. After the
+public launch, any breaking change to the REST API, including query and search semantics,
+requires a major version.
 
 1.2.0 also adds MySQL 8.4 and MariaDB 10.11 and 11.4, **for fresh installations only** (see
 [Additions](#additions)). The rest of these notes lists, in order: these breaking changes,
