@@ -189,8 +189,8 @@ made by Core (`local`) or adopted from outside (`external`, see
 | Engine | Client | Where Core looks |
 |---|---|---|
 | PostgreSQL | `pg_dump`, `pg_restore`, `psql` | `MOZIA_PG_BIN_DIR`, then `PATH` (unchanged) |
-| MariaDB 10.11 / 11.4 | `mariadb-dump`, `mariadb`, of the server's series or newer | `MOZIA_MARIADB_BIN_DIR`, then `PATH`; the Docker image ships an 11.4 or newer client |
-| MySQL 8.4 | Oracle's `mysqldump` and `mysql` 8.4 | `MOZIA_MYSQL_BIN_DIR`, then `PATH` |
+| MariaDB 10.11 / 11.4 | `mariadb-dump`, `mariadb`, of the server's series or newer; for a restore, a client from 10.11.8 or 11.4.2 or newer | `MOZIA_MARIADB_BIN_DIR`, then `PATH`; the Docker image ships an 11.4 or newer client |
+| MySQL 8.4 | Oracle's `mysqldump` and `mysql` 8.4; for a restore, `mysql` 8.4.3 or newer | `MOZIA_MYSQL_BIN_DIR`, then `PATH` |
 
 - A client is used only when its `--version` names the right vendor at the server's series
   or newer. A missing client, an older client, or a MariaDB binary named `mysqldump` is
@@ -258,6 +258,11 @@ trailer, so a truncated dump is refused even if its checksums were recomputed.
   written before 1.2.0 has no engine and counts as PostgreSQL.
 - **Not into an older server.** On MySQL and MariaDB, `mozia:restore` refuses a target
   server of an older series than the source.
+- **A client that runs no client commands.** `mozia:restore` runs the restore client with
+  `--binary-mode` plus `--system-command=OFF` (MySQL) or `--sandbox` (MariaDB, which has no
+  `--system-command`), so commands such as `\!` in a dump never reach the client. It refuses,
+  naming the option, a client that lacks one: MySQL needs `mysql` 8.4.3 or newer, MariaDB a
+  client from 10.11.8 or 11.4.2 or newer.
 - **Empty target**, as on PostgreSQL. Nothing is ever dropped.
 - **Checked against the backup.** After the database is restored, `mozia:restore` checks that
   it holds every table and the row counts recorded in the manifest.
@@ -356,7 +361,8 @@ docker compose exec app php artisan mozia:backup-verify /backups/mozia-backup-<t
 # Restore: create an EMPTY target database, then the official client with the same settings
 # Core's own restore uses, then Core for the checks and the files
 docker run --rm -i --network mozia_default -v "$PWD/mozia-client.cnf:/etc/mozia-client.cnf:ro" \
-  mysql:8.4 mysql --defaults-extra-file=/etc/mozia-client.cnf --default-character-set=utf8mb4 \
+  mysql:8.4 mysql --defaults-extra-file=/etc/mozia-client.cnf --binary-mode --system-command=OFF \
+    --default-character-set=utf8mb4 \
     "--init-command=SET NAMES utf8mb4, SESSION sql_mode='ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'" \
     mozia < /path/to/mozia-backup-<timestamp>/database.dump
 docker compose exec app php artisan mozia:restore /backups/mozia-backup-<timestamp> --yes --database-restored-externally
@@ -370,6 +376,11 @@ docker compose exec app php artisan mozia:restore /backups/mozia-backup-<timesta
 - **Passwords** for this procedure must not contain `"` or `\`: an option file cannot hold
   them verbatim. `scripts/backup-restore.sh` and the qualification gate scripts refuse such
   passwords too.
+- **`--binary-mode --system-command=OFF` are required.** `--binary-mode` stops the `mysql`
+  client from running its own commands found in piped input, such as `\u` (switch database)
+  or `\!` (run a shell command); `--system-command=OFF` rejects `\!` as well. The client must
+  be MySQL 8.4.3 or newer, because older clients lack `--system-command`; the official
+  `mysql:8.4` image is newer.
 - **The restore's `--init-command` is required.** Its `SET NAMES utf8mb4` makes the session
   utf8mb4 even on a server that ignores the client's character-set handshake, and its
   `sql_mode` keeps `NO_BACKSLASH_ESCAPES` off whatever the server default. Together they make

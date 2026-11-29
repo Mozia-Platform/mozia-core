@@ -119,8 +119,10 @@ inside the image refuses on MySQL 8.4 and names two routes:
   - **UTC is required** for the dump client (`TZ=UTC` if it is not the official image):
     secondary checks refuse a completion time before the window or more than 5 minutes
     ahead of now (UTC), with a message to use `TZ=UTC`.
-  - Restore into an empty database with the official client, using
-    `--default-character-set=utf8mb4` and the `--init-command` that sets `NAMES utf8mb4` and
+  - Restore into an empty database with the official client (`mysql` 8.4.3 or newer),
+    using `--binary-mode --system-command=OFF`, so the client runs none of its own commands
+    (such as `\!`) found in the dump, `--default-character-set=utf8mb4`, and the
+    `--init-command` that sets `NAMES utf8mb4` and
     pins `sql_mode`, as Core's own restore does; this keeps a server that ignores the
     character-set handshake, or defaults to `NO_BACKSLASH_ESCAPES`, from reading the dump's
     strings differently from Core's inspection. The option file's password must not contain
@@ -153,6 +155,10 @@ Details: [BACKUP_RESTORE.md](BACKUP_RESTORE.md#mysql-and-mariadb-core-120-not-qu
   `SET` such as `SQL_MODE='NO_BACKSLASH_ESCAPES'` or another character set is refused. The accepted line forms come from the official clients' documented
   output and are confirmed by the first qualification runs; an unrecognised line is refused,
   never accepted. Core's own dump uses `--skip-add-drop-table` and never `--databases`.
+- **The restore client runs no client commands.** `mozia:restore` runs it with
+  `--binary-mode` plus `--system-command=OFF` (MySQL) or `--sandbox` (MariaDB), and refuses,
+  naming the option, a client that lacks one: MySQL needs `mysql` 8.4.3 or newer, MariaDB a
+  client from 10.11.8 or 11.4.2 or newer.
 - **Row counts are checked on restore.** The manifest records each table's row count, and
   `mozia:restore` refuses a restored database that does not hold them.
 - **`mozia:backup-verify`** refuses a truncated MySQL or MariaDB dump.
