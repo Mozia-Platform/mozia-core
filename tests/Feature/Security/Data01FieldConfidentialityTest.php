@@ -197,7 +197,7 @@ test('a legacy users entry restricts querying exactly as the typed key does', fu
         ->assertStatus(422);
 });
 
-test('a numeric field name yields no oracle, because it cannot be queried at all', function (): void {
+test('a numeric hidden field name is refused like any other, with one answer for every guess', function (): void {
     [$app, $collection, $appUser, $headers] = data01Fixture();
 
     Record::factory()->create([
@@ -209,17 +209,18 @@ test('a numeric field name yields no oracle, because it cannot be queried at all
         ]],
     ]);
 
-    // `json_decode` makes the object key `"100"` an int, and RecordQueryParser skips
-    // non-string field keys, so the condition never reaches SQL. The guard is therefore
-    // not what protects this field -- the parser is. What matters for DATA-01 is that
-    // the answer does not vary with the guessed value, so there is nothing to probe.
+    // `json_decode` makes the object key `"100"` an int. RecordQueryParser used to skip
+    // non-string field keys, so the condition vanished and nothing guarded it; since F1
+    // (70976bc) the key is read as the field name "100", like any other (R6). The
+    // hidden-field guard then refuses the query before any SQL runs, naming only the field
+    // the caller sent -- so a right and a wrong guess get the same 422, with no value in it.
     $hit = $this->getJson(data01Url($app, $collection).'?where='.urlencode('{"100":"NUMERIC-SECRET"}'), $headers)
-        ->assertOk();
+        ->assertStatus(422);
     $miss = $this->getJson(data01Url($app, $collection).'?where='.urlencode('{"100":"WRONG-GUESS"}'), $headers)
-        ->assertOk();
+        ->assertStatus(422);
 
-    expect($hit->json('meta.total'))->toBe($miss->json('meta.total'));
-    expect($hit->getContent())->not->toContain('NUMERIC-SECRET')
+    expect($hit->getContent())->toBe($miss->getContent())
+        ->and($hit->getContent())->not->toContain('NUMERIC-SECRET')
         ->and($miss->getContent())->not->toContain('NUMERIC-SECRET');
 });
 
