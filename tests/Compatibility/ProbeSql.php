@@ -2,6 +2,7 @@
 
 namespace Tests\Compatibility;
 
+use App\Support\Database\Dialect\HiddenFieldSubject;
 use App\Support\Database\Dialect\SqlFragment;
 use Illuminate\Database\Query\Builder;
 
@@ -9,9 +10,10 @@ use Illuminate\Database\Query\Builder;
  * The MySQL-family SQL the engine probes run, copied verbatim from the code (DB-15).
  *
  * A probe must test the SQL Core actually sends, not a paraphrase of it. These methods are
- * copies of the dialect methods at integration/stage2-01 `280cacc` (DB-8 as of `ddb601b`,
- * the rest unchanged since `f818e34`), one per source method, with only `$this`/`self`
- * calls redirected to this class. Each docblock names its source.
+ * copies of the dialect methods at integration/stage2-01 `341cf52` (DB-8 as of `ddb601b`,
+ * the rest unchanged since `f818e34`; nothing mirrored changed after `280cacc`), one per
+ * source method, with only `$this`/`self` calls redirected to this class. Each docblock
+ * names its source.
  *
  * The probe branch predates those classes, so the copy is what runs there. Where the real
  * class is present (the integration branch), Prb00MirrorTest compares each source method
@@ -21,10 +23,10 @@ use Illuminate\Database\Query\Builder;
  */
 final class ProbeSql
 {
-    public const SOURCE = '280cacc';
+    public const SOURCE = '341cf52';
 
     /**
-     * Source class => method => sha1 of its tokens at 280cacc, whitespace and comments
+     * Source class => method => sha1 of its tokens at 341cf52, whitespace and comments
      * excluded (methodHash()). Constants are compared by value in Prb00MirrorTest.
      */
     public const MIRRORED = [
@@ -46,6 +48,9 @@ final class ProbeSql
         'App\Support\Database\Dialect\MySql\MySqlFamilySearchSql' => [
             'visibleTermMatch' => '9f05274a9c3efc2206d0635d6670407c016be137',
             'fieldsMatch' => 'd03c615021ada1bc444881ac17f74f8f3231671e',
+            'hiddenEntries' => '101f95705cf70b102622e6948dd3a8752fd9f66c',
+            'poisoned' => '5884430dceb226eeae9cff07b6f7f3b7a00c94e1',
+            'carriesHiddenFields' => '3ef7139840c6107b95a9491fb39dc853255f97d7',
             'children' => 'cdf2baa0aab241f6b51f070a0c2c16d72dda9b4d',
             'merge' => '2f669de03ceb52372107c54b5302217cd76dae3e',
             'element' => '71aca539a4796518e76ab7157c6a01b2c746295f',
@@ -80,6 +85,9 @@ final class ProbeSql
 
     /** MySqlFamilyJsonSql::SORT_KEY_BYTES. */
     public const SORT_KEY_BYTES = 1024;
+
+    /** MySqlFamilySearchSql::MAP (protected; compared through reflection in PRB-00). */
+    public const SEARCH_MAP = '$."field_access"."hidden_fields"';
 
     /** MySqlFamilySearchSql::COLLATIONS. */
     public const COLLATIONS = [
@@ -201,17 +209,100 @@ final class ProbeSql
 
     // ---- MySqlFamilySearchSql (DB-7), PostgresSearchSql::likePattern ---------------------
 
+    /** MySqlFamilySearchSql::carriesHiddenFields(). */
+    public static function carriesHiddenFields(string $acl): SqlFragment
+    {
+        return new SqlFragment("(JSON_EXTRACT({$acl}, '".self::SEARCH_MAP."') IS NOT NULL)");
+    }
+
     /**
-     * MySqlFamilySearchSql::visibleTermMatch() for a caller from whom nothing is hidden
-     * ($subject === null): the open match of every top-level key's name and strings.
-     * $engine is 'mysql' or 'mariadb' (the constructor's engine closure).
+     * MySqlFamilySearchSql::visibleTermMatch(). $engine is 'mysql' or 'mariadb' (the
+     * constructor's engine closure, read by collation()).
      */
-    public static function visibleTermMatchOpen(string $data, string $term, string $engine): SqlFragment
+    public static function visibleTermMatch(string $data, string $acl, string $term, ?HiddenFieldSubject $subject, string $engine): SqlFragment
     {
         $pattern = self::likePattern($term);
         $open = self::fieldsMatch($data, null, $engine);
 
-        return new SqlFragment($open, [$pattern, $pattern]);
+        if ($subject === null) {
+            return new SqlFragment($open, [$pattern, $pattern]);
+        }
+
+        [$typed, $untyped] = self::hiddenEntries($acl, $subject);
+
+        $poisoned = self::poisoned($typed, $untyped);
+        $redacted = self::fieldsMatch($data, self::merge([$typed, $untyped]), $engine);
+
+        return new SqlFragment(
+            '(CASE WHEN '.self::carriesHiddenFields($acl)->sql." THEN (NOT {$poisoned} AND {$redacted}) ELSE {$open} END)",
+            [$pattern, $pattern, $pattern, $pattern],
+        );
+    }
+
+    /** visibleTermMatch() for a caller from whom nothing is hidden ($subject === null). */
+    public static function visibleTermMatchOpen(string $data, string $term, string $engine): SqlFragment
+    {
+        return self::visibleTermMatch($data, '', $term, null, $engine);
+    }
+
+    /** MySqlFamilySearchSql::poisoned(). */
+    public static function poisoned(string $typed, string $untyped): string
+    {
+        $t = self::element($typed, 'hidden_typed');
+        $u = self::element($untyped, 'hidden_untyped');
+
+        return "(EXISTS (SELECT 1 FROM JSON_TABLE({$typed}, '\$[*]' COLUMNS (i FOR ORDINALITY)) AS hidden_typed"
+            ." WHERE JSON_TYPE({$t}) IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL') AND NOT ".self::nameableInteger($t).')'
+            ." OR EXISTS (SELECT 1 FROM JSON_TABLE({$untyped}, '\$[*]' COLUMNS (i FOR ORDINALITY)) AS hidden_untyped"
+            .' WHERE NOT '.self::nameable($u).'))';
+    }
+
+    /**
+     * MySqlFamilySearchSql::hiddenEntries(): [typed, untyped], each a JSON array.
+     *
+     * @return array{0: string, 1: string}
+     */
+    public static function hiddenEntries(string $acl, HiddenFieldSubject $subject): array
+    {
+        if ($subject->kind === HiddenFieldSubject::PUBLIC_KEY) {
+            // Level 3 under the map, over objects (.*) and lists ([*]) at every level:
+            // everyRestrictedFieldIn()'s three foreach loops.
+            $paths = [];
+
+            foreach (['.*', '[*]'] as $a) {
+                foreach (['.*', '[*]'] as $b) {
+                    foreach (['.*', '[*]'] as $c) {
+                        $paths[] = "'".self::SEARCH_MAP.$a.$b.$c."'";
+                    }
+                }
+            }
+
+            return ["COALESCE(JSON_EXTRACT({$acl}, ".implode(', ', $paths)."), '[]')", "'[]'"];
+        }
+
+        $typedKey = $subject->kind === HiddenFieldSubject::APP_USER ? 'app_users' : 'dashboard_users';
+        $id = (int) $subject->id;
+        $typed = [];
+
+        foreach ([$typedKey, 'users'] as $space) {
+            // $map[$space]["<id>"]: an object key, or element <id> of a list.
+            $typed[] = self::children("JSON_EXTRACT({$acl}, '".self::SEARCH_MAP.".\"{$space}\".\"{$id}\"')");
+            $typed[] = self::children("JSON_EXTRACT({$acl}, '".self::SEARCH_MAP.".\"{$space}\"[{$id}]')");
+        }
+
+        if ($subject->kind !== HiddenFieldSubject::DASHBOARD_USER || $subject->roleSlug === null) {
+            return [self::merge($typed), "'[]'"];
+        }
+
+        $slug = $subject->roleSlug;
+        $quoted = 'JSON_QUOTE(CONVERT(X\''.bin2hex($slug).'\' USING utf8mb4))';
+        $roles = [self::children("JSON_EXTRACT({$acl}, CONCAT('".self::SEARCH_MAP.".\"roles\".', {$quoted}))")];
+
+        if (preg_match('/^[1-9][0-9]{0,8}$/', $slug) === 1) {
+            $roles[] = self::children("JSON_EXTRACT({$acl}, '".self::SEARCH_MAP.".\"roles\"[{$slug}]')");
+        }
+
+        return [self::merge($typed), self::merge($roles)];
     }
 
     /** MySqlFamilySearchSql::fieldsMatch(), with collation() inlined from $engine. */
