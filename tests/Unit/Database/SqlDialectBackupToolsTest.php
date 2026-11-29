@@ -530,14 +530,14 @@ test('mariadb-dump 10.11 / 11.4 output, with one tuple per line after VALUES, is
 
 test('the image\'s mariadb-dump 11.8 autocommit save and restore SETs are accepted, exactly (F2 rc2)', function (): void {
     $dir = btDir();
-    $inspection = MySqlDumpInspection::of(btLines($dir, "SET @OLD_AUTOCOMMIT=@@AUTOCOMMIT, @@AUTOCOMMIT=0;\nINSERT INTO `apps` VALUES\n(1,'a'),\n(2,'b');\nSET AUTOCOMMIT=@OLD_AUTOCOMMIT;\nSET @@AUTOCOMMIT=@OLD_AUTOCOMMIT;\nset autocommit=0;\ncommit;\n"));
+    $inspection = MySqlDumpInspection::of(btLines($dir, "SET @OLD_AUTOCOMMIT=@@AUTOCOMMIT, @@AUTOCOMMIT=0;\nINSERT INTO `apps` VALUES\n(1,'a'),\n(2,'b');\nCOMMIT;\nSET AUTOCOMMIT=@OLD_AUTOCOMMIT;\nSET @@AUTOCOMMIT=@OLD_AUTOCOMMIT;\nset autocommit=0;\ncommit;\n"));
 
     expect($inspection->unexpected)->toBeNull()
         ->and($inspection->unexpectedLines)->toBe([])
         ->and($inspection->rows)->toBe(['apps' => 2]);
 });
 
-test('any other plain SET refuses the dump', function (string $set): void {
+test('any other plain SET or COMMIT refuses the dump', function (string $set): void {
     $inspection = MySqlDumpInspection::of(btLines(btDir(), $set."\n"));
 
     expect($inspection->unexpected)->toBe(mb_strimwidth($set, 0, 80, '...'));
@@ -548,6 +548,9 @@ test('any other plain SET refuses the dump', function (string $set): void {
     'autocommit from a user variable of another name' => ['SET AUTOCOMMIT=@x;'],
     'a statement after the restore SET' => ['SET AUTOCOMMIT=@OLD_AUTOCOMMIT;DROP DATABASE mozia_prod;'],
     'a global setting' => ['SET GLOBAL AUTOCOMMIT=@OLD_AUTOCOMMIT;'],
+    'COMMIT in mixed case (only commit; and COMMIT; exactly)' => ['Commit;'],
+    'COMMIT with a statement after it' => ['COMMIT;DROP DATABASE mozia_prod;'],
+    'COMMIT WORK' => ['COMMIT WORK;'],
 ]);
 
 test('every distinct unknown line is listed, up to ten, the first one first', function (): void {
