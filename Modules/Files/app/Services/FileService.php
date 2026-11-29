@@ -7,6 +7,8 @@ use App\Contracts\QuotaUsageTrackerInterface;
 use App\Events\FileDeleted;
 use App\Events\FileUploaded;
 use App\Exceptions\QuotaExceededException;
+use App\Support\Database\Dialect\DialectResolver;
+use App\Support\Database\Dialect\UnsupportedEngineException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -45,17 +47,42 @@ class FileService
     }
 
     /**
+     * The app's files one app user may read, as File::canAppUserRead() decides it, in SQL:
+     * the uploader, `read.public` the JSON boolean, or a JSON integer equal to the id among
+     * the values of `read.users` or `read.app_users`.
+     *
+     * The clauses are the record ACL's own (RecordAclSql), on every engine. Up to 1.2 the
+     * query builder's `acl->read->public = true` compared the text `true` with 1 on MariaDB
+     * and left public files out, `read.app_users` was not consulted, and the JSON
+     * containment test also matched `5.0`, which the model refuses.
+     *
      * @return array{items: \Illuminate\Database\Eloquent\Collection, total: int}
      */
     public function listForAppUser(App $app, int $appUserId, int $limit = 20, int $skip = 0): array
     {
-        $query = File::query()
-            ->where('app_id', $app->id)
-            ->where(function ($query) use ($appUserId): void {
-                $query->where('app_user_id', $appUserId)
-                    ->orWhere('acl->read->public', true)
-                    ->orWhereJsonContains('acl->read->users', $appUserId);
-            });
+        $query = File::query()->where('app_id', $app->id);
+
+        $dialect = app(DialectResolver::class)->for($query->getConnection());
+
+        if (! $dialect->capabilities()->sqlRecordAcl) {
+            throw UnsupportedEngineException::for($dialect->engine(), 'The file read ACL');
+        }
+
+        $sql = $dialect->recordAcl();
+        $acl = $sql->aclColumn($query->getQuery()->getGrammar()->wrap($query->qualifyColumn('acl')));
+        $grants = [
+            $sql->publicRead($acl),
+            $sql->principalIdGrant($acl, 'users', $appUserId),
+            $sql->principalIdGrant($acl, 'app_users', $appUserId),
+        ];
+
+        $query->where(function ($query) use ($appUserId, $grants): void {
+            $query->where('app_user_id', $appUserId);
+
+            foreach ($grants as $grant) {
+                $query->orWhereRaw($grant->sql, $grant->bindings);
+            }
+        });
 
         $total = $query->count();
         $items = (clone $query)

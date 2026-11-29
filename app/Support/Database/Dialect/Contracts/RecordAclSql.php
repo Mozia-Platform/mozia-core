@@ -30,4 +30,11 @@ interface RecordAclSql
      * a list or an object. JSON true, numbers and nested values never match.
      */
     public function roleGrant(string $acl, string $slug): SqlFragment;
+
+    /**
+     * $column (qualified, wrapped) as the ACL operand the clauses above expect, for an ACL
+     * column other than records.acl: files.acl is `json` on PostgreSQL, where the clauses
+     * need jsonb. records.acl is passed to the clauses as it is.
+     */
+    public function aclColumn(string $column): string;
 }

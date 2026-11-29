@@ -71,6 +71,12 @@ class PostgresRecordAclSql implements RecordAclSql
         );
     }
 
+    /** A `json` column read as jsonb; for a jsonb column the cast changes nothing. */
+    public function aclColumn(string $column): string
+    {
+        return "({$column})::jsonb";
+    }
+
     /** The key is spliced into the SQL, so only the known id keys are accepted. */
     protected function idKey(string $key): string
     {
