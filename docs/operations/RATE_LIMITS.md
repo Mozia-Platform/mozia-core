@@ -134,6 +134,38 @@ only when the same key is read again, so a flood from many addresses leaves rows
 the cache table until something reads that key. Use Redis for the cache on any
 internet-facing installation.
 
+## Analytics export
+
+Since 1.1.2 the analytics plugin's export, `GET /api/apps/{app}/analytics/export`, runs the
+SDK stack above: the address budget, authentication, then the caller's per-principal
+budget and the app ceiling, which it shares with every other SDK route of the app. It
+answers `429 RATE_LIMIT` with `Retry-After` and the `X-RateLimit-*` headers like the
+records routes. Limits and defaults are unchanged. Up to 1.1.1 the export had no rate
+limit.
+
+## Dashboard password routes
+
+Laravel Fortify registers three Dashboard routes without a throttle. Since 1.1.2 Core
+attaches one to each, by route name, with the value the Dashboard's own password change
+(`PUT settings/password`) already uses:
+
+| Route | Limit | Bucket |
+|---|---|---|
+| `POST /forgot-password` (`password.email`) | 6 per minute | client address |
+| `POST /reset-password` (`password.update`) | 6 per minute | client address |
+| `POST /user/confirm-password` (`password.confirm.store`) | 6 per minute | the signed-in Dashboard user |
+
+Each route has its own bucket, so using up one leaves the others open. Operators behind one
+NAT share the address budget for forgot and reset password. A JSON request over the limit
+gets the `RATE_LIMIT` body above; a browser form post gets the framework's 429 page. The
+limits are fixed: there is no setting for them. If you cache routes, rebuild the cache
+(`php artisan route:cache`) after upgrading, or the cached routes keep running without
+these limits. `POST /forgot-password` still answers differently for an address with no
+operator account; the limit bounds how fast that can be probed.
+
+Routes that still have no SDK rate limit are listed in
+[FEATURE_AVAILABILITY.md](FEATURE_AVAILABILITY.md#routes-without-an-sdk-rate-limit).
+
 ## What this does not cover
 
 These are application-level fairness limits. They do not absorb a volumetric flood. Every

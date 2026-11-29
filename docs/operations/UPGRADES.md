@@ -66,6 +66,72 @@ partition; existing collections stay in `records_default` and keep working, and
 `mozia:deployment-check` reports them as `WARN` (see [PARTITIONS.md](PARTITIONS.md)). No
 partition maintenance is needed for an upgrade.
 
+## Upgrading to 1.1.2
+
+From 1.1.1, 1.1.2 adds **no migrations**, changes no dependencies and adds no settings.
+Follow the procedure above; `migrate` reports nothing to run. What changes is behaviour
+(full list: [RELEASE_NOTES_1.1.2.md](RELEASE_NOTES_1.1.2.md)).
+
+- **From 1.1.0 or earlier:** follow [Upgrading to 1.1.1](#upgrading-to-111) too. The
+  [legacy ACL audit](#legacy-acl-audit-required-before-upgrading) stays mandatory for any
+  installation that has run 1.1.0 or earlier. An installation whose audit was run and
+  recorded on the way to 1.1.1 does not run it again, unless a backup taken before
+  remediation has been restored since.
+- **No cache action.** Do not run `php artisan cache:clear` for this upgrade. If you cache
+  configuration or routes, run `php artisan config:cache` and `php artisan route:cache`
+  again after deploying, as for any code change: the rate limits of the search route and
+  the analytics export, and the Dashboard password-route throttles, are attached to
+  routes, and a route cache built from 1.1.1 does not have them.
+- **Review relation delete rules before upgrading** (below). Many apps have them, and
+  deletes that succeeded on 1.1.1 can now answer `409`.
+- **Analytics export needs `analytics.read`.** Members of a custom role without the
+  `analytics.read` permission can no longer export; grant it to the roles that need the
+  export. App-user sessions are refused. The owner and the system roles keep access.
+- **Keys read what they read in 1.1.1.** A non-master key still reads only records with no
+  `read` grant, so a backend that reads records created by app users still needs the
+  master key ([APP_KEYS.md](../APP_KEYS.md)).
+
+### Relation delete rules (`on_delete`)
+
+**Most apps are affected.** Up to 1.1.1 a relation field could store `on_delete`
+(`restrict`, `nullify` or `cascade`), nothing enforced it, and the Dashboard saved
+`restrict` on every relation it created. In 1.1.2 **every stored rule is enforced as
+restrict**, whatever its value: deleting a record that a live record still references
+through a ruled field answers `409 RELATION_DELETE_RESTRICTED`, and deleting a collection is
+refused the same way while live records of another collection reference its live records.
+`nullify` and `cascade` are never performed: nothing is cleared or deleted for you. The
+`409` message names no collection, field or record, so find the rule in your schemas. The
+upgrade itself rewrites nothing.
+
+1. **Find the rules.** `GET /api/apps/{app}/collections` (or `…/collections/{id}`) returns
+   each relation field with its stored `on_delete`. The Dashboard collection page lists
+   them under "Legacy delete rules".
+2. **Decide per rule** with the app's owner whether deleting a referenced record should be
+   refused. Clients that delete a parent before its children now get `409` until they
+   change the order, clear the references, or the rule is removed.
+3. **To keep a rule,** do nothing. A schema read back from the API and saved unchanged
+   keeps it. While the rule is present you cannot change its value, point the field at
+   another collection, rename the field or change its type (`422`); remove the rule first.
+   New rules cannot be added.
+4. **To remove a rule,** save the collection schema with that field's `on_delete` set to
+   `null` or left out (`PUT /api/apps/{app}/collections/{id}`), or choose **Remove rule** in
+   the Dashboard schema editor and save. Removing a rule removes the protection: later
+   deletes leave the referencing ids in place, as for every relation without a rule.
+5. **To delete one protected record,** update or delete the live records that reference it
+   first, or remove the rule.
+
+Soft-deleted referencing records and a record's references to itself do not block a
+delete. Relations to `app_users` are not enforced. Renaming the target collection detaches
+the rules that name it; a schema rollback (`…/migrations/rollback`) can restore a rule from
+history, and it is then enforced.
+
+**Performance.** A delete of a record that a rule targets locks that record and checks the
+referencing collection's live records; the check cannot use an index, so deleting an
+unreferenced target reads the whole referencing collection. A collection delete locks
+every live record of the collection before it checks the referencing collections. A write that sets a ruled field locks the target
+records it names until it commits. On large referencing collections, remove the rules you
+do not need.
+
 ## Upgrading to 1.1.1
 
 From 1.1.0, 1.1.1 adds **no migrations** and changes no dependencies. Follow the procedure
@@ -99,7 +165,8 @@ After deploying:
   `php artisan queue:restart`. Realtime jobs queued by 1.1.0 still deliver; they are
   de-duplicated by content instead of by event id.
 - **Re-run the legacy ACL audit** if any app was written to between the audit and the
-  upgrade. Nothing is changed automatically.
+  upgrade, and after restoring any backup taken before remediation. Nothing is changed
+  automatically.
 
 ### Legacy ACL audit (required before upgrading)
 
@@ -109,9 +176,26 @@ After deploying:
 - has an ACL that names **no reader**: no ACL, JSON `null`, `{}`, or no `read` key (for example
   `write` or `field_access` only), or `read: null`.
 
-Core 1.1.0 and 1.1.1 both treat such a record as readable by every app user of the
-collection. Records written by keys or the dashboard without a `read` grant are public by
-design and are not part of this audit.
+Core 1.1.0, 1.1.1 and 1.1.2 treat such a record as public by omission. It is readable by:
+- every app user the collection lets read (`app_user_permissions.read`);
+- every non-master secret key of the app (`rest_api_key` and the `admin`, `read` and
+  `write` API keys), which read exactly the records that carry no `read` grant;
+- where the collection grants public-key read (`public_key_permissions.read`), anyone
+  holding the app's public client key, without signing in.
+
+Records written by keys or the dashboard without a `read` grant are public by design and
+are not part of this audit.
+
+**Limits of the audit:**
+- **PostgreSQL only.** The queries use PostgreSQL's `jsonb` functions. PostgreSQL 16 is
+  the only supported engine; there is no audit query for any other engine.
+- **Deleted creators drop out.** `records.created_by` is `ON DELETE SET NULL`. If an app
+  user row was deleted directly in SQL (there is no API for it), their records now have
+  `created_by` null. They fall outside the `created_by IS NOT NULL` criterion but stay
+  public by omission. To review them too, run the count without that condition and decide
+  with the owner which rows were meant to be public.
+- **Restores bring rows back.** Restoring a backup taken before remediation
+  (`mozia:restore`) restores the old ACLs. Re-run the audit after any restore.
 
 **1. Count (read-only)** on PostgreSQL, per app and collection:
 
@@ -167,7 +251,9 @@ collection list.
    FROM records r
    JOIN acl_audit_backup_111 b ON b.id = r.id AND b.collection_id = r.collection_id;
    ```
-3. **Apply**, in one transaction:
+3. **Apply**, in one transaction: run `BEGIN;`, then the statement below, check that the
+   number of rows it reports updated matches the dry run, then `COMMIT;` (or `ROLLBACK;` if
+   it does not):
    ```sql
    UPDATE records r
    SET acl = jsonb_set(CASE WHEN jsonb_typeof(r.acl) = 'object' THEN r.acl ELSE '{}'::jsonb END,
@@ -179,8 +265,17 @@ collection list.
    **Idempotent:** a row that already has a `read` grant is never changed, so running it again
    changes nothing. `write` and `field_access` are kept.
 4. **After applying:**
-   - Run `php artisan cache:clear`, so cached query results do not serve the old ACL. This
-     also resets rate-limit counters.
+   - **No cache action is needed.** Record reads by app users, public keys, non-master
+     secret keys and dashboard members without full access are never served from the
+     query cache: their results depend on the ACL, so Core computes them on every request.
+     Only results for callers that read every record whatever the ACL (the master key, the
+     app owner, a super admin) are cached, for at most 60 seconds, and only on a cache
+     store that supports tags. For those callers a listing can show
+     the previous `acl` value for up to a minute; which records they see does not change.
+   - **Do not run `php artisan cache:clear` for this.** The cache also holds the realtime
+     subscription registry, realtime delivery claims and rate-limit counters. Clearing it
+     drops live subscriptions, can let an in-flight realtime event be sent twice, and
+     resets every rate-limit bucket.
    - Direct SQL bypasses record versions and realtime events. Clients see the change on
      their next query.
 5. **Roll back** if needed:
@@ -189,7 +284,8 @@ collection list.
    FROM acl_audit_backup_111 b
    WHERE b.id = r.id AND b.collection_id = r.collection_id;
    ```
-   Keep `acl_audit_backup_111` until the owner signs off, then drop it.
+   Keep `acl_audit_backup_111` until the owner has verified the result and signed off, then
+   drop it with `DROP TABLE acl_audit_backup_111;`.
 
 Rolling back to 1.1.0 needs no database step: no schema changed. Let the realtime queue
 drain first, since its jobs were queued by 1.1.1 code. Rate-limit buckets and realtime

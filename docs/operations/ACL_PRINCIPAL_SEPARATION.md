@@ -38,6 +38,9 @@ Each ACL side now names a principal by the key for its own id space:
 | `dashboard_users` | `users.id` | explicit; dashboard-scoped grants |
 | `users` | — | **legacy and ambiguous: grants nobody** |
 
+`roles` names **dashboard** roles. App users have no roles or groups, so a `roles` entry, in
+`read`, `write` or `field_access`, never grants or restricts an app user.
+
 The same three keys appear inside `field_access.hidden_fields` and
 `field_access.readonly_fields`, but the legacy key behaves **differently** there — see
 *Grants and restrictions fail closed in opposite directions* below.
@@ -324,8 +327,8 @@ with no `read` grant (or none at all) and keep the public-to-app-users meaning.
 **Keys do not read `read.public: true`.** "Public" in this section means public to app
 users. A public key, and a server key other than the master key, reads a record only when
 it carries **no** `read` grant at all (`RecordAuthorizationService::canKeyRead()`); an
-explicit `read.public: true` is a grant, so keys get 404 for it (SEC-ACL-06). Two
-consequences of F4:
+explicit `read.public: true` is a grant, so keys get 404 for it (SEC-ACL-06). This is
+unchanged in 1.1.2 ([APP_KEYS.md](../APP_KEYS.md)). Two consequences of F4:
 
 - A public key on a public-read collection loses access to records an app user creates
   with no reader (`write` only, `field_access` only, `read: null`). Those rows are now
