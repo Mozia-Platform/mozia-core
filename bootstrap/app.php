@@ -2,6 +2,7 @@
 
 use App\Exceptions\CloudCode\CloudCodeDisabledException;
 use App\Exceptions\Push\PushUnavailableException;
+use App\Exceptions\RelationDeleteRestrictedException;
 use App\Http\Middleware\AddRequestId;
 use App\Http\Middleware\AuthenticateAppUser;
 use App\Http\Middleware\AuthenticateWithMoziaKey;
@@ -154,6 +155,20 @@ return Application::configure(basePath: dirname(__DIR__))
                     'message' => PushUnavailableException::MESSAGE,
                     'code' => PushUnavailableException::ERROR_CODE,
                 ], 501);
+            }
+        });
+
+        // A2 (1.1.2): a delete refused by a relation on_delete rule stored before 1.1.2, which
+        // is enforced as restrict. The message is generic: no collection, field or referencing
+        // record. An expected refusal, not an error to report.
+        $exceptions->dontReport(RelationDeleteRestrictedException::class);
+        $exceptions->render(function (RelationDeleteRestrictedException $e, Request $request) {
+            if ($request->expectsJson() || $request->is('api/*')) {
+                return response()->json([
+                    'success' => false,
+                    'message' => $e->getMessage(),
+                    'code' => RelationDeleteRestrictedException::ERROR_CODE,
+                ], RelationDeleteRestrictedException::STATUS);
             }
         });
 

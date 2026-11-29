@@ -9,6 +9,13 @@ use Modules\Collections\app\Models\Collection;
 class CollectionSchemaValidator
 {
     /**
+     * Refusal for a new or changed non-null `on_delete` (A2). Core has no cascade or nullify
+     * engine, so no rule may be added; a rule stored before 1.1.2 may be kept exactly as
+     * it is (it is enforced as restrict, LegacyRelationDeleteRules) or removed.
+     */
+    public const ON_DELETE_UNSUPPORTED_MESSAGE = 'on_delete cannot be added or changed in this version. A delete rule stored before 1.1.2 may be sent back unchanged on the same relation field (same name and target collection), where it is enforced as restrict, or removed by sending on_delete null or leaving it out.';
+
+    /**
      * @param  array<string, mixed>|null  $schema
      *
      * @throws ValidationException
@@ -21,6 +28,7 @@ class CollectionSchemaValidator
 
         $errors = [];
         $names = [];
+        $storedRules = app(LegacyRelationDeleteRules::class)->ruleFields($currentCollection);
 
         foreach ($schema['fields'] as $index => $field) {
             if (! is_array($field)) {
@@ -44,13 +52,21 @@ class CollectionSchemaValidator
                 $errors["schema.fields.{$index}.type"][] = "The {$type} field type is not supported.";
             }
 
+            // 1.1.2 (A2): restrict, nullify and cascade were accepted and stored but never
+            // enforced. A new or changed value is refused on every field, not only
+            // relations. A rule this collection already stores may be resent unchanged on
+            // the same relation (same name, same target) -- so a schema read back from the
+            // API saves as it is -- and is enforced as restrict; null or absent removes it.
+            if (($field['on_delete'] ?? null) !== null && ! $this->keepsStoredRule($field, $name, $type, $storedRules)) {
+                $errors["schema.fields.{$index}.on_delete"][] = self::ON_DELETE_UNSUPPORTED_MESSAGE;
+            }
+
             if ($type !== 'relation') {
                 continue;
             }
 
             $targetCollection = trim((string) ($field['target_collection'] ?? ''));
             $mode = (string) ($field['mode'] ?? '');
-            $onDelete = $field['on_delete'] ?? null;
 
             if ($targetCollection === '') {
                 $errors["schema.fields.{$index}.target_collection"][] = 'Relation fields require a target collection.';
@@ -74,15 +90,30 @@ class CollectionSchemaValidator
             if (! in_array($mode, ['one', 'many'], true)) {
                 $errors["schema.fields.{$index}.mode"][] = 'Relation mode must be one or many.';
             }
-
-            if ($onDelete !== null && ! in_array((string) $onDelete, ['restrict', 'nullify', 'cascade'], true)) {
-                $errors["schema.fields.{$index}.on_delete"][] = 'Delete behavior must be restrict, nullify, or cascade.';
-            }
         }
 
         if (! empty($errors)) {
             throw ValidationException::withMessages($errors);
         }
+    }
+
+    /**
+     * Whether a field's non-null `on_delete` is the rule the collection already stores
+     * for the same relation: same name, still a relation, same target, same value.
+     *
+     * @param  array<string, mixed>  $field
+     * @param  array<string, array{target: string, mode: string, rule: string}>  $storedRules
+     */
+    protected function keepsStoredRule(array $field, string $name, string $type, array $storedRules): bool
+    {
+        $stored = $storedRules[$name] ?? null;
+        $target = $field['target_collection'] ?? null;
+
+        return $stored !== null
+            && $type === 'relation'
+            && is_string($target)
+            && trim($target) === $stored['target']
+            && $field['on_delete'] === $stored['rule'];
     }
 
     /**

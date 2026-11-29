@@ -16,6 +16,7 @@ use App\Support\AppContext;
 use App\Support\PrincipalDTO;
 use App\Support\Query\QueryDTO;
 use App\Support\Query\RecordReadScope;
+use App\Support\Schema\LegacyRelationDeleteRules;
 use App\Support\Schema\RecordRelationResolver;
 use App\Support\Schema\RecordSchemaValidator;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
@@ -36,6 +37,7 @@ class RecordService
         protected HookExecutor $hookExecutor,
         protected QuotaUsageTrackerInterface $usageTracker,
         protected QuotaServiceInterface $quotaService,
+        protected LegacyRelationDeleteRules $legacyDeleteRules,
     ) {}
 
     /**
@@ -227,6 +229,14 @@ class RecordService
                 );
             }
 
+            // A2: a relation field with a delete rule stored before 1.1.2 is protected as
+            // restrict. Lock its targets FOR SHARE and re-check them, so a reference
+            // cannot be added to a record whose delete has already checked for references.
+            $this->lockLegacyRuleTargets(
+                $collection, $input['data'], null,
+                fn () => $this->schemaValidator->validateForCreate($input['data'], $collection),
+            );
+
             $data = $this->hookExecutor->execute(
                 $app, $collection, CloudHook::EVENT_BEFORE_SAVE, $input['data'], $context,
             );
@@ -275,6 +285,8 @@ class RecordService
             'updated_at' => $record->updated_at?->toISOString(),
         ];
         $updateData = [];
+        $writtenData = [];
+        $effectiveCollection = null;
 
         if (isset($input['data'])) {
             $effectiveCollection = $collection ?? $record->collection;
@@ -300,6 +312,7 @@ class RecordService
 
             // Merge with existing data
             $updateData['data'] = array_merge($record->data ?? [], $newData);
+            $writtenData = $newData;
         }
 
         if (array_key_exists('acl', $input)) {
@@ -339,11 +352,19 @@ class RecordService
             $this->assertNoActiveHooks($hookApp, $hookCollection, $saveEvents);
         }
 
-        $record = DB::transaction(function () use ($record, $updateData, $hookApp, $hookCollection, $saveEvents): Record {
+        $record = DB::transaction(function () use ($record, $input, $updateData, $writtenData, $effectiveCollection, $hookApp, $hookCollection, $saveEvents): Record {
             // Re-checked inside the transaction, before the write, so a hook activated after the
             // pre-flight check neither persists a row nor leaves the caller's model mutated.
             if ($hookApp && $hookCollection) {
                 $this->assertNoActiveHooks($hookApp, $hookCollection, $saveEvents);
+            }
+
+            // A2: as on create, for the relation fields this update writes.
+            if ($effectiveCollection && $writtenData !== []) {
+                $this->lockLegacyRuleTargets(
+                    $effectiveCollection, $writtenData, $record,
+                    fn () => $this->schemaValidator->validateForUpdate($input['data'], $effectiveCollection),
+                );
             }
 
             return $this->repository->update($record, $updateData);
@@ -372,6 +393,13 @@ class RecordService
         }
 
         $result = DB::transaction(function () use ($record, $app, $collection, $context): bool {
+            // A2: a relation `on_delete` rule stored before 1.1.2 that targets this
+            // collection is enforced as restrict: the record is locked and, while a live
+            // record still references it through such a field, the delete is refused (409).
+            if ($collection) {
+                $this->legacyDeleteRules->guardRecordDelete($record, $collection);
+            }
+
             if ($app && $collection) {
                 $this->hookExecutor->execute(
                     $app, $collection, CloudHook::EVENT_BEFORE_DELETE, $record->data ?? [], $context,
@@ -394,6 +422,30 @@ class RecordService
         }
 
         return $result;
+    }
+
+    /**
+     * Lock the targets of relation fields that carry a stored delete rule (A2) and refuse
+     * the write if one has gone since validation. The refusal is the validator's own,
+     * re-run now that the target is gone, so it is exactly what a request naming a missing
+     * target gets -- for an app user, exactly what an unreadable target gets too (F6).
+     *
+     * @param  array<string, mixed>  $data
+     * @param  callable(): void  $revalidate
+     *
+     * @throws ValidationException
+     */
+    protected function lockLegacyRuleTargets(Collection $collection, array $data, ?Record $writing, callable $revalidate): void
+    {
+        $vanished = $this->legacyDeleteRules->lockWriteTargets($collection, $data, $writing);
+
+        if ($vanished === []) {
+            return;
+        }
+
+        $revalidate();
+
+        throw LegacyRelationDeleteRules::missingTargets($vanished);
     }
 
     /**
