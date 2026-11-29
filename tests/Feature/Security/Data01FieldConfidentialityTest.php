@@ -219,7 +219,13 @@ test('a numeric hidden field name is refused like any other, with one answer for
     $miss = $this->getJson(data01Url($app, $collection).'?where='.urlencode('{"100":"WRONG-GUESS"}'), $headers)
         ->assertStatus(422);
 
-    expect($hit->getContent())->toBe($miss->getContent())
+    // Compared field by field, not as raw bodies: with APP_DEBUG on (as in testing) each
+    // 422 also carries a stack trace whose line numbers differ between the two calls.
+    foreach (['success', 'code', 'message', 'errors'] as $key) {
+        expect($hit->json($key))->toBe($miss->json($key), "the {$key} of a right and a wrong guess");
+    }
+
+    expect($hit->json('message'))->toBeString()->not->toBe('')
         ->and($hit->getContent())->not->toContain('NUMERIC-SECRET')
         ->and($miss->getContent())->not->toContain('NUMERIC-SECRET');
 });
