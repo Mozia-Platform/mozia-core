@@ -445,6 +445,45 @@ test('any value the relation resolver reads as the target id protects it', funct
         ->assertJsonPath('code', 'RELATION_DELETE_RESTRICTED');
 })->with(['zero-padded string', 'decimal string', 'exponent string', 'fractional number']);
 
+test('a stored object keyed exactly "0".."n-1" protects the targets it lists, in either order (PGC-11)', function (string $order) {
+    [$app, $owner, $customers] = odlApp();
+    $orders = odlLegacy($app, 'restrict', 'many');
+    $customer = odlRecord($app, $customers);
+    $other = odlRecord($app, $customers);
+    $json = $order === 'in order'
+        ? sprintf('{"0": %d, "1": %d}', $other->id, $customer->id)
+        : sprintf('{"1": %d, "0": %d}', $customer->id, $other->id);
+
+    // Written as a row stored before 1.2.0 may be: past the API, as raw JSON.
+    DB::table('records')->insert([
+        'app_id' => $app->id,
+        'collection_id' => $orders->id,
+        'data' => '{"title": "legacy", "customer": '.$json.'}',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    $this->actingAs($owner, 'sanctum')
+        ->deleteJson(odlRecordUrl($app, $customers, $customer))
+        ->assertStatus(409)
+        ->assertJsonPath('code', 'RELATION_DELETE_RESTRICTED');
+
+    expect(Record::query()->find($customer->id))->not->toBeNull();
+})->with(['in order', 'out of order']);
+
+test('a string padded with a Unicode space names no target, and checking it is no 500 (PGC-12)', function (string $space) {
+    [$app, $owner, $customers] = odlApp();
+    $orders = odlLegacy($app, 'restrict');
+    $customer = odlRecord($app, $customers);
+    odlRecord($app, $orders, ['title' => 'spaced', 'customer' => $space.$customer->id]);
+
+    $this->actingAs($owner, 'sanctum')
+        ->deleteJson(odlRecordUrl($app, $customers, $customer))
+        ->assertOk();
+
+    expect(Record::query()->find($customer->id))->toBeNull();
+})->with(["\u{2003}", "\u{00A0}", "\u{3000}"]);
+
 test('an unreferenced target is deleted as before, and values that name no target do not count', function () {
     [$app, $owner, $customers] = odlApp();
     $orders = odlLegacy($app, 'restrict', 'many');

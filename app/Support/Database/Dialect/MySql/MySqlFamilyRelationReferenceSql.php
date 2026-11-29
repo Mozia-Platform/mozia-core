@@ -10,10 +10,14 @@ use App\Support\Schema\LegacyRelationDeleteRules;
  * The A2 reference check on MySQL 8.4 and MariaDB 10.11 / 11.4 (DB-8, inventory A1/5.3).
  *
  * The field's value v = JSON_EXTRACT(data, '$."field"') names an id through:
- * - v itself, when it is a scalar; or
+ * - v itself, when it is a scalar;
  * - each element of v, when it is an array, read through JSON_TABLE's ordinality and
  *   extracted again, so every element keeps its JSON type on both engines (MariaDB's
- *   JSON_TABLE columns would otherwise turn "5" and 5 into the same text).
+ *   JSON_TABLE columns would otherwise turn "5" and 5 into the same text);
+ * - each value of v, when it is an object whose keys are exactly "0".."n-1" in any order
+ *   (PGC-11): the list such an object represents. Its keys are not read as text: v has
+ *   n keys, and "0".."n-1" are all present, so they are all its keys. Any other object
+ *   names nothing.
  *
  * An element e names n(e):
  * - a JSON number: TRUNCATE(CAST(JSON_UNQUOTE(e) AS DECIMAL(65,30)), 0);
@@ -21,13 +25,12 @@ use App\Support\Schema\LegacyRelationDeleteRules;
  * - anything else (object, array, boolean, null, other strings): NULL.
  * DECIMAL(65,30) holds 35 integer digits, so every record id compares exactly; a larger
  * value (`1e9999`) saturates and names no record, as PHP's (int) cast names none either.
- *
- * The pattern is NUMERIC_STRING_PATTERN with `\s` spelled as PHP's is_numeric() whitespace,
- * `[ \t\n\r\x0B\f]`: MySQL's ICU and MariaDB's PCRE2 would read `\s` as Unicode whitespace,
- * which the cast does not accept.
+ * The pattern spells whitespace as PHP's is_numeric() does (PGC-12): MySQL's ICU and
+ * MariaDB's PCRE2 would read `\s` as Unicode whitespace, which the cast does not accept.
  *
  * The field name goes in as a bound JSON path with the member quoted, so a name with dots,
- * spaces, quotes or leading digits reads that one key.
+ * spaces, quotes or leading digits reads that one key. The SQL is assembled by compose(),
+ * which collects each part's bindings in the order the part appears.
  */
 class MySqlFamilyRelationReferenceSql implements RelationReferenceSql
 {
@@ -45,11 +48,11 @@ class MySqlFamilyRelationReferenceSql implements RelationReferenceSql
     }
 
     /**
-     * NUMERIC_STRING_PATTERN as the MySQL family's REGEXP reads it.
+     * NUMERIC_STRING_PATTERN, which spells whitespace out for every engine (PGC-12).
      */
     public static function numericStringPattern(): string
     {
-        return str_replace('\s', '[ \t\n\r\x0B\f]', LegacyRelationDeleteRules::NUMERIC_STRING_PATTERN);
+        return LegacyRelationDeleteRules::NUMERIC_STRING_PATTERN;
     }
 
     /**
@@ -61,23 +64,33 @@ class MySqlFamilyRelationReferenceSql implements RelationReferenceSql
     }
 
     /**
-     * `(n(v) <test> OR EXISTS (SELECT 1 FROM JSON_TABLE(<v if an array>) ... WHERE n(v[i]) <test>))`
+     * `(n(v) <test> OR <an array element names it> OR <an index-keyed object value names it>)`
      */
     protected function names(string $data, string $field, SqlFragment $test): SqlFragment
     {
-        $value = new SqlFragment("JSON_EXTRACT({$data}, ?)", [self::memberPath($field)]);
-        $element = new SqlFragment("JSON_EXTRACT({$value->sql}, CONCAT('\$[', g.i - 1, ']'))", $value->bindings);
-        $scalar = $this->number($value);
-        $listed = $this->number($element);
+        $v = new SqlFragment("JSON_EXTRACT({$data}, ?)", [self::memberPath($field)]);
+        $element = self::compose("JSON_EXTRACT({v}, CONCAT('\$[', g.i - 1, ']'))", ['v' => $v]);
+        $member = self::compose("JSON_EXTRACT({v}, CONCAT('\$.\"', h.i - 1, '\"'))", ['v' => $v]);
+        $indexKeyed = self::compose(
+            "(JSON_TYPE({v}) = 'OBJECT' AND JSON_LENGTH({v}) = (SELECT COUNT(*) FROM JSON_TABLE("
+            ."CASE WHEN JSON_TYPE({v}) = 'OBJECT' THEN JSON_KEYS({v}) ELSE '[]' END, '\$[*]' COLUMNS (ki FOR ORDINALITY)) AS kk "
+            ."WHERE JSON_CONTAINS_PATH({v}, 'one', CONCAT('\$.\"', kk.ki - 1, '\"'))))",
+            ['v' => $v],
+        );
 
-        return new SqlFragment(
-            "({$scalar->sql} {$test->sql} OR EXISTS (SELECT 1 FROM JSON_TABLE("
-            ."CASE WHEN JSON_TYPE({$value->sql}) = 'ARRAY' THEN {$value->sql} ELSE '[]' END, "
-            ."'\$[*]' COLUMNS (i FOR ORDINALITY)) AS g WHERE {$listed->sql} {$test->sql}))",
+        return self::compose(
+            '({scalar} {test} '
+            ."OR EXISTS (SELECT 1 FROM JSON_TABLE(CASE WHEN JSON_TYPE({v}) = 'ARRAY' THEN {v} ELSE '[]' END, "
+            ."'\$[*]' COLUMNS (i FOR ORDINALITY)) AS g WHERE {element} {test}) "
+            .'OR ({indexKeyed} AND EXISTS (SELECT 1 FROM JSON_TABLE(JSON_KEYS({v}), '
+            ."'\$[*]' COLUMNS (i FOR ORDINALITY)) AS h WHERE {member} {test})))",
             [
-                ...$scalar->bindings, ...$test->bindings,
-                ...$value->bindings, ...$value->bindings,
-                ...$listed->bindings, ...$test->bindings,
+                'scalar' => $this->number($v),
+                'test' => $test,
+                'v' => $v,
+                'element' => $this->number($element),
+                'indexKeyed' => $indexKeyed,
+                'member' => $this->number($member),
             ],
         );
     }
@@ -87,16 +100,32 @@ class MySqlFamilyRelationReferenceSql implements RelationReferenceSql
      */
     protected function number(SqlFragment $e): SqlFragment
     {
-        return new SqlFragment(
-            "CASE WHEN JSON_TYPE({$e->sql}) IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL') "
-            ."THEN TRUNCATE(CAST(JSON_UNQUOTE({$e->sql}) AS DECIMAL(65,30)), 0) "
-            ."WHEN JSON_TYPE({$e->sql}) = 'STRING' AND JSON_UNQUOTE({$e->sql}) REGEXP ? "
-            ."THEN TRUNCATE(CAST(TRIM(JSON_UNQUOTE({$e->sql})) AS DECIMAL(65,30)), 0) END",
-            [
-                ...$e->bindings, ...$e->bindings, ...$e->bindings, ...$e->bindings,
-                self::numericStringPattern(),
-                ...$e->bindings,
-            ],
+        return self::compose(
+            "CASE WHEN JSON_TYPE({e}) IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL') "
+            .'THEN TRUNCATE(CAST(JSON_UNQUOTE({e}) AS DECIMAL(65,30)), 0) '
+            ."WHEN JSON_TYPE({e}) = 'STRING' AND JSON_UNQUOTE({e}) REGEXP {pattern} "
+            .'THEN TRUNCATE(CAST(TRIM(JSON_UNQUOTE({e})) AS DECIMAL(65,30)), 0) END',
+            ['e' => $e, 'pattern' => new SqlFragment('?', [self::numericStringPattern()])],
         );
+    }
+
+    /**
+     * Fill $template's `{name}` slots with $parts, keeping every part's bindings in the
+     * order its slot appears. The template itself has no `?`.
+     *
+     * @param  array<string, SqlFragment>  $parts
+     */
+    protected static function compose(string $template, array $parts): SqlFragment
+    {
+        $bindings = [];
+
+        $sql = preg_replace_callback('/\{(\w+)\}/', function (array $slot) use ($parts, &$bindings): string {
+            $part = $parts[$slot[1]];
+            array_push($bindings, ...$part->bindings);
+
+            return $part->sql;
+        }, $template);
+
+        return new SqlFragment((string) $sql, $bindings);
     }
 }

@@ -19,10 +19,10 @@ use Modules\Records\app\Models\Record;
 | reference the SQL misses would let a restricted delete through, and one it invents
 | would refuse a delete nothing protects.
 |
-| Not in the corpus: an object whose keys are exactly "0".."n-1". PHP decodes it to a
-| list, so referencedIds() reads its values, while every engine's SQL sees an object and
-| reads nothing. DB-21 (G3) stores such values as lists; until then this is a documented
-| under-inclusion on every engine, PostgreSQL included (pre-existing).
+| The values are written with DB::table, past the API and DB-21's canonicalisation, as a
+| row stored before 1.2.0 may be. That includes objects keyed exactly "0".."n-1" in or out
+| of order, which are the lists they represent (PGC-11), and strings padded with Unicode
+| spaces, which name nothing and must not fail the numeric cast (PGC-12).
 */
 
 function rrdEngineSupported(): bool
@@ -72,6 +72,18 @@ function rrdCorpus(): array
         'list without the id' => '[%n, "abc", null, true]',
         'empty list' => '[]',
         'list of objects' => '[{"id": %d}]',
+        'index-keyed object' => '{"0": %n, "1": %d}',
+        'index-keyed object out of order' => '{"1": %d, "0": %n}',
+        'index-keyed object, ten keys' => '{"0": 0, "1": 0, "2": 0, "3": 0, "4": 0, "5": 0, "6": 0, "7": 0, "8": 0, "9": 0, "10": %d}',
+        'index-keyed object with a string id' => '{"0": "%d"}',
+        'object with a gap in its keys' => '{"0": %n, "2": %d}',
+        'object with a padded key' => '{"00": %d}',
+        'object with a word key' => '{"0": %n, "id": %d}',
+        'index-keyed object of objects' => '{"0": {"id": %d}}',
+        'empty object' => '{}',
+        'em space string' => '"\u2003%d"',
+        'no-break space string' => '"\u00a0%d "',
+        'trailing ideographic space string' => '"%d\u3000"',
     ];
 }
 
