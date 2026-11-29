@@ -371,14 +371,18 @@ commands:
             done
 
   install-mysql84-client:
-    description: Oracle MySQL 8.4 client tools (mysqldump, mysql) on the job's host, from Oracle's apt repository with the signing-key fingerprint pinned. G8 on MySQL 8.4 uses them (owner decision Q7); the Docker image carries none.
+    description: Oracle MySQL 8.4 client tools (mysqldump, mysql) on the job's host, from Oracle's apt repository with the signing-key fingerprint pinned and an expired key refused. G8 on MySQL 8.4 uses them (owner decision Q7); the Docker image carries none.
     steps:
       - run:
           name: Oracle MySQL 8.4 client tools
           command: |
             set -euo pipefail
-            curl -fsSLo /tmp/mysql.asc https://repo.mysql.com/RPM-GPG-KEY-mysql-2023
+            # RPM-GPG-KEY-mysql-2025: the same key as -2023 (whose copy expired 2025-10-22), renewed to 2027-10-23.
+            curl -fsSLo /tmp/mysql.asc https://repo.mysql.com/RPM-GPG-KEY-mysql-2025
             gpg --show-keys --with-colons /tmp/mysql.asc | awk -F: '$1=="fpr"{print $10; exit}' | grep -qx BCA43417C3B485DD128EC6D4B7B3B788A8D3785C
+            # An expired copy fails here with a clear message rather than as EXPKEYSIG inside apt.
+            gpg --show-keys --with-colons /tmp/mysql.asc | awk -F: '$1=="pub"{print $2; exit}' | grep -vqx e \
+              || { echo "the MySQL signing key at repo.mysql.com has expired; fetch its renewed copy"; exit 1; }
             sudo gpg --dearmor --yes -o /usr/share/keyrings/mysql.gpg /tmp/mysql.asc
             echo "deb [signed-by=/usr/share/keyrings/mysql.gpg] https://repo.mysql.com/apt/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") mysql-8.4-lts" \
               | sudo tee /etc/apt/sources.list.d/mysql.list >/dev/null
@@ -398,6 +402,8 @@ commands:
             set -euo pipefail
             curl -fsSLo /tmp/mariadb.asc https://mariadb.org/mariadb_release_signing_key.pgp
             gpg --show-keys --with-colons /tmp/mariadb.asc | awk -F: '$1=="fpr"{print $10; exit}' | grep -qx 177F4010FE56CA3336300305F1656F24C74CD1D8
+            gpg --show-keys --with-colons /tmp/mariadb.asc | awk -F: '$1=="pub"{print $2; exit}' | grep -vqx e \
+              || { echo "the MariaDB signing key has expired; fetch its renewed copy"; exit 1; }
             sudo gpg --dearmor --yes -o /usr/share/keyrings/mariadb.gpg /tmp/mariadb.asc
             echo "deb [signed-by=/usr/share/keyrings/mariadb.gpg] https://archive.mariadb.org/mariadb-<< parameters.version >>/repo/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") main" \
               | sudo tee /etc/apt/sources.list.d/mariadb.list >/dev/null
