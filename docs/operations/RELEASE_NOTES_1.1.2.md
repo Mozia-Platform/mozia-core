@@ -399,8 +399,9 @@ The full list is in [FEATURE_AVAILABILITY.md](FEATURE_AVAILABILITY.md#known-limi
   restrict, relations to `app_users` are not enforced, and the reference check is not
   indexed.
 - **Objects with keys `0` to `n-1`, and `{}`, are stored as lists.** In record `data`, at
-  any depth, an object whose keys are exactly `"0"`, `"1"`, … `"n-1"` in that order is
-  stored and returned as the list of its values, and `{}` as `[]`; every other object
+  any depth, an object whose keys are exactly `"0"`, `"1"`, … `"n-1"` in that order (in
+  any order on PostgreSQL and MySQL) is returned as the list of its values, and `{}` as
+  `[]`; every other object
   keeps its keys and no value is dropped. `{"data": {}}` is refused. Use other keys (for
   example `"k0"`), or a list. Details:
   [FEATURE_AVAILABILITY.md](FEATURE_AVAILABILITY.md#known-limitations).

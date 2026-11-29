@@ -250,17 +250,20 @@ for policies Core does not enforce itself. What 1.1.2 changed is in
   any depth, an object whose keys are exactly `"0"`, `"1"`, … `"n-1"` in that order (for
   example `{"0": "a", "1": "b"}`) is stored and returned as the list `["a", "b"]`, and an
   empty object `{}` as `[]`. Every other object keeps its keys (`{"10": "a"}`,
-  `{"1": "a"}`, `{"00": "a"}`, `{"0": "a", "x": "b"}`). No value is dropped, and REST,
-  realtime and version history return the same shape. Consequences:
+  `{"1": "a"}`, `{"00": "a"}`, `{"0": "a", "x": "b"}`). PostgreSQL and MySQL do not keep
+  object key order, so on them the keys `0` to `n-1` sent in another order
+  (`{"1": "b", "0": "a"}`) are read back as the list too; MariaDB returns the object as
+  sent. No value is dropped, and REST, realtime and version history return the same shape.
+  Consequences:
   - a `data` that is itself such a map is a list until an update adds a named key, which
     makes it an object (`{"0": "a", "1": "b", "title": "x"}`);
   - an app user whose field ACL hides every other key receives the remaining keys `0` to
     `n-1` as a list;
   - `{"data": {}}` is refused (`422`, `data` is required);
   - an update replaces each top-level key it names, whole, and writes every other key back
-    as it was read: objects written outside the API (`{}`, or keys `0` to `n-1` that
-    PostgreSQL and MySQL, which do not keep key order, read back in order) are stored as
-    lists after the record's next update;
+    as it was read: an object that is read as a list (keys `0` to `n-1` out of order on
+    PostgreSQL and MySQL, or `{}` written to the database outside the API) is stored as
+    that list after the record's next update;
   - an integer beyond 64 bits is decoded as a float before it is stored.
 
   Use keys that are not the sequence `0` to `n-1` (for example `"k0"`), or a list.
