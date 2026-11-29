@@ -120,9 +120,10 @@ inside the image refuses on MySQL 8.4 and names two routes:
     secondary checks refuse a completion time before the window or more than 5 minutes
     ahead of now (UTC), with a message to use `TZ=UTC`.
   - Restore into an empty database with the official client, using
-    `--default-character-set=utf8mb4` and the `--init-command` that pins `sql_mode`, as
-    Core's own restore does; this keeps a server default of `NO_BACKSLASH_ESCAPES` from
-    changing how the dump's strings are read. The option file's password must not contain
+    `--default-character-set=utf8mb4` and the `--init-command` that sets `NAMES utf8mb4` and
+    pins `sql_mode`, as Core's own restore does; this keeps a server that ignores the
+    character-set handshake, or defaults to `NO_BACKSLASH_ESCAPES`, from reading the dump's
+    strings differently from Core's inspection. The option file's password must not contain
     `"` or `\`.
 
 The database user needs `ALL` on the Mozia database; no `PROCESS` privilege.

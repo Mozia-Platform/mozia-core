@@ -357,7 +357,7 @@ docker compose exec app php artisan mozia:backup-verify /backups/mozia-backup-<t
 # Core's own restore uses, then Core for the checks and the files
 docker run --rm -i --network mozia_default -v "$PWD/mozia-client.cnf:/etc/mozia-client.cnf:ro" \
   mysql:8.4 mysql --defaults-extra-file=/etc/mozia-client.cnf --default-character-set=utf8mb4 \
-    "--init-command=SET SESSION sql_mode='ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'" \
+    "--init-command=SET NAMES utf8mb4, SESSION sql_mode='ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'" \
     mozia < /path/to/mozia-backup-<timestamp>/database.dump
 docker compose exec app php artisan mozia:restore /backups/mozia-backup-<timestamp> --yes --database-restored-externally
 ```
@@ -370,9 +370,11 @@ docker compose exec app php artisan mozia:restore /backups/mozia-backup-<timesta
 - **Passwords** for this procedure must not contain `"` or `\`: an option file cannot hold
   them verbatim. `scripts/backup-restore.sh` and the qualification gate scripts refuse such
   passwords too.
-- **The restore's `--init-command` is required.** It pins the session's `sql_mode`, so a
-  server default of `NO_BACKSLASH_ESCAPES` cannot make MySQL read the dump's strings
-  differently from how Core inspected them. Core's own restore uses the same setting.
+- **The restore's `--init-command` is required.** Its `SET NAMES utf8mb4` makes the session
+  utf8mb4 even on a server that ignores the client's character-set handshake, and its
+  `sql_mode` keeps `NO_BACKSLASH_ESCAPES` off whatever the server default. Together they make
+  the server read the dump's strings as Core's inspection did. Core's own restore uses the
+  same command.
 - Keep the window quiet until step 3 has finished: no queue worker run with `--force` and no
   scheduled task with `evenInMaintenanceMode`, or stop them.
 - The restore target must be empty before the official client runs. As with any MySQL-family
