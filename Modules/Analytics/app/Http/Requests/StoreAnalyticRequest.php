@@ -2,6 +2,7 @@
 
 namespace Modules\Analytics\app\Http\Requests;
 
+use App\Rules\NoNulCharacter;
 use App\Support\PrincipalDTO;
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
@@ -82,6 +83,8 @@ class StoreAnalyticRequest extends FormRequest
                 'bail',
                 'nullable',
                 'array',
+                // O24: a NUL in a key or string anywhere in the payload (stored as JSON).
+                new NoNulCharacter,
                 'max:'.self::MAX_PAYLOAD_FIELDS,
                 function (string $attribute, mixed $value, Closure $fail): void {
                     if (! is_array($value)) {

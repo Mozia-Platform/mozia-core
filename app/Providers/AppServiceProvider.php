@@ -16,6 +16,7 @@ use App\Listeners\RecordVersionHistory;
 use App\Listeners\TrackEventAnalytics;
 use App\Models\User;
 use App\Realtime\RealtimeEventBroadcaster;
+use App\Rules\NoNulCharacter;
 use App\Services\NullQuotaService;
 use App\Services\NullQuotaUsageTracker;
 use App\Support\Database\Dialect\DialectResolver;
@@ -36,8 +37,10 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
+use Illuminate\Validation\Validator as ValidationValidator;
 use Laravel\Sanctum\PersonalAccessToken;
 use Laravel\Sanctum\Sanctum;
 use Plugins\RateLimit\RateLimitPlugin;
@@ -108,6 +111,7 @@ class AppServiceProvider extends ServiceProvider
         $this->configureRateLimiting();
         $this->configureEvents();
         $this->configurePlugins();
+        $this->configureValidation();
 
         // A mozia-cli token without an expiry is never accepted (CliTokens::acceptable).
         Sanctum::authenticateAccessTokensUsing(
@@ -116,6 +120,20 @@ class AppServiceProvider extends ServiceProvider
 
         // Hosted builds must not fall back to the OSS no-op quota services.
         app(HostedDistributionGuard::class)->enforce($this->app);
+    }
+
+    /**
+     * O24: a NUL character in any string a validator has a rule for is a 422 naming the
+     * field, on every engine, instead of a PostgreSQL 500 (NoNulCharacter).
+     */
+    protected function configureValidation(): void
+    {
+        Validator::resolver(function ($translator, array $data, array $rules, array $messages, array $attributes): ValidationValidator {
+            $validator = new ValidationValidator($translator, $data, $rules, $messages, $attributes);
+            $validator->after(fn (ValidationValidator $validator) => NoNulCharacter::reportStrings($validator));
+
+            return $validator;
+        });
     }
 
     /**
