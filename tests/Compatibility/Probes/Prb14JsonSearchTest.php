@@ -1,5 +1,6 @@
 <?php
 
+use App\Support\Database\Dialect\HiddenFieldSubject;
 use Tests\Compatibility\ProbeReport;
 use Tests\Compatibility\ProbeSql;
 use Tests\Compatibility\ProbeTargets;
@@ -217,4 +218,106 @@ it('PRB-14 M1 on the engine-dependent D1 cases: recorded, runs without error', f
 
     expect(prb14EscapeDefects($engine, $observed, $cases))->toBe([])
         ->and(array_keys(array_filter($observed, fn ($row) => ! is_bool($row['matched']))))->toBe([], 'these queries must run without error');
+})->with(ProbeTargets::MYSQL_FAMILY)->group('PRB-14');
+
+/*
+ * QA2-CI-9: DB-7's redaction. Mirrors MySqlFamilySearchSql::visibleTermMatch() with a
+ * subject -- hiddenEntries(), poisoned(), carriesHiddenFields(), fieldsMatch(data, names)
+ * -- copied in ProbeSql at 341cf52. Record data and ACL are written as Core writes them
+ * (json_encode: non-ASCII keys, values and role slugs as escapes, kept verbatim by MariaDB).
+ *
+ * Each term lives under known top-level keys; each row hides a known set of keys from its
+ * subject (or is poisoned: an entry that can name no field). A row matches a term exactly
+ * when the row is not poisoned and one of the term's keys is visible. In particular a term
+ * found only under hidden keys never matches: hidden fields contribute nothing.
+ */
+it('PRB-14 DB-7 redaction: hidden fields never contribute a match, on Core-written storage', function (string $engine): void {
+    $db = ProbeTargets::connect($engine);
+    ProbeTargets::table($db, $engine, 'probe_prb14h', 'id INT PRIMARY KEY, data JSON NOT NULL, acl JSON NULL');
+    $family = ProbeTargets::isMySql($engine) ? 'mysql' : 'mariadb';
+
+    $data = ['Élan' => 'secret-é-term', 'visible' => 'open text', 'nested' => ['inner' => 'deep-ü-term'], 'ключ' => 'ключ-value'];
+
+    // term => the top-level keys it is found under (name or string at any depth)
+    $locations = [
+        'secret-é' => ['Élan'],
+        'élan' => ['Élan'],
+        'deep-ü' => ['nested'],
+        'ключ' => ['ключ'],
+        'open text' => ['visible'],
+        'visib' => ['visible'],
+    ];
+
+    $map = fn (array $hiddenFields) => ['field_access' => ['hidden_fields' => $hiddenFields]];
+    $numericRoleList = array_fill(0, 12, null);
+    $numericRoleList[12] = ['visible'];
+
+    // id => [subject, ACL (PHP value as Core stores it, null for SQL NULL), hidden keys, poisoned]
+    $rows = [
+        1 => [HiddenFieldSubject::appUser(5), $map(['app_users' => ['5' => ['Élan', 'nested']]]), ['Élan', 'nested'], false],
+        2 => [HiddenFieldSubject::appUser(5), $map(['app_users' => [null, null, null, null, null, ['ключ']]]), ['ключ'], false],
+        3 => [HiddenFieldSubject::appUser(5), $map(['users' => ['5' => ['nested.inner']]]), ['nested'], false],
+        4 => [HiddenFieldSubject::appUser(5), $map(['app_users' => ['5' => [1.5]]]), [], true],
+        5 => [HiddenFieldSubject::appUser(5), $map(['app_users' => ['6' => ['Élan']]]), [], false],
+        6 => [HiddenFieldSubject::dashboardUser(7, 'editor'), $map(['roles' => ['editor' => ['Élan']], 'dashboard_users' => ['7' => ['ключ']]]), ['Élan', 'ключ'], false],
+        7 => [HiddenFieldSubject::dashboardUser(7, '12'), $map(['roles' => $numericRoleList]), ['visible'], false],
+        8 => [HiddenFieldSubject::dashboardUser(7, 'é-role'), $map(['roles' => ['é-role' => ['visible', 'nested']]]), ['visible', 'nested'], false],
+        9 => [HiddenFieldSubject::publicKey(), $map(['public' => ['read' => ['nested']]]), ['nested'], false],
+        10 => [HiddenFieldSubject::appUser(5), (object) [], [], false],
+        11 => [HiddenFieldSubject::appUser(5), null, [], false],
+    ];
+
+    $escape = '/'.preg_quote(chr(92), '/').'u[0-9a-fA-F]{4}/';
+    $dataText = json_encode($data);
+    $escapeDefects = preg_match($escape, $dataText) === 1 ? [] : ['data'];
+
+    foreach ($rows as $id => [$subject, $acl]) {
+        $aclText = $acl === null ? null : json_encode($acl);
+        $db->insert('INSERT INTO probe_prb14h (id, data, acl) VALUES (?, ?, ?)', [$id, $dataText, $aclText]);
+
+        if (ProbeTargets::isMariaDb($engine) && $id === 1) {
+            $stored = (string) $db->scalar('SELECT CONCAT(CAST(data AS CHAR), CAST(acl AS CHAR)) FROM probe_prb14h WHERE id = 1');
+            if (preg_match($escape, $stored) !== 1) {
+                $escapeDefects[] = 'mariadb_stored';
+            }
+        }
+    }
+
+    $observed = [];
+    $wrong = [];
+    $hiddenMatched = [];
+
+    foreach ($rows as $id => [$subject, $acl, $hidden, $poisoned]) {
+        foreach ($locations as $term => $keys) {
+            $match = ProbeSql::visibleTermMatch('t.data', 't.acl', $term, $subject, $family);
+            $result = ProbeReport::attempt(fn () => (bool) $db->scalar(
+                "SELECT {$match->sql} FROM probe_prb14h t WHERE t.id = ?",
+                [...$match->bindings, $id]
+            ));
+            $matched = $result['ok'] ?? $result;
+            $visible = array_values(array_diff($keys, $hidden));
+            $expected = ! $poisoned && $visible !== [];
+
+            $observed["{$id} {$term}"] = ['subject' => $subject->kind, 'hidden' => $hidden, 'poisoned' => $poisoned, 'expected' => $expected, 'matched' => $matched];
+
+            if ($matched !== $expected) {
+                $wrong["{$id} {$term}"] = $observed["{$id} {$term}"];
+            }
+            if ($matched === true && ($poisoned || $visible === [])) {
+                $hiddenMatched[] = "{$id} {$term}";
+            }
+        }
+    }
+
+    $carries = collect($db->select('SELECT t.id, '.ProbeSql::carriesHiddenFields('t.acl')->sql.' AS carries FROM probe_prb14h t ORDER BY t.id'))
+        ->mapWithKeys(fn ($row) => [(int) $row->id => (bool) $row->carries])->all();
+
+    ProbeReport::observe('PRB-14', $engine, 'redaction', $observed);
+    ProbeReport::observe('PRB-14', $engine, 'redaction_carries_hidden_fields', $carries);
+    ProbeReport::observe('PRB-14', $engine, 'redaction_mirrors', 'MySqlFamilySearchSql::visibleTermMatch() with a subject at '.ProbeSql::SOURCE);
+
+    expect($escapeDefects)->toBe([], 'data and ACL must be Core-written (escaped), and MariaDB must keep the escapes')
+        ->and($hiddenMatched)->toBe([], 'a hidden field or a poisoned row contributed a match')
+        ->and($wrong)->toBe([])
+        ->and($carries)->toBe(array_map(fn ($id) => $id <= 9, array_combine(array_keys($rows), array_keys($rows))));
 })->with(ProbeTargets::MYSQL_FAMILY)->group('PRB-14');
