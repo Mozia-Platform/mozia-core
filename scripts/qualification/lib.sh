@@ -4,7 +4,7 @@
 #
 # These scripts create and DROP databases, roles and directories. They only ever touch:
 #   - databases whose name starts with `mozq_` (and one role, `mozq_limited`);
-#   - a PostgreSQL server on the loopback interface;
+#   - a PostgreSQL, MySQL or MariaDB server on the loopback interface;
 #   - $MOZQ_WORK, a scratch directory they own.
 # They refuse to start unless MOZQ_DISPOSABLE=yes, so nobody points them at a real
 # installation by reflex. Synthetic data only; tokens and keys stay in $MOZQ_WORK (0700)
@@ -12,8 +12,14 @@
 #
 # Environment:
 #   MOZQ_DISPOSABLE=yes   required
-#   PGHOST PGPORT PGUSER PGPASSWORD   a superuser on a disposable server (default 127.0.0.1:5432)
-#   MOZQ_PG_BIN_DIR       directory with psql/pg_dump/pg_restore (default: the one on PATH)
+#   MOZQ_DB_ENGINE        pgsql (default) | mysql | mariadb; a gate runs only on the engines
+#                         it lists in MOZQ_ENGINES before sourcing this file (default: pgsql)
+#   PGHOST PGPORT PGUSER PGPASSWORD   pgsql: a superuser on a disposable server (default 127.0.0.1:5432)
+#   MOZQ_PG_BIN_DIR       pgsql: directory with psql/pg_dump/pg_restore (default: the one on PATH)
+#   MOZQ_DB_HOST MOZQ_DB_PORT MOZQ_DB_USER MOZQ_DB_PASSWORD
+#                         mysql/mariadb: an account that may create and drop mozq_* databases
+#                         (default 127.0.0.1:3306). SQL goes through PHP's PDO, so these gates
+#                         need no MySQL or MariaDB client binaries.
 #   MOZQ_WORK             scratch directory (default: ${TMPDIR:-/tmp}/mozq-<gate>)
 #   MOZQ_RESULTS          where the per-gate summary goes (default: <repo>/test-results/qualification)
 
@@ -28,6 +34,13 @@ if [ "${MOZQ_DISPOSABLE:-}" != "yes" ]; then
     exit 2
 fi
 
+export MOZQ_DB_ENGINE=${MOZQ_DB_ENGINE:-pgsql}
+case " ${MOZQ_ENGINES:-pgsql} " in
+    *" $MOZQ_DB_ENGINE "*) ;;
+    *) echo "refusing: gate ${MOZQ_GATE} supports MOZQ_DB_ENGINE=${MOZQ_ENGINES:-pgsql}, got ${MOZQ_DB_ENGINE}" >&2; exit 2 ;;
+esac
+
+if [ "$MOZQ_DB_ENGINE" = pgsql ]; then
 export PGHOST=${PGHOST:-127.0.0.1} PGPORT=${PGPORT:-5432} PGUSER=${PGUSER:?set PGUSER} PGPASSWORD=${PGPASSWORD:?set PGPASSWORD}
 case "$PGHOST" in
     127.0.0.1 | localhost | ::1) ;;
@@ -40,6 +53,23 @@ PGB=${MOZQ_PG_BIN_DIR:-$(dirname "$(command -v pg_dump || echo /nonexistent/pg_d
 
 "$PGB/psql" -d postgres -qAtc 'select 1' >/dev/null \
     || { echo "cannot connect to PostgreSQL at ${PGHOST}:${PGPORT} as ${PGUSER}" >&2; exit 2; }
+DB_LABEL=PostgreSQL DBHOST=$PGHOST DBPORT=$PGPORT DBADMIN=$PGUSER DBADMINPASS=$PGPASSWORD MAINT_DB=postgres
+else
+export MOZQ_DB_HOST=${MOZQ_DB_HOST:-127.0.0.1} MOZQ_DB_PORT=${MOZQ_DB_PORT:-3306} \
+    MOZQ_DB_USER=${MOZQ_DB_USER:?set MOZQ_DB_USER} MOZQ_DB_PASSWORD=${MOZQ_DB_PASSWORD:?set MOZQ_DB_PASSWORD}
+case "$MOZQ_DB_HOST" in
+    127.0.0.1 | localhost | ::1) ;;
+    *) echo "refusing: MOZQ_DB_HOST must be a loopback address, got ${MOZQ_DB_HOST}" >&2; exit 2 ;;
+esac
+php -r 'exit(extension_loaded("pdo_mysql")?0:1);' \
+    || { echo "PHP extension pdo_mysql is not loaded" >&2; exit 2; }
+# The server collation Core requires (contract 4.7): binary and NO PAD.
+case "$MOZQ_DB_ENGINE" in
+    mysql) DB_LABEL=MySQL DB_COLLATION=utf8mb4_0900_bin ;;
+    mariadb) DB_LABEL=MariaDB DB_COLLATION=utf8mb4_nopad_bin ;;
+esac
+DBHOST=$MOZQ_DB_HOST DBPORT=$MOZQ_DB_PORT DBADMIN=$MOZQ_DB_USER DBADMINPASS=$MOZQ_DB_PASSWORD MAINT_DB=""
+fi
 
 W=${MOZQ_WORK:-${TMPDIR:-/tmp}/mozq-${MOZQ_GATE}}
 case "$W" in /|"$HOME"|"$REPO"|"$REPO"/*) echo "refusing: unsafe MOZQ_WORK ${W}" >&2; exit 2 ;; esac
@@ -54,23 +84,96 @@ export PHP_INI_SCAN_DIR="$(php -r 'echo PHP_CONFIG_FILE_SCAN_DIR;'):$W/ini"
 
 dbname_ok() { case "$1" in mozq_*) return 0 ;; postgres) return 0 ;; *) echo "refusing database name $1" >&2; return 1 ;; esac; }
 psqlq() { dbname_ok "$1" && "$PGB/psql" -d "$1" -qAtc "$2"; }
-newdb() { dbname_ok "$1" || exit 2; "$PGB/dropdb" --if-exists "$1" 2>/dev/null; "$PGB/createdb" "$1"; }
-dropdbs() { for db in "$@"; do dbname_ok "$db" && "$PGB/dropdb" --if-exists "$db" 2>/dev/null; done; }
+
+# PDO DSN for <db> on the engine under test; an empty <db> names no database (MySQL family).
+pdo_dsn() {
+    case "$MOZQ_DB_ENGINE" in
+        pgsql) printf 'pgsql:host=%s;port=%s;dbname=%s' "$DBHOST" "$DBPORT" "${1:-$MAINT_DB}" ;;
+        *) printf 'mysql:host=%s;port=%s;charset=utf8mb4%s' "$DBHOST" "$DBPORT" "${1:+;dbname=$1}" ;;
+    esac
+}
+# wait_db [seconds] -- until the server accepts a PDO login as the admin account
+wait_db() {
+    local dsn; dsn=$(pdo_dsn "$MAINT_DB")
+    for _ in $(seq 1 "${1:-60}"); do
+        MOZQ_DSN="$dsn" MOZQ_U="$DBADMIN" MOZQ_P="$DBADMINPASS" php -r '
+            try { new PDO(getenv("MOZQ_DSN"), getenv("MOZQ_U"), getenv("MOZQ_P")); } catch (Throwable $e) { exit(1); }' 2>/dev/null && return 0
+        sleep 1
+    done
+    return 1
+}
+# myq <db> <sql> -- MySQL family, through PDO, printed like `psql -qAt`: one line per row,
+# columns joined by |, NULL as empty, every result set of a multi-statement string. The
+# session runs in UTC, as Core's own connection does (contract 4.7).
+myq() {
+    { [ "$1" = "$MAINT_DB" ] || dbname_ok "$1"; } || return 1
+    MOZQ_DSN="$(pdo_dsn "$1")" MOZQ_U="$DBADMIN" MOZQ_P="$DBADMINPASS" MOZQ_SQL="$2" php -r '
+        try {
+            $pdo = new PDO(getenv("MOZQ_DSN"), getenv("MOZQ_U"), getenv("MOZQ_P"), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+            $pdo->exec("SET time_zone = \x27+00:00\x27");
+            $st = $pdo->query(getenv("MOZQ_SQL"));
+            do {
+                if ($st->columnCount() > 0) {
+                    foreach ($st->fetchAll(PDO::FETCH_NUM) as $row) {
+                        echo implode("|", array_map(fn ($v) => $v === null ? "" : (string) $v, $row)), "\n";
+                    }
+                }
+            } while ($st->nextRowset());
+        } catch (Throwable $e) {
+            fwrite(STDERR, $e->getMessage()."\n");
+            exit(1);
+        }'
+}
+# dbq <db> <sql> -- the engine under test; on pgsql exactly psqlq
+dbq() { if [ "$MOZQ_DB_ENGINE" = pgsql ]; then psqlq "$@"; else myq "$@"; fi; }
+server_version() {
+    if [ "$MOZQ_DB_ENGINE" = pgsql ]; then psqlq postgres 'show server_version'; else myq "" 'select version()'; fi
+}
+# MySQL-family names are also quoted with backticks, so they are restricted further.
+myname_ok() { dbname_ok "$1" && case "$1" in *[!a-z0-9_]*) echo "refusing database name $1" >&2; return 1 ;; esac; }
+newdb() {
+    if [ "$MOZQ_DB_ENGINE" = pgsql ]; then
+        dbname_ok "$1" || exit 2; "$PGB/dropdb" --if-exists "$1" 2>/dev/null; "$PGB/createdb" "$1"
+    else
+        myname_ok "$1" || exit 2
+        myq "" "drop database if exists \`$1\`; create database \`$1\` character set utf8mb4 collate $DB_COLLATION"
+    fi
+}
+dropdbs() {
+    for db in "$@"; do
+        if [ "$MOZQ_DB_ENGINE" = pgsql ]; then
+            dbname_ok "$db" && "$PGB/dropdb" --if-exists "$db" 2>/dev/null
+        else
+            myname_ok "$db" && myq "" "drop database if exists \`$db\`" 2>/dev/null
+        fi
+    done
+}
+if [ "$MOZQ_DB_ENGINE" != pgsql ]; then
+    # A MySQL-family container accepts TCP logins only once its initialisation is complete.
+    wait_db "${MOZQ_DB_WAIT:-30}" \
+        || { echo "cannot connect to ${DB_LABEL} at ${DBHOST}:${DBPORT} as ${DBADMIN}" >&2; exit 2; }
+fi
 newstorage() { rm -rf "$1"; mkdir -p "$1"/app/private "$1"/app/public "$1"/framework/cache/data "$1"/framework/sessions "$1"/framework/views "$1"/logs; }
 newkey() { php -r 'echo "base64:".base64_encode(random_bytes(32));' > "$1"; chmod 600 "$1"; }
 
 # env_run <db> <storage> <keyfile|''> cmd... -- run cmd in the repository with that environment
 env_run() {
     local db=$1 st=$2 key=$3; shift 3
+    # Client tool directories for the backup commands: the one this engine uses, when known.
+    local tools=()
+    [ -n "${PGB:-}" ] && tools+=(MOZIA_PG_BIN_DIR="$PGB")
+    [ -n "${MOZQ_MYSQL_BIN_DIR:-}" ] && tools+=(MOZIA_MYSQL_BIN_DIR="$MOZQ_MYSQL_BIN_DIR")
+    [ -n "${MOZQ_MARIADB_BIN_DIR:-}" ] && tools+=(MOZIA_MARIADB_BIN_DIR="$MOZQ_MARIADB_BIN_DIR")
     (cd "${APP_DIR:-$REPO}" && env APP_ENV=local APP_DEBUG=false APP_URL="http://127.0.0.1:${MOZQ_HTTP_PORT:-18766}" \
-        APP_KEY="$([ -n "$key" ] && cat "$key")" DB_CONNECTION=pgsql DB_HOST="$PGHOST" DB_PORT="$PGPORT" DB_DATABASE="$db" \
-        DB_USERNAME="${DBUSER:-$PGUSER}" DB_PASSWORD="${DBPASS:-$PGPASSWORD}" LARAVEL_STORAGE_PATH="$st" \
+        APP_KEY="$([ -n "$key" ] && cat "$key")" DB_CONNECTION="$MOZQ_DB_ENGINE" DB_HOST="$DBHOST" DB_PORT="$DBPORT" DB_DATABASE="$db" \
+        DB_USERNAME="${DBUSER:-$DBADMIN}" DB_PASSWORD="${DBPASS:-$DBADMINPASS}" LARAVEL_STORAGE_PATH="$st" \
         CACHE_STORE=file SESSION_DRIVER=file QUEUE_CONNECTION="${QUEUE_CONNECTION:-sync}" \
         BROADCAST_CONNECTION="${BROADCAST_CONNECTION:-null}" FILESYSTEM_DISK=local LOG_CHANNEL=single \
-        MOZIA_PG_BIN_DIR="$PGB" "$@")
+        ${tools[@]+"${tools[@]}"} "$@")
 }
 
 TABLES="users apps app_user app_roles app_users app_keys app_sessions app_plugins collections records record_versions files api_request_logs cloud_hooks migrations"
+# pgsql only, like the gates that use it (G7, G8).
 digest() { for t in $TABLES; do echo "$t $(psqlq "$1" "select count(*)||' '||md5(coalesce(string_agg(x::text,'|' order by x::text),'')) from $t x")"; done; }
 files_digest() { (cd "$1/app" && find private public -type f ! -name .gitignore -exec sha256sum {} + 2>/dev/null | sort -k2) || (cd "$1/app" && find private public -type f ! -name .gitignore -exec shasum -a 256 {} + | sort -k2); }
 now() { php -r 'echo microtime(true);'; }
@@ -96,7 +199,11 @@ expect_cmd() { local d=$1 want=$2; shift 2; "$@" >> "$W/commands.log" 2>&1; loca
 
 finish() {
     log ""
-    log "environment: PHP $(php -r 'echo PHP_VERSION;'), PostgreSQL server $(psqlq postgres 'show server_version'), client $("$PGB/pg_dump" --version | grep -Eo '[0-9]+\.[0-9]+' | head -1), commit $(git -C "$REPO" rev-parse HEAD 2>/dev/null || echo "${CIRCLE_SHA1:-unknown}")"
+    if [ "$MOZQ_DB_ENGINE" = pgsql ]; then
+        log "environment: PHP $(php -r 'echo PHP_VERSION;'), PostgreSQL server $(psqlq postgres 'show server_version'), client $("$PGB/pg_dump" --version | grep -Eo '[0-9]+\.[0-9]+' | head -1), commit $(git -C "$REPO" rev-parse HEAD 2>/dev/null || echo "${CIRCLE_SHA1:-unknown}")"
+    else
+        log "environment: PHP $(php -r 'echo PHP_VERSION;'), ${DB_LABEL} server $(server_version), client PDO pdo_mysql, commit $(git -C "$REPO" rev-parse HEAD 2>/dev/null || echo "${CIRCLE_SHA1:-unknown}")"
+    fi
     if [ "$MOZQ_FAIL" = 0 ] && [ "$MOZQ_PASS" -gt 0 ]; then
         log "GATE ${MOZQ_GATE}: PASS (${MOZQ_PASS} checks)"; exit 0
     fi

@@ -105,6 +105,83 @@ services:
     networks:
       - staging
 
+  # MySQL 8.4 and MariaDB 11.4 / 10.11 (Core 1.2.0), opt-in by profile: set DB_CONNECTION
+  # and DB_HOST (the service name) in .env.staging and scripts/staging-up.sh enables the
+  # matching profile. Staging is production-shaped, so the server runs with the documented
+  # prerequisites (utf8mb4, binary NO PAD collation, READ COMMITTED, UTC). The postgres
+  # service still starts, because the app services depend on it; the app does not use it.
+  mysql:
+    image: mysql:8.4
+    profiles: [mysql]
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_bin",
+              "--transaction-isolation=READ-COMMITTED", "--default-time-zone=+00:00"]
+    environment:
+      MYSQL_DATABASE: "${DB_DATABASE:-mozia_staging}"
+      MYSQL_USER: "${DB_USERNAME:-mozia}"
+      MYSQL_PASSWORD: "${DB_PASSWORD:-secret}"
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+    ports:
+      - "${STAGING_MYSQL_PORT:-33069}:3306"
+    volumes:
+      - staging-mysql:/var/lib/mysql
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+    networks:
+      - staging
+
+  mariadb:
+    image: mariadb:11.4
+    profiles: [mariadb]
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_nopad_bin",
+              "--transaction-isolation=READ-COMMITTED", "--default-time-zone=+00:00"]
+    environment:
+      MARIADB_DATABASE: "${DB_DATABASE:-mozia_staging}"
+      MARIADB_USER: "${DB_USERNAME:-mozia}"
+      MARIADB_PASSWORD: "${DB_PASSWORD:-secret}"
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
+    ports:
+      - "${STAGING_MARIADB_PORT:-33079}:3306"
+    volumes:
+      - staging-mariadb:/var/lib/mysql
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+    networks:
+      - staging
+
+  mariadb1011:
+    image: mariadb:10.11
+    profiles: [mariadb1011]
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_nopad_bin",
+              "--transaction-isolation=READ-COMMITTED", "--default-time-zone=+00:00"]
+    environment:
+      MARIADB_DATABASE: "${DB_DATABASE:-mozia_staging}"
+      MARIADB_USER: "${DB_USERNAME:-mozia}"
+      MARIADB_PASSWORD: "${DB_PASSWORD:-secret}"
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
+    ports:
+      - "${STAGING_MARIADB1011_PORT:-33089}:3306"
+    volumes:
+      - staging-mariadb1011:/var/lib/mysql
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+    networks:
+      - staging
+
   redis:
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "yes"]
@@ -174,6 +251,9 @@ services:
 
 volumes:
   staging-postgres:
+  staging-mysql:
+  staging-mariadb:
+  staging-mariadb1011:
   staging-redis:
   staging-s3:
   staging-s3-meta:

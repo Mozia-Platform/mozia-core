@@ -73,7 +73,26 @@ env_value() {
     grep -E "^$1=" "$ENV_FILE" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"'"'"'' || true
 }
 
-compose() { docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"; }
+# The database service for DB_CONNECTION: postgres (the default, no profile), or the MySQL
+# family's service, which is also its compose profile. INTEGRATION_DB_SERVICE=mariadb1011
+# picks MariaDB 10.11 instead of 11.4.
+db_service() {
+    case "$(env_value DB_CONNECTION)" in
+        ''|pgsql) echo postgres ;;
+        mysql)    echo mysql ;;
+        mariadb)  local s; s="$(env_value INTEGRATION_DB_SERVICE)"; echo "${s:-mariadb}" ;;
+        *)        fail "DB_CONNECTION='$(env_value DB_CONNECTION)' is not pgsql, mysql or mariadb" ;;
+    esac
+}
+
+compose() {
+    local service; service="$(db_service)"
+    if [ "$service" = postgres ]; then
+        docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"
+    else
+        docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" --profile "$service" "$@"
+    fi
+}
 
 ensure_env_file() {
     if [ ! -f "$ENV_FILE" ]; then
@@ -115,7 +134,12 @@ cmd_up() {
     command -v docker >/dev/null 2>&1 || fail "docker is required for 'up'. In CI the services come from the workflow instead; on a machine without Docker, point $ENV_FILE at services you already run."
     ensure_env_file
     log "Starting backing services"
-    compose up -d --wait
+    if [ "$(db_service)" = postgres ]; then
+        compose up -d --wait
+    else
+        # Only the configured database: postgres has no profile and would start too.
+        compose up -d --wait "$(db_service)" redis s3
+    fi
     compose ps
 }
 
@@ -131,6 +155,7 @@ cmd_down() {
 prepare() {
     ensure_env_file
     assert_disposable_target
+    db_service >/dev/null   # refuses an unsupported DB_CONNECTION here, not inside $(...)
 
     mkdir -p "$PID_DIR" "$RUN_DIR/logs"
     rm -f "$RUN_DIR"/logs/*.log
@@ -139,10 +164,13 @@ prepare() {
     # Values are passed as arguments rather than read from the env file inside PHP:
     # parse_ini_file() chokes on a generated `APP_KEY=base64:...==` line and returns
     # false, which turned every probe into a silent, permanent failure.
-    wait_for "postgres" php -r '
-        new PDO("pgsql:host={$argv[1]};port={$argv[2]};dbname={$argv[3]}", $argv[4], $argv[5]);
+    # PDO names the MySQL and MariaDB driver "mysql".
+    local driver=pgsql
+    [ "$(db_service)" = postgres ] || driver=mysql
+    wait_for "$(db_service)" php -r '
+        new PDO("{$argv[6]}:host={$argv[1]};port={$argv[2]};dbname={$argv[3]}", $argv[4], $argv[5]);
     ' "$(env_value DB_HOST)" "$(env_value DB_PORT)" "$(env_value DB_DATABASE)" \
-      "$(env_value DB_USERNAME)" "$(env_value DB_PASSWORD)"
+      "$(env_value DB_USERNAME)" "$(env_value DB_PASSWORD)" "$driver"
 
     wait_for "redis" php -r '
         $s = @stream_socket_client("tcp://{$argv[1]}:{$argv[2]}", $n, $m, 2);
@@ -286,7 +314,7 @@ cmd_diagnose() {
     if command -v docker >/dev/null 2>&1 && [ -f "$ENV_FILE" ]; then
         printf '\n----- docker compose ps -----\n'
         compose ps 2>/dev/null || true
-        for service in postgres redis s3; do
+        for service in "$(db_service)" redis s3; do
             printf '\n----- %s (last 50 lines, redacted) -----\n' "$service"
             compose logs --tail 50 "$service" 2>/dev/null | redact || true
         done

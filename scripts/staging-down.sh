@@ -17,6 +17,10 @@ compose() {
     docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"
 }
 
+# The MySQL-family services sit behind compose profiles (mysql, mariadb, mariadb1011);
+# enabling them all here stops whichever one staging-up.sh started.
+export COMPOSE_PROFILES="${COMPOSE_PROFILES:+$COMPOSE_PROFILES,}mysql,mariadb,mariadb1011"
+
 printf '[%s] Stopping local staging stack\n' "$(date '+%H:%M:%S')"
 
 if [ "$with_volumes" = "true" ]; then
