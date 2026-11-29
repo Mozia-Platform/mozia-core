@@ -349,6 +349,14 @@ No behaviour change; listed for operators who read the SQL.
 - **Unsupported drivers.** A record listing on an unsupported database driver (for example
   SQLite) answers `500` instead of filtering in PHP. Production installations on such a
   driver are already refused by `mozia:deployment-check`.
+- **Legacy ACL audit and principal-separation SQL per engine.** The SQL in
+  [UPGRADES.md](UPGRADES.md#legacy-acl-audit-required-before-upgrading) and
+  [ACL_PRINCIPAL_SEPARATION.md](ACL_PRINCIPAL_SEPARATION.md) gains MySQL and MariaDB versions
+  alongside the PostgreSQL one. Each engine's version is verified per engine in
+  qualification; until the qualification summary records an engine, do not rely on its
+  version. The audit is needed only on installations that ran 1.1.0 or earlier, which on
+  MySQL and MariaDB were never supported.
+<!-- R5-F2 placeholder: when sec-plugin's commit lands (the legacy-users rewrite step merges legacy `read.users` into an existing `read.app_users` instead of replacing it, on every engine; also a docs-only fix for 1.1.2 on main), add one bullet here naming the change and that records already carrying `read.app_users` keep those grants. Do not add it before the commit exists. -->
 - **Security filtering stays in SQL on every engine.** Record ACLs, search membership and
   hidden fields, and the relation reference check run in SQL on each engine;
   `mozia:deployment-check` fails if an engine would fall back to filtering in PHP.
