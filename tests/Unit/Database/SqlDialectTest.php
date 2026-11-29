@@ -231,28 +231,31 @@ test('DB-6: PostgreSQL record ACL clauses are the pre-1.2 SQL, roles strict (D2)
 test('DB-6: MySQL-family record ACL clauses', function () {
     $acl = new \App\Support\Database\Dialect\MySql\MySqlFamilyRecordAclSql;
     $entry = "JSON_EXTRACT(acl, '\$.\"read\".\"app_users\"')";
-    $values = "(CASE JSON_TYPE({$entry}) WHEN 'ARRAY' THEN {$entry} WHEN 'OBJECT' THEN COALESCE(JSON_EXTRACT({$entry}, '\$.*'), '[]') ELSE '[]' END)";
+    $values = "(CASE CAST(JSON_TYPE({$entry}) AS BINARY) WHEN 'ARRAY' THEN {$entry} WHEN 'OBJECT' THEN COALESCE(JSON_EXTRACT({$entry}, '\$.*'), JSON_ARRAY()) ELSE JSON_ARRAY() END)";
     $value = "JSON_EXTRACT({$values}, CONCAT('\$[', acl_values.i - 1, ']'))";
     $public = "JSON_EXTRACT(acl, '\$.\"read\".\"public\"')";
 
     $id = $acl->principalIdGrant('acl', 'app_users', 42);
     $role = $acl->roleGrant('acl', 'member');
 
-    expect($acl->unrestrictedRead('acl')->sql)->toBe("(COALESCE(JSON_TYPE(JSON_EXTRACT(acl, '\$.\"read\"')), 'NULL') = 'NULL')")
-        ->and($acl->publicRead('acl')->sql)->toBe("(JSON_TYPE({$public}) = 'BOOLEAN' AND JSON_UNQUOTE({$public}) = 'true')")
+    expect($acl->unrestrictedRead('acl')->sql)->toBe("(COALESCE(CAST(JSON_TYPE(JSON_EXTRACT(acl, '\$.\"read\"')) AS BINARY), 'NULL') = 'NULL')")
+        ->and($acl->publicRead('acl')->sql)->toBe("(CAST(JSON_TYPE({$public}) AS BINARY) = 'BOOLEAN' AND CAST(JSON_UNQUOTE({$public}) AS BINARY) = 'true')")
         ->and($id->sql)->toBe(
             "(EXISTS (SELECT 1 FROM JSON_TABLE({$values}, '\$[*]' COLUMNS (i FOR ORDINALITY)) AS acl_values"
-            ." WHERE JSON_TYPE({$value}) IN ('INTEGER', 'UNSIGNED INTEGER') AND CAST({$value} AS CHAR) = ?))"
+            ." WHERE CAST(JSON_TYPE({$value}) AS BINARY) IN ('INTEGER', 'UNSIGNED INTEGER') AND CAST({$value} AS CHAR) = ?))"
         )
         ->and($id->bindings)->toBe(['42'])
         ->and($role->sql)->toContain("JSON_EXTRACT(acl, '\$.\"read\".\"roles\"')")
-        ->and($role->sql)->toContain("= 'STRING' AND CAST(JSON_UNQUOTE(")
+        ->and($role->sql)->toContain(" AS BINARY) = 'STRING' AND CAST(JSON_UNQUOTE(")
         ->and($role->sql)->toContain('AS BINARY) = CAST(? AS BINARY)')
         ->and($role->bindings)->toBe(['member']);
 
     // JSON_CONTAINS and MEMBER OF compare numbers numerically (5.0 would equal 5).
-    foreach ([$id->sql, $role->sql] as $sql) {
-        expect($sql)->not->toContain('JSON_CONTAINS')->and($sql)->not->toContain('MEMBER OF');
+    // Contract 4.12: every JSON_TYPE is compared as binary, and no '[]' text is a result.
+    foreach ([$id->sql, $role->sql, $acl->unrestrictedRead('acl')->sql, $acl->publicRead('acl')->sql] as $sql) {
+        expect($sql)->not->toContain('JSON_CONTAINS')->and($sql)->not->toContain('MEMBER OF')
+            ->and(substr_count($sql, 'JSON_TYPE('))->toBe(substr_count($sql, 'CAST(JSON_TYPE('))
+            ->and($sql)->not->toContain("'[]'");
     }
 });
 
