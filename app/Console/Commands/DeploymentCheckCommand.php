@@ -482,7 +482,7 @@ class DeploymentCheckCommand extends Command
             }
 
             if (! $engine->isSupported()) {
-                return $this->unsupportedEngineCheck($connection->getDriverName());
+                return $this->unsupportedEngineCheck($engine);
             }
 
             // MySQL and MariaDB: the version row is one of the engine's own checks.
@@ -504,11 +504,11 @@ class DeploymentCheckCommand extends Command
      * tests) keeps working outside production, but no security path runs as SQL there, so
      * production refuses it.
      */
-    protected function unsupportedEngineCheck(string $driver): array
+    protected function unsupportedEngineCheck(Engine $engine): array
     {
         return $this->isProduction()
-            ? $this->check('database', 'FAIL', "Connected ({$driver}), which Core 1.2.0 does not support in production. Use PostgreSQL 16, MySQL 8.4 or MariaDB 10.11 / 11.4.")
-            : $this->check('database', 'WARN', "Connected ({$driver}). Core 1.2.0 supports PostgreSQL, MySQL and MariaDB; this engine is refused in production.");
+            ? $this->check('database', 'FAIL', "Connected ({$engine->label()}): Core 1.2.0 does not support this database in production. Use PostgreSQL 16, MySQL 8.4 or MariaDB 10.11 / 11.4.")
+            : $this->check('database', 'WARN', "Connected ({$engine->label()}). Core 1.2.0 supports PostgreSQL, MySQL and MariaDB; this database is refused in production.");
     }
 
     /**
