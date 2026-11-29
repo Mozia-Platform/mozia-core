@@ -108,7 +108,7 @@ test('capabilities state the D5 and D7 differences and the security paths still 
         'partitioning' => false,
         'field_indexes' => false,
         'transactional_ddl' => false,
-        'statement_timeout' => false,
+        'statement_timeout' => true, // DB-5
         'sql_record_acl' => false,
         'sql_search' => false,
         'sql_relation_references' => false,
@@ -321,5 +321,99 @@ describe('DB-4 query engine', function () {
 
         $refuse->invoke(null, (new App\Support\Query\RecordQueryParser)->parseFromArray(['a' => 'x', 'b' => ['$in' => [1, 'y']]])->conditions);
         expect(true)->toBeTrue();
+    });
+});
+
+/*
+|--------------------------------------------------------------------------
+| DB-5: portable $regex (PGC-3), MySQL-family execution limit and error codes (D3)
+|--------------------------------------------------------------------------
+*/
+
+describe('DB-5 portable regex and limits', function () {
+    test('each engine renders the portable pattern to the D3 meaning', function () {
+        $regex = App\Support\Query\Regex\PortableRegex::parse('^a.(b|c)[0-9\-]{2,}x*$');
+
+        // [PG-CHANGE D3] PGC-3: only the subset reaches ARE; its defaults are the D3 meaning.
+        expect((new PostgresRegexSql)->render($regex))->toBe('^a.(?:b|c)[0-9\-]{2,}x*$')
+            ->and((new PostgresRegexSql)->matches('E'))->toBe('E ~ ?')
+            ->and((new MySqlFamilyRegexSql)->render($regex))->toBe('(?-imsx)^a(?s:.)(?:b|c)[0-9\-]{2,}x*\z')
+            ->and((new MySqlFamilyRegexSql)->matches('E'))->toBe('E REGEXP ?')
+            ->and($regex->toPcre())->toBe('/^a(?s:.)(?:b|c)[0-9\-]{2,}x*\z/u');
+    });
+
+    test('a $regex reads the stored string only and binds the rendering (PGC-3)', function (string $driver) {
+        $builder = app(RecordQueryBuilder::class);
+        config()->set('database.default', $driver);
+        $records = Modules\Records\app\Models\Record::query();
+
+        (new ReflectionMethod($builder, 'applyJsonCondition'))
+            ->invoke($builder, $records, 'title', App\Support\Query\Operators::Regex, '^J.n$');
+
+        $dialect = (new DialectResolver)->for(connectionWithDriver($driver));
+        $where = $records->getQuery()->wheres[0];
+
+        expect($where['sql'])->toBe($dialect->regex()->matches($dialect->json()->stringValue('title')))
+            ->and($records->getBindings())->toBe([$dialect->regex()->render(App\Support\Query\Regex\PortableRegex::parse('^J.n$'))]);
+    })->with(['pgsql', 'mysql', 'mariadb']);
+
+    test('the MySQL family classifies its timeout, regex and lock codes', function (int $code, string $message, ?QueryErrorKind $kind) {
+        $error = new QueryException('mysql', 'select 1', [], new PDOException('x'));
+        $error->errorInfo = ['HY000', $code, $message];
+
+        expect((new App\Support\Database\Dialect\MySql\MySqlFamilyQueryErrorClassifier)->classify($error))->toBe($kind);
+    })->with([
+        'MySQL max_execution_time' => [3024, 'maximum statement execution time exceeded', QueryErrorKind::StatementTimeout],
+        'MariaDB max_statement_time' => [1969, 'max_statement_time exceeded', QueryErrorKind::StatementTimeout],
+        'ICU time limit' => [3699, 'Timeout exceeded in regular expression match.', QueryErrorKind::StatementTimeout],
+        'ICU stack limit' => [3698, 'Overflow in the regular expression backtrack stack.', QueryErrorKind::StatementTimeout],
+        'ICU syntax' => [3692, 'Syntax error in regular expression', QueryErrorKind::InvalidRegex],
+        'PCRE2 match limit' => [1139, "Got error 'match limit exceeded' from regexp", QueryErrorKind::StatementTimeout],
+        'PCRE2 syntax' => [1139, "Got error 'missing )' from regexp", QueryErrorKind::InvalidRegex],
+        'deadlock' => [1213, 'Deadlock found', QueryErrorKind::Deadlock],
+        'lock wait' => [1205, 'Lock wait timeout exceeded', QueryErrorKind::LockWaitTimeout],
+        'anything else' => [1062, 'Duplicate entry', null],
+    ]);
+
+    test('the MySQL family limit is set, then put back after success and after an error', function (Engine $engine, string $previous, string $set, string $restore) {
+        foreach ([false, true] as $fails) {
+            $connection = Mockery::mock(Connection::class);
+            $variable = $engine === Engine::MariaDb ? 'max_statement_time' : 'max_execution_time';
+            $connection->shouldReceive('selectOne')->once()->with("SELECT @@SESSION.{$variable} AS v")->andReturn((object) ['v' => $previous]);
+            $connection->shouldReceive('statement')->once()->ordered()->with("SET SESSION {$variable} = {$set}");
+            $connection->shouldReceive('statement')->once()->ordered()->with("SET SESSION {$variable} = {$restore}");
+
+            $session = new App\Support\Database\Dialect\MySql\MySqlFamilySessionSql($connection, fn (): Engine => $engine);
+
+            if ($fails) {
+                expect(fn () => $session->withStatementTimeout(250, fn () => throw new RuntimeException('timed out')))
+                    ->toThrow(RuntimeException::class, 'timed out');
+            } else {
+                expect($session->withStatementTimeout(250, fn () => 'rows'))->toBe('rows');
+            }
+        }
+    })->with([
+        'MySQL' => [Engine::MySql, '0', '250', '0'],
+        'MySQL with a server default' => [Engine::MySql, '30000', '250', '30000'],
+        'MariaDB' => [Engine::MariaDb, '0.000000', '0.250', '0.000000'],
+        'MariaDB with a server default' => [Engine::MariaDb, '12.500000', '0.250', '12.500000'],
+    ]);
+
+    test('a limit that cannot be put back drops the connection instead of leaving it set', function () {
+        $connection = Mockery::mock(Connection::class);
+        $connection->shouldReceive('selectOne')->andReturn((object) ['v' => '0']);
+        $connection->shouldReceive('statement')->once()->ordered()->with('SET SESSION max_execution_time = 250');
+        $connection->shouldReceive('statement')->once()->ordered()->andThrow(new RuntimeException('gone away'));
+        $connection->shouldReceive('disconnect')->once();
+
+        $session = new App\Support\Database\Dialect\MySql\MySqlFamilySessionSql($connection, fn (): Engine => Engine::MySql);
+
+        expect($session->withStatementTimeout(250, fn () => 'rows'))->toBe('rows');
+    });
+
+    test('the MySQL family states the D3 limit once its session concern is in', function () {
+        expect((new DialectResolver)->for(connectionWithDriver('mariadb'))->capabilities()->statementTimeout)->toBeTrue()
+            ->and((new DialectResolver)->for(connectionWithDriver('mysql'))->capabilities()->statementTimeout)->toBeTrue()
+            ->and((new DialectResolver)->for(connectionWithDriver('sqlite'))->capabilities()->statementTimeout)->toBeFalse();
     });
 });

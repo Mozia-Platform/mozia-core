@@ -5,6 +5,8 @@ namespace App\Support\Query;
 use App\Support\Database\Dialect\DialectResolver;
 use App\Support\Database\Dialect\QueryErrorKind;
 use App\Support\Database\Dialect\SqlDialect;
+use App\Support\Query\Regex\InvalidPortableRegex;
+use App\Support\Query\Regex\PortableRegex;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\QueryException;
@@ -515,7 +517,10 @@ class RecordQueryBuilder
             Operators::Exists => $value
                 ? $builder->whereRaw("NOT ({$missingCheck})")
                 : $builder->whereRaw($missingCheck),
-            Operators::Regex => $this->applyRegexCondition($builder, $extract, $value),
+            // D3 (PGC-3): strings only. The operand used to be the text rendering, so a
+            // number or a boolean matched by its digits or its spelling -- which differ
+            // between engines (`1.50` against `1.5`, MariaDB's quoted text).
+            Operators::Regex => $this->applyRegexCondition($builder, $this->jsonStringExpression($field), $value, $field),
         };
     }
 
@@ -786,9 +791,23 @@ class RecordQueryBuilder
         return $this->dialect()->json()->booleanValue($field);
     }
 
-    protected function applyRegexCondition(Builder $builder, string $extract, string $value): void
+    /**
+     * D3: the pattern is parsed into the portable subset and rendered for the engine; the
+     * rendering is what is bound, never the caller's text. RecordQueryParser has already
+     * refused anything outside the subset with its reason; a QueryDTO built without the
+     * parser is held to the same rule here.
+     */
+    protected function applyRegexCondition(Builder $builder, string $expr, string $value, string $field): void
     {
-        $builder->whereRaw($this->dialect()->regex()->matches($extract), [$value]);
+        try {
+            $regex = PortableRegex::parse($value);
+        } catch (InvalidPortableRegex $e) {
+            throw ValidationException::withMessages(['where' => ["\$regex for {$field} ".$e->getMessage()]]);
+        }
+
+        $sql = $this->dialect()->regex();
+
+        $builder->whereRaw($sql->matches($expr), [$sql->render($regex)]);
     }
 
     /**

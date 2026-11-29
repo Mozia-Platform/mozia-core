@@ -85,7 +85,10 @@ class MySqlFamilyDialect implements SqlDialect
 
     public function session(): SessionSql
     {
-        return $this->session ??= new MySqlFamilySessionSql;
+        // DB-5: the limit is set on this connection, under the variable this engine has.
+        // The engine is asked only when a limit is applied, so capabilities() stays
+        // connection-free.
+        return $this->session ??= new MySqlFamilySessionSql($this->connection, $this->engine(...));
     }
 
     public function errors(): QueryErrorClassifier

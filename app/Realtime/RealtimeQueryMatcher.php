@@ -4,6 +4,8 @@ namespace App\Realtime;
 
 use App\Support\Query\Operators;
 use App\Support\Query\QueryDTO;
+use App\Support\Query\Regex\InvalidPortableRegex;
+use App\Support\Query\Regex\PortableRegex;
 use Modules\Records\app\Models\Record;
 
 /**
@@ -167,7 +169,24 @@ class RealtimeQueryMatcher
             Operators::In => in_array($actual, (array) $expected),
             Operators::Nin => ! in_array($actual, (array) $expected),
             Operators::Exists => $expected ? ($actual !== null) : ($actual === null),
-            Operators::Regex => is_string($actual) && @preg_match("/{$expected}/", $actual) === 1,
+            Operators::Regex => is_string($actual) && is_string($expected) && $this->regexMatches($expected, $actual),
         };
+    }
+
+    /**
+     * D3: the same portable pattern, with the same meaning, as the SQL a list reads with
+     * (PortableRegex is the reference the engines are tested against). The raw pattern
+     * used to go between `/` delimiters as written, so an unescaped `/` broke it and `.`,
+     * `$` and case followed PHP's defaults rather than the engine's. The subscribe request
+     * has already refused a pattern outside the subset; one that is not parsed matches
+     * nothing.
+     */
+    protected function regexMatches(string $pattern, string $subject): bool
+    {
+        try {
+            return PortableRegex::parse($pattern)->matches($subject);
+        } catch (InvalidPortableRegex) {
+            return false;
+        }
     }
 }
