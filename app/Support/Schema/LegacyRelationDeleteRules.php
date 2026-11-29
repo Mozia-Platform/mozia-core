@@ -3,6 +3,10 @@
 namespace App\Support\Schema;
 
 use App\Exceptions\RelationDeleteRestrictedException;
+use App\Support\Database\Dialect\Contracts\RelationReferenceSql;
+use App\Support\Database\Dialect\DialectResolver;
+use App\Support\Database\Dialect\SqlDialect;
+use App\Support\Database\Dialect\UnsupportedEngineException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Validation\ValidationException;
 use Modules\Collections\app\Models\Collection;
@@ -32,6 +36,13 @@ use Modules\Records\app\Models\Record;
  *   finds it soft-deleted, and the write is refused as a missing target;
  * - the writer first: the delete's FOR UPDATE waits, and its reference query (a new
  *   statement, so a new snapshot under READ COMMITTED) sees the committed reference.
+ * That second case needs READ COMMITTED: PostgreSQL's default, and the isolation level
+ * Core sets on its MySQL and MariaDB connections (P5). Under InnoDB's default REPEATABLE
+ * READ the reference query would read the snapshot taken before the wait.
+ *
+ * The reference queries are SQL on every engine (Core 1.2.0, DB-8): the dialect's
+ * RelationReferenceSql, never a scan of the referencing records in PHP. An engine without
+ * it is refused (UnsupportedEngineException) rather than checked another way.
  *
  * Relations to `app_users` are not covered: Core has no API that deletes an app user.
  */
@@ -179,15 +190,12 @@ class LegacyRelationDeleteRules
             return;
         }
 
-        $lock = Record::query()
+        $live = Record::query()
             ->where('app_id', $collection->app_id)
-            ->where('collection_id', $collection->id)
-            ->orderBy('id')
-            ->lockForUpdate()
-            ->select('id');
+            ->where('collection_id', $collection->id);
 
-        // Counted in the database so a large collection's ids are never loaded into PHP.
-        $lock->getConnection()->query()->fromSub($lock, 'locked')->count();
+        // Locked in the database, ascending id, without loading every id into PHP.
+        $this->dialect($live)->locks()->lockForUpdateCount($live);
 
         foreach ($rules as $rule) {
             $referencing = Record::query()
@@ -320,22 +328,9 @@ class LegacyRelationDeleteRules
      */
     protected function referencesRecord(Builder $referencing, string $field, int $id): bool
     {
-        if ($referencing->getConnection()->getDriverName() === 'pgsql') {
-            return $referencing
-                ->whereRaw(
-                    'EXISTS (SELECT 1 '.$this->referencedIdsSql($referencing).' WHERE ids.n = CAST(? AS numeric))',
-                    self::bindingsFor($field, [$id]),
-                )
-                ->exists();
-        }
+        $exists = $this->references($referencing)->referencesId($this->dataColumn($referencing), $field, $id);
 
-        foreach ($referencing->select(['id', 'data'])->lazyById(500) as $candidate) {
-            if (in_array($id, self::referencedIds($candidate->data[$field] ?? null), true)) {
-                return true;
-            }
-        }
-
-        return false;
+        return $referencing->whereRaw($exists->sql, $exists->bindings)->exists();
     }
 
     /**
@@ -345,64 +340,44 @@ class LegacyRelationDeleteRules
      */
     protected function referencesAnyLiveRecordIn(Builder $referencing, string $field, Collection $target): bool
     {
-        if ($referencing->getConnection()->getDriverName() === 'pgsql') {
-            // ids.n is numeric and may exceed bigint; the CASE keeps the cast from ever
-            // seeing a value out of range (PostgreSQL does not order AND operands).
-            return $referencing
-                ->whereRaw(
-                    'EXISTS (SELECT 1 '.$this->referencedIdsSql($referencing).' WHERE EXISTS ('
-                    .'SELECT 1 FROM records AS t WHERE t.app_id = ? AND t.collection_id = ? AND t.deleted_at IS NULL '
-                    .'AND t.id = CASE WHEN ids.n >= 1 AND ids.n <= 9223372036854775807 THEN CAST(ids.n AS bigint) END))',
-                    self::bindingsFor($field, [$target->app_id, $target->id]),
-                )
-                ->exists();
-        }
+        $exists = $this->references($referencing)
+            ->referencesLiveRecordIn($this->dataColumn($referencing), $field, (int) $target->app_id, (int) $target->id);
 
-        foreach ($referencing->select(['id', 'data'])->lazyById(500) as $candidate) {
-            $ids = self::referencedIds($candidate->data[$field] ?? null);
-
-            if ($ids !== [] && Record::query()
-                ->where('app_id', $target->app_id)
-                ->where('collection_id', $target->id)
-                ->whereIn('id', $ids)
-                ->exists()) {
-                return true;
-            }
-        }
-
-        return false;
+        return $referencing->whereRaw($exists->sql, $exists->bindings)->exists();
     }
 
     /**
-     * FROM clause yielding one row per id that the referencing record's field names, as
-     * `ids.n` (numeric, NULL for a value that names none). A scalar is read as a
-     * one-element array, so both shapes are read whatever the field's `mode`.
-     *
-     * Bindings, in order: the field name three times, then NUMERIC_STRING_PATTERN
-     * (see bindingsFor()).
+     * The dialect's reference SQL, or a refusal: a security path never falls back to PHP.
      *
      * @param  Builder<Record>  $referencing
      */
-    protected function referencedIdsSql(Builder $referencing): string
+    protected function references(Builder $referencing): RelationReferenceSql
     {
-        $value = $referencing->getQuery()->getGrammar()->wrap($referencing->qualifyColumn('data')).' -> CAST(? AS text)';
+        $dialect = $this->dialect($referencing);
 
-        return "FROM jsonb_array_elements(CASE WHEN jsonb_typeof({$value}) = 'array' THEN {$value} ELSE jsonb_build_array({$value}) END) AS rel(e) "
-            .'CROSS JOIN LATERAL (SELECT CASE jsonb_typeof(rel.e) '
-            ."WHEN 'number' THEN trunc(CAST(rel.e #>> '{}' AS numeric)) "
-            ."WHEN 'string' THEN CASE WHEN (rel.e #>> '{}') ~ CAST(? AS text) THEN trunc(CAST(rel.e #>> '{}' AS numeric)) END "
-            .'END AS n) AS ids';
+        if (! $dialect->capabilities()->sqlRelationReferences) {
+            throw UnsupportedEngineException::for($dialect->engine(), 'The relation delete-rule reference check');
+        }
+
+        return $dialect->relations();
     }
 
     /**
-     * The bindings referencedIdsSql() needs, followed by $more.
-     *
-     * @param  array<int, mixed>  $more
-     * @return array<int, mixed>
+     * @param  Builder<Record>  $query
      */
-    protected static function bindingsFor(string $field, array $more): array
+    protected function dialect(Builder $query): SqlDialect
     {
-        return [$field, $field, $field, self::NUMERIC_STRING_PATTERN, ...$more];
+        return app(DialectResolver::class)->for($query->getConnection());
+    }
+
+    /**
+     * The referencing rows' `data` column, qualified and wrapped.
+     *
+     * @param  Builder<Record>  $referencing
+     */
+    protected function dataColumn(Builder $referencing): string
+    {
+        return $referencing->getQuery()->getGrammar()->wrap($referencing->qualifyColumn('data'));
     }
 
     /**
@@ -425,12 +400,13 @@ class LegacyRelationDeleteRules
     }
 
     /**
-     * Ids a stored value names, scalar or list, whatever the field's mode (the PHP twin
-     * of referencedIdsSql(), for engines other than PostgreSQL).
+     * Ids a stored value names, scalar or list, whatever the field's mode: the definition
+     * every engine's RelationReferenceSql is tested against (RelationReferenceDifferentialTest).
+     * Not used to decide a delete; that is SQL.
      *
      * @return array<int, int>
      */
-    protected static function referencedIds(mixed $value): array
+    public static function referencedIds(mixed $value): array
     {
         $values = is_array($value) ? (array_is_list($value) ? $value : []) : [$value];
         $ids = [];

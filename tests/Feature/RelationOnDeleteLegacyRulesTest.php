@@ -37,8 +37,11 @@ use Modules\Records\app\Services\RecordService;
 | SHARE on their targets (in id order, interleaved with FOR UPDATE on the record being
 | updated), and a target that disappears between validation and the write is refused
 | exactly as a missing one. That the two lock modes serialise a real concurrent delete
-| and write is PostgreSQL's row-lock behaviour; observing it needs two connections and
-| is not provable here.
+| and write is the engine's row-lock behaviour; observing it needs two connections and
+| is not provable here (DB-9, RestrictDeleteIsolationTest).
+|
+| Engine-neutral (Core 1.2.0, DB-8): the reference check is the dialect's SQL on every
+| engine, and the helpers read each grammar's quoting and lock spelling.
 */
 
 /**
@@ -126,6 +129,24 @@ function odlCapture(callable $run): array
     return $statements;
 }
 
+/** The records table as this connection's grammar quotes it, lowercased. */
+function odlTable(string $table = 'records'): string
+{
+    return strtolower(DB::connection()->getQueryGrammar()->wrapTable($table));
+}
+
+/** How this connection's grammar spells a shared row lock. */
+function odlShare(): string
+{
+    return DB::connection()->getDriverName() === 'pgsql' ? ' for share' : ' lock in share mode';
+}
+
+/** A fragment every reference-check statement carries on this engine (DB-8). */
+function odlReferenceCheck(): string
+{
+    return DB::connection()->getDriverName() === 'pgsql' ? 'jsonb_array_elements' : 'json_table';
+}
+
 /** Index of the first statement containing every needle, or null. */
 function odlFirst(array $statements, string ...$needles): ?int
 {
@@ -148,13 +169,13 @@ function odlRecordLocks(array $statements): array
     $locks = [];
 
     foreach ($statements as $sql) {
-        if (! str_contains($sql, '"records"')) {
+        if (! str_contains($sql, odlTable())) {
             continue;
         }
 
         if (str_contains($sql, ' for update')) {
             $locks[] = 'update';
-        } elseif (str_contains($sql, ' for share')) {
+        } elseif (str_contains($sql, odlShare())) {
             $locks[] = 'share';
         }
     }
@@ -537,8 +558,8 @@ test('deleting a collection whose live records are referenced through a stored r
         ->and(Record::query()->find($customer->id))->not->toBeNull();
 
     // The collection's records are locked before references are looked for.
-    $lockedAt = odlFirst($statements, '"records"', ' for update');
-    $checkedAt = odlFirst($statements, 'jsonb_array_elements');
+    $lockedAt = odlFirst($statements, odlTable(), ' for update');
+    $checkedAt = odlFirst($statements, odlReferenceCheck());
 
     expect($lockedAt)->not->toBeNull()
         ->and($checkedAt)->not->toBeNull()
@@ -605,8 +626,8 @@ test('a record delete locks the target FOR UPDATE before it looks for references
         ->deleteJson(odlRecordUrl($app, $customers, $customer))
         ->assertStatus(409));
 
-    $lockedAt = odlFirst($statements, '"records"', ' for update');
-    $checkedAt = odlFirst($statements, 'jsonb_array_elements');
+    $lockedAt = odlFirst($statements, odlTable(), ' for update');
+    $checkedAt = odlFirst($statements, odlReferenceCheck());
 
     // The delete's own lock (5.7), then A2's on the same row, which it already holds.
     expect(odlRecordLocks($statements))->toBe(['update', 'update'])
@@ -624,8 +645,8 @@ test('creating a record through a ruled relation locks its target FOR SHARE befo
         ->postJson(odlRecordUrl($app, $orders), ['data' => ['title' => 'first', 'customer' => $customer->id]])
         ->assertCreated());
 
-    $lockedAt = odlFirst($statements, '"records"', ' for share');
-    $insertedAt = odlFirst($statements, 'insert into "records"');
+    $lockedAt = odlFirst($statements, odlTable(), odlShare());
+    $insertedAt = odlFirst($statements, 'insert into '.odlTable());
 
     expect(odlRecordLocks($statements))->toBe(['share'])
         ->and($lockedAt)->not->toBeNull()

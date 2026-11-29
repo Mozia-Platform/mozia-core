@@ -104,17 +104,22 @@ it('never promotes an existing ordinary account', function (): void {
 })->group('install');
 
 it('refuses while another bootstrap holds the installation lock', function (): void {
-    // A second database session holds the lock, exactly as a concurrent bootstrap would.
-    $config = config('database.connections.pgsql');
-    $other = new PDO("pgsql:host={$config['host']};port={$config['port']};dbname={$config['database']}", $config['username'], $config['password']);
-    $other->query('SELECT pg_advisory_lock('.\App\Console\Commands\BootstrapAdmin::LOCK_KEY.')');
+    // A second database session holds the lock, exactly as a concurrent bootstrap would:
+    // PostgreSQL's advisory lock, or GET_LOCK on MySQL and MariaDB.
+    $config = config('database.connections.'.config('database.default'));
+    $postgres = $config['driver'] === 'pgsql';
+    $dsn = ($postgres ? 'pgsql' : 'mysql').":host={$config['host']};port={$config['port']};dbname={$config['database']}";
+    $other = new PDO($dsn, $config['username'], $config['password']);
+    $key = \App\Console\Commands\BootstrapAdmin::LOCK_KEY;
+    $name = $other->quote(\App\Console\Commands\BootstrapAdmin::LOCK_NAME);
+    $other->query($postgres ? "SELECT pg_advisory_lock({$key})" : "SELECT GET_LOCK({$name}, 0)");
 
     try {
         $this->artisan('mozia:bootstrap-admin', rel05Admin())
             ->expectsOutputToContain('Another administrator bootstrap is running')
             ->assertFailed();
     } finally {
-        $other->query('SELECT pg_advisory_unlock('.\App\Console\Commands\BootstrapAdmin::LOCK_KEY.')');
+        $other->query($postgres ? "SELECT pg_advisory_unlock({$key})" : "SELECT RELEASE_LOCK({$name})");
     }
 
     expect(User::query()->count())->toBe(0);

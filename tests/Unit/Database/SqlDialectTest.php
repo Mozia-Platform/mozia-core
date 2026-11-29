@@ -103,8 +103,9 @@ test('capabilities state the D5 and D7 differences and the security paths still 
     ])
         ->and($postgres->securityPathsInSql())->toBeTrue();
 
-    // Each `false` below that is a security path or the D3 limit flips to true in the task
-    // that implements it (DB-5..DB-8); partitioning and field indexes stay false (D7, D5).
+    // The security paths and the D3 limit are SQL on the MySQL family since DB-5..DB-8;
+    // partitioning and field indexes stay false (D7, D5), and DDL is never transactional.
+    // DB-8: the relation references are SQL.
     expect($mysql->toArray())->toBe([
         'partitioning' => false,
         'field_indexes' => false,
@@ -112,10 +113,10 @@ test('capabilities state the D5 and D7 differences and the security paths still 
         'statement_timeout' => true, // DB-5
         'sql_record_acl' => true, // DB-6
         'sql_search' => true, // DB-7
-        'sql_relation_references' => false,
+        'sql_relation_references' => true, // DB-8
         'temporal_type' => 'datetime',
     ])
-        ->and($mysql->securityPathsInSql())->toBeFalse()
+        ->and($mysql->securityPathsInSql())->toBeTrue()
         ->and(array_filter($unsupported->toArray(), fn (bool|string $value): bool => $value === true))->toBe([])
         ->and($unsupported->temporalType)->toBe('timestamp');
 });
