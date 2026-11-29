@@ -14,6 +14,7 @@ import {
     Users,
     Webhook,
 } from 'lucide-react';
+import { useDatabaseProfile } from '@/hooks/use-database-profile';
 import { usePlatformFeatures } from '@/hooks/use-platform-features';
 import AppLayout from '@/layouts/app-layout';
 import type { BreadcrumbItem, MoziaApp } from '@/types';
@@ -22,6 +23,7 @@ import { Badge } from '@/ui/badge';
 export default function AppShow({ app }: { app: { data: MoziaApp } }) {
     const appData = app.data;
     const features = usePlatformFeatures();
+    const database = useDatabaseProfile();
 
     const breadcrumbs: BreadcrumbItem[] = [
         { title: 'Apps', href: '/apps' },
@@ -150,6 +152,15 @@ export default function AppShow({ app }: { app: { data: MoziaApp } }) {
                                 {appData.owner?.name || 'You'}
                             </dd>
                         </div>
+                        {database && (
+                            <div className="flex items-center gap-1.5">
+                                <Database className="size-4" aria-hidden />
+                                <dt>Database</dt>
+                                <dd className="font-medium text-foreground">
+                                    {database.label}
+                                </dd>
+                            </div>
+                        )}
                     </dl>
                 </div>
 

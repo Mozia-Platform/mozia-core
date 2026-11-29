@@ -2,6 +2,7 @@ import { Head, router, useForm } from '@inertiajs/react';
 import { Plus, Trash2 } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 import { CollectionCard } from '@/components/mozia/collection-card';
+import { FieldIndexNotice } from '@/components/mozia/field-index-notice';
 import AppLayout from '@/layouts/app-layout';
 import { ApiError, collectionsApi } from '@/services/api';
 import type {
@@ -220,6 +221,7 @@ export default function CollectionsIndex({
                                             Add Field
                                         </Button>
                                     </div>
+                                    <FieldIndexNotice />
                                     <div className="max-h-72 space-y-3 overflow-y-auto pr-1">
                                         {data.schema.fields.map(
                                             (field, index) => (
