@@ -12,6 +12,7 @@ use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Routing\Controller;
 use Modules\Apps\app\Models\App;
 use Modules\Collections\app\Models\Collection;
@@ -23,6 +24,7 @@ use Modules\Records\app\Services\RecordService;
 use Modules\Records\app\Support\RecordWriteAuthorizer;
 use Modules\Records\app\Support\RelationAccessGuard;
 use Modules\Records\app\Transformers\RecordResource;
+use Modules\Records\app\Transformers\RecordWriteReceiptResource;
 
 class RecordController extends Controller
 {
@@ -220,7 +222,7 @@ class RecordController extends Controller
             nameableAppUserIds: $nameable,
         );
 
-        return $this->createdResponse(new RecordResource($record));
+        return $this->createdResponse($this->writeResponseResource($app, $collection, $record));
     }
 
     /**
@@ -302,7 +304,7 @@ class RecordController extends Controller
             nameableAppUserIds: $nameable,
         );
 
-        return $this->resourceResponse(new RecordResource($record));
+        return $this->resourceResponse($this->writeResponseResource($app, $collection, $record));
     }
 
     /**
@@ -316,7 +318,25 @@ class RecordController extends Controller
 
         $this->recordService->delete($record);
 
+        // Carries no record content, so there is nothing for A3 to withhold here.
         return $this->deletedResponse('Record deleted successfully.');
+    }
+
+    /**
+     * A3: the body of a successful create or update.
+     *
+     * Write permission does not imply read permission, so the record a write produced is
+     * returned only to a principal that may GET it -- the same decision show() makes, on
+     * the record as it now stands -- and then exactly as show() renders it, through
+     * RecordResource with its N1 metadata and field_access/N4 redaction. Anyone else gets
+     * a receipt with no data, ACL or owner. The write itself is unaffected: it has already
+     * been authorized and committed by the time this runs.
+     */
+    protected function writeResponseResource(App $app, Collection $collection, Record $record): JsonResource
+    {
+        return $this->recordAuthorization->mayReadWrittenRecord($this->principal(), $app, $collection, $record)
+            ? new RecordResource($record)
+            : new RecordWriteReceiptResource($record);
     }
 
     /**

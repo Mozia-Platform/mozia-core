@@ -339,9 +339,9 @@ test('only writer and master keys create, and a key write records no owner and n
 |
 | Writes by key are authorized by route capability alone, so a writer key updates every
 | record of its app, the owner-only and read.public rows it cannot GET included. Only the
-| status and the stored value are pinned here. What the 200 body contains for a record the
-| key cannot GET is a KNOWN LIMITATION under review (A7: the update response is the full
-| RecordResource), not a contract, and is deliberately left unasserted.
+| status and the stored value are pinned here. What the 200 body contains is pinned by
+| ProtectedWriteResponseTest (A3): the GET body where the key reads the record, a receipt
+| without data, acl or created_by where it does not.
 */
 
 test('only writer and master keys update, and they update every record of their app', function (AppKeyType $type, string $kind, string $method): void {
