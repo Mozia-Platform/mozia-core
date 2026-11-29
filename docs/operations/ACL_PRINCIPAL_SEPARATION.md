@@ -228,16 +228,29 @@ WHERE r.acl IS NOT NULL
 Move each reviewed entry to the key for the principal you meant. Take a backup of
 `records.acl` first — this is the destructive step.
 
+The entries are **added** to the target list, never written over it: a record that already
+has `app_users: [7]` and the legacy `users: [9]` ends with `app_users: [7, 9]`. Existing
+entries come first, and a value already in the list is not added twice. To move the
+entries to `dashboard_users` instead, replace `app_users` with `dashboard_users` everywhere
+in the statement. A record whose target is present but not a list (an object, a number,
+`null`) is not changed: rewrite that ACL through the record API instead. Check that the
+statement reports one row.
+
 ```sql
 -- One record, one decision. Repeat per reviewed id; never run this unfiltered.
 UPDATE records
 SET acl = jsonb_set(
-      acl #- '{read,users}',
-      '{read,app_users}',           -- or '{read,dashboard_users}'
-      acl -> 'read' -> 'users'
-    )
+         acl #- '{read,users}',
+         '{read,app_users}',
+         COALESCE((SELECT jsonb_agg(d.v ORDER BY d.n)
+                   FROM (SELECT DISTINCT ON (e.v::text) e.v, e.n
+                         FROM jsonb_array_elements(COALESCE(acl -> 'read' -> 'app_users', '[]'::jsonb)
+                                                   || (acl -> 'read' -> 'users')) WITH ORDINALITY AS e(v, n)
+                         ORDER BY e.v::text, e.n) AS d), '[]'::jsonb)
+       )
 WHERE id = :record_id
-  AND jsonb_typeof(acl -> 'read' -> 'users') = 'array';
+  AND jsonb_typeof(acl -> 'read' -> 'users') = 'array'
+  AND (acl -> 'read' -> 'app_users' IS NULL OR jsonb_typeof(acl -> 'read' -> 'app_users') = 'array');
 ```
 
 Entries you cannot account for should be **deleted rather than guessed** (`acl #-
