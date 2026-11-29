@@ -66,8 +66,19 @@ class MySqlFamilySearchSql implements SearchSql
         $poisoned = $this->poisoned($typed, $untyped);
         $redacted = $this->fieldsMatch($data, $this->merge([$typed, $untyped]));
 
+        // Probe run 175, PRB-14 (MariaDB): MariaDB keeps record JSON as written, so a key or
+        // string stored with an escape (\u00e9, \", \\) is enumerated and searched as that
+        // escaped text, while a hidden name read from the ACL is decoded. The two never
+        // compare equal, so a hidden key was not excluded and its field matched. A row
+        // whose data holds any backslash therefore matches nothing for a subject with
+        // hidden fields there: fail closed, as a poisoned row. Rows with no hidden fields
+        // keep the open match. MySQL normalises its JSON and needs no such guard.
+        $escaped = $this->engine() === Engine::MariaDb
+            ? "LOCATE(X'5C', CAST({$data} AS BINARY)) = 0 AND "
+            : '';
+
         return new SqlFragment(
-            '(CASE WHEN '.$this->carriesHiddenFields($acl)->sql." THEN (NOT {$poisoned} AND {$redacted}) ELSE {$open} END)",
+            '(CASE WHEN '.$this->carriesHiddenFields($acl)->sql." THEN ({$escaped}NOT {$poisoned} AND {$redacted}) ELSE {$open} END)",
             [$pattern, $pattern, $pattern, $pattern],
         );
     }
@@ -199,8 +210,11 @@ class MySqlFamilySearchSql implements SearchSql
 
     protected function collation(): string
     {
-        $engine = $this->engine === null ? Engine::MySql : ($this->engine)();
+        return self::COLLATIONS[$this->engine() === Engine::MariaDb ? 'mariadb' : 'mysql'];
+    }
 
-        return self::COLLATIONS[$engine === Engine::MariaDb ? 'mariadb' : 'mysql'];
+    protected function engine(): Engine
+    {
+        return $this->engine === null ? Engine::MySql : ($this->engine)();
     }
 }

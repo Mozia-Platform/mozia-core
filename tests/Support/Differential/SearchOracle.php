@@ -2,7 +2,10 @@
 
 namespace Tests\Support\Differential;
 
+use App\Support\Database\Dialect\DialectResolver;
+use App\Support\Database\Dialect\Engine;
 use App\Support\Database\Dialect\HiddenFieldSubject;
+use Illuminate\Support\Facades\DB;
 use stdClass;
 
 /**
@@ -36,7 +39,7 @@ final class SearchOracle
         if ($subject !== null) {
             $names = self::hiddenNames($rawAcl, $subject);
 
-            if ($names === null) {
+            if ($names === null || self::escapedOnMariaDb($rawData, $rawAcl)) {
                 return false;
             }
 
@@ -135,6 +138,22 @@ final class SearchOracle
         }
 
         return $names;
+    }
+
+    /**
+     * MariaDB keeps record JSON as written and matches escaped keys and strings as their
+     * escaped text, so a row carrying hidden fields whose data holds a backslash matches
+     * nothing there (fail closed, probe run 175). PostgreSQL and MySQL normalise and are
+     * judged by the D1 rule alone.
+     */
+    protected static function escapedOnMariaDb(string $rawData, ?string $rawAcl): bool
+    {
+        $acl = $rawAcl === null ? null : json_decode($rawAcl, true);
+        $carries = is_array($acl) && is_array($acl['field_access'] ?? null) && array_key_exists('hidden_fields', $acl['field_access']);
+
+        return $carries
+            && str_contains($rawData, '\\')
+            && app(DialectResolver::class)->for(DB::connection())->engine() === Engine::MariaDb;
     }
 
     /** $map[$space][$key] as PHP reads it: an object key, or a list index. */
