@@ -402,8 +402,10 @@ describe('DB-4 query engine', function () {
         $manager = app(\App\Support\Database\SchemaIndexManager::class);
         $expression = new ReflectionMethod($manager, 'indexExpression');
 
-        expect($manager->indexName(5, 'title', 'string'))->toBe('idx_records_c5_title_c')
-            ->and($manager->indexName(5, 'author.name', 'relation'))->toBe('idx_records_c5_author_name_c')
+        // R2-F1b: the text tag sits after the collection id (SchemaIndexManagerTest).
+        expect($manager->indexName(5, 'title', 'string'))->toBe('idx_records_c5t_title')
+            ->and($manager->indexName(5, 'author.name', 'relation'))
+            ->toBe('idx_records_c5th_author_name_'.substr(hash('sha256', 'author.name'), 0, 10))
             ->and($manager->indexName(5, 'price', 'number'))->toBe('idx_records_c5_price')
             ->and($manager->indexName(5, 'qty', 'integer'))->toBe('idx_records_c5_qty')
             ->and($manager->indexName(5, 'done', 'boolean'))->toBe('idx_records_c5_done')
