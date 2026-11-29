@@ -360,8 +360,10 @@ test('POST returns 503 CLOUD_CODE_DISABLED and leaves no record, version or even
     $response->assertStatus(503)
         ->assertJson(['success' => false, 'code' => CloudCodeDisabledException::ERROR_CODE]);
 
+    // Scoped to this test's app: the table is shared, and rows committed outside a test
+    // transaction elsewhere (the two-connection race tests) are not this write's versions.
     expect(Record::query()->where('app_id', $app->id)->count())->toBe(0);
-    expect(RecordVersion::query()->count())->toBe(0);
+    expect(RecordVersion::query()->where('app_id', $app->id)->count())->toBe(0);
 });
 
 test('PUT returns 503 CLOUD_CODE_DISABLED and leaves the record and its version history untouched', function (): void {
@@ -373,7 +375,7 @@ test('PUT returns 503 CLOUD_CODE_DISABLED and leaves the record and its version 
         'data' => ['title' => 'original'],
     ]);
 
-    $versionsBefore = RecordVersion::query()->count();
+    $versionsBefore = RecordVersion::query()->where('app_id', $app->id)->count();
     activateHook($app, $collection, CloudHook::EVENT_AFTER_SAVE);
 
     $response = $this->actingAs($user, 'sanctum')
@@ -385,7 +387,7 @@ test('PUT returns 503 CLOUD_CODE_DISABLED and leaves the record and its version 
         ->assertJson(['success' => false, 'code' => CloudCodeDisabledException::ERROR_CODE]);
 
     expect($record->fresh()->data)->toBe(['title' => 'original']);
-    expect(RecordVersion::query()->count())->toBe($versionsBefore);
+    expect(RecordVersion::query()->where('app_id', $app->id)->count())->toBe($versionsBefore);
 });
 
 test('PATCH returns 503 CLOUD_CODE_DISABLED and leaves the record untouched', function (): void {

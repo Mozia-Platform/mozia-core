@@ -388,7 +388,9 @@ it('documents the audit SQL for every engine, with the record listing\'s own rea
     $compact = fn (string $text): string => preg_replace('/\s+/', '', $text);
 
     foreach (['count', 'backup', 'apply'] as $name) {
-        expect($compact($sql[$name]))->toContain($clause, "{$engine} {$name}");
+        // toContain() takes needles only (a second argument is another needle), so the
+        // label goes on a boolean assertion.
+        expect(str_contains($compact($sql[$name]), $clause))->toBeTrue("{$engine} {$name}: the selection must be the dialect's unrestrictedRead");
     }
 
     $join = $engine === 'pgsql' ? 'FROM' : 'JOIN';
