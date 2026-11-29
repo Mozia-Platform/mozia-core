@@ -704,10 +704,29 @@ test('the G15 sidecar restore starts the client exactly as mozia:restore does', 
         ->and($m[1][0])->toContain("sql_mode='".MySqlDumpTool::RESTORE_SQL_MODE."'")
         ->and($script)->toContain('--default-character-set=utf8mb4');
 
-    // And with the client's own commands turned off (QA2-DB12-14).
-    expect(preg_match('/sidecar mysql --defaults-extra-file=\S+ ([^\n]*)/', $script, $line))->toBe(1);
+    // And with the client's own commands turned off (QA2-DB12-14): the sidecar restore uses
+    // the MySQL flag list, defined once in the script.
+    expect($script)->toMatch('/sidecar mysql --defaults-extra-file=\S+ \$RESTORE_SAFETY_MYSQL /');
+});
 
-    foreach (MySqlDumpTool::RESTORE_SAFETY as $option) {
-        expect($line[1])->toContain($option);
+/*
+ * QA2-DB12-14: every script that runs a restore client defines the hardening flags per engine,
+ * exactly as Core's constants (G8 and G15 for their preflight and restores, staging for its
+ * restore). Read from the scripts; they come from feat/db-docker-01.
+ */
+test('the scripts harden the restore client exactly as mozia:restore does, per engine', function (): void {
+    $mysql = implode(' ', MySqlDumpTool::RESTORE_SAFETY);
+    $mariadb = implode(' ', MariaDbDumpTool::RESTORE_SAFETY);
+
+    foreach (['scripts/qualification/g8-backup-restore.sh', 'scripts/qualification/g15-docker-runtime.sh'] as $path) {
+        $script = (string) file_get_contents(base_path($path));
+
+        expect($script)->toContain("\nRESTORE_SAFETY_MYSQL=\"{$mysql}\"\n")
+            ->and($script)->toContain("\nRESTORE_SAFETY_MARIADB=\"{$mariadb}\"\n");
     }
+
+    $staging = (string) file_get_contents(base_path('scripts/backup-restore.sh'));
+
+    expect($staging)->toContain("restore_safety=\"{$mysql}\"")
+        ->and($staging)->toContain("restore_safety=\"{$mariadb}\"");
 });
