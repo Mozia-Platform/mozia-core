@@ -159,7 +159,10 @@ abstract class MySqlFamilyDumpTool implements DatabaseDumpTool
         $inspection = MySqlDumpInspection::of($file, MaintenanceWindow::TABLE);
 
         if ($inspection->unexpected !== null) {
-            throw new RuntimeException("The dump just made contains \"{$inspection->unexpected}\", which is not a line Mozia knows {$this->dumpBinary()} to write.");
+            // Every distinct unknown line (up to 10), so one run shows all a new client writes.
+            $lines = '"'.implode('", "', $inspection->unexpectedLines ?: [$inspection->unexpected]).'"';
+
+            throw new RuntimeException("The dump just made contains {$lines}, which is not a line Mozia knows {$this->dumpBinary()} to write.");
         }
 
         $this->ensureCovers($inspection, 'The dump just made');

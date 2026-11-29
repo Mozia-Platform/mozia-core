@@ -528,6 +528,35 @@ test('mariadb-dump 10.11 / 11.4 output, with one tuple per line after VALUES, is
         ->and($mixed->rows)->toBe(['apps' => 4]);
 });
 
+test('the image\'s mariadb-dump 11.8 autocommit save and restore SETs are accepted, exactly (F2 rc2)', function (): void {
+    $dir = btDir();
+    $inspection = MySqlDumpInspection::of(btLines($dir, "SET @OLD_AUTOCOMMIT=@@AUTOCOMMIT, @@AUTOCOMMIT=0;\nINSERT INTO `apps` VALUES\n(1,'a'),\n(2,'b');\nSET AUTOCOMMIT=@OLD_AUTOCOMMIT;\nSET @@AUTOCOMMIT=@OLD_AUTOCOMMIT;\nset autocommit=0;\ncommit;\n"));
+
+    expect($inspection->unexpected)->toBeNull()
+        ->and($inspection->unexpectedLines)->toBe([])
+        ->and($inspection->rows)->toBe(['apps' => 2]);
+});
+
+test('any other plain SET refuses the dump', function (string $set): void {
+    $inspection = MySqlDumpInspection::of(btLines(btDir(), $set."\n"));
+
+    expect($inspection->unexpected)->toBe(mb_strimwidth($set, 0, 80, '...'));
+})->with([
+    'NAMES sjis' => ['SET NAMES sjis;'],
+    'a backslash-free SQL mode' => ["SET SQL_MODE='NO_BACKSLASH_ESCAPES';"],
+    'autocommit saved with another setting' => ["SET @OLD_AUTOCOMMIT=@@AUTOCOMMIT, @@AUTOCOMMIT=0, SQL_MODE='ANSI_QUOTES';"],
+    'autocommit from a user variable of another name' => ['SET AUTOCOMMIT=@x;'],
+    'a statement after the restore SET' => ['SET AUTOCOMMIT=@OLD_AUTOCOMMIT;DROP DATABASE mozia_prod;'],
+    'a global setting' => ['SET GLOBAL AUTOCOMMIT=@OLD_AUTOCOMMIT;'],
+]);
+
+test('every distinct unknown line is listed, up to ten, the first one first', function (): void {
+    $inspection = MySqlDumpInspection::of(btLines(btDir(), "SET NAMES sjis;\nDROP TABLE `apps`;\nSET NAMES sjis;\n"));
+
+    expect($inspection->unexpected)->toBe('SET NAMES sjis;')
+        ->and($inspection->unexpectedLines)->toBe(['SET NAMES sjis;', 'DROP TABLE `apps`;']);
+});
+
 test('a tuple line of a multi-line INSERT holds tuples only, and the INSERT must end', function (string $body, string $shown): void {
     $inspection = MySqlDumpInspection::of(btLines(btDir(), $body));
 
