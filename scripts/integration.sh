@@ -80,7 +80,12 @@ db_service() {
     case "$(env_value DB_CONNECTION)" in
         ''|pgsql) echo postgres ;;
         mysql)    echo mysql ;;
-        mariadb)  local s; s="$(env_value INTEGRATION_DB_SERVICE)"; echo "${s:-mariadb}" ;;
+        mariadb)
+            local s; s="$(env_value INTEGRATION_DB_SERVICE)"
+            case "${s:-mariadb}" in
+                mariadb|mariadb1011) echo "${s:-mariadb}" ;;
+                *) fail "INTEGRATION_DB_SERVICE='$s' is not mariadb or mariadb1011" ;;
+            esac ;;
         *)        fail "DB_CONNECTION='$(env_value DB_CONNECTION)' is not pgsql, mysql or mariadb" ;;
     esac
 }

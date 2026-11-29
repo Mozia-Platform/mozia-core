@@ -65,8 +65,8 @@ case "${db_connection:-pgsql}" in
     mysql | mariadb)
         db_service="$(read_env DB_HOST)"
         case "$db_service" in
-            mysql) dump_bin=mysqldump client_bin=mysql env_prefix=MYSQL collation=utf8mb4_0900_bin ;;
-            mariadb | mariadb1011) dump_bin=mariadb-dump client_bin=mariadb env_prefix=MARIADB collation=utf8mb4_nopad_bin ;;
+            mysql) dump_bin=mysqldump client_bin=mysql env_prefix=MYSQL collation=utf8mb4_0900_bin dump_extra=--set-gtid-purged=OFF ;;
+            mariadb | mariadb1011) dump_bin=mariadb-dump client_bin=mariadb env_prefix=MARIADB collation=utf8mb4_nopad_bin dump_extra= ;;
             *) fail "DB_HOST must name the mysql, mariadb or mariadb1011 service, got '$db_service'" ;;
         esac
         export COMPOSE_PROFILES="${COMPOSE_PROFILES:+$COMPOSE_PROFILES,}$db_service"
@@ -76,10 +76,11 @@ esac
 
 # db_exec <client> <arguments> -- run a client in the database container. The arguments are
 # shell text for the container's shell. The container's own credentials (its MYSQL_* /
-# MARIADB_* environment) go in an option file (0600), passed first and removed afterwards:
-# never on a command line, never in a process environment.
+# MARIADB_* environment) go in an option file (0600), passed first and removed by a trap,
+# also when the client is interrupted: never on a command line, never in a process
+# environment. A password with " or \ cannot be written verbatim, so it is refused.
 db_exec() {
-    compose exec -T "$db_service" sh -c "umask 077; f=\$(mktemp); printf '[client]\\nuser=%s\\npassword=\"%s\"\\n' \"\$${env_prefix}_USER\" \"\$${env_prefix}_PASSWORD\" > \"\$f\"; $1 --defaults-extra-file=\"\$f\" $2; s=\$?; rm -f \"\$f\"; exit \$s"
+    compose exec -T "$db_service" sh -c "umask 077; case \"\$${env_prefix}_PASSWORD\" in *[\\\"\\\\]*) echo 'refusing: the database password contains \" or \\, which an option file cannot hold verbatim' >&2; exit 2 ;; esac; f=\$(mktemp); trap 'rm -f \"\$f\"' EXIT INT TERM; printf '[client]\\nuser=%s\\npassword=\"%s\"\\n' \"\$${env_prefix}_USER\" \"\$${env_prefix}_PASSWORD\" > \"\$f\"; $1 --defaults-extra-file=\"\$f\" $2"
 }
 
 case "$command_name" in
@@ -94,7 +95,12 @@ case "$command_name" in
             database_backup="postgres_backup=postgres.sql.gz"
         else
             log "Creating ${db_service} backup with ${dump_bin}"
-            db_exec "$dump_bin" "--single-transaction --routines --triggers --hex-blob --default-character-set=utf8mb4 --no-tablespaces \"\$${env_prefix}_DATABASE\"" | gzip > "${backup_dir}/database.sql.gz"
+            # One database, no --databases (no USE or CREATE DATABASE) and no DROP TABLE, as
+            # mozia:backup dumps; GTID metadata off on MySQL.
+            db_exec "$dump_bin" "--single-transaction --routines --triggers --hex-blob --default-character-set=utf8mb4 --no-tablespaces --skip-add-drop-table $dump_extra \"\$${env_prefix}_DATABASE\"" | gzip > "${backup_dir}/database.sql.gz"
+            # sh has no pipefail: the client writes its trailer last, so a failed dump shows here.
+            gunzip -c "${backup_dir}/database.sql.gz" | tail -n 1 | grep -q '^-- Dump completed' \
+                || fail "The ${dump_bin} dump is incomplete (no '-- Dump completed' trailer); see the output above"
             database_backup="database_backup=database.sql.gz (${db_service})"
         fi
 
