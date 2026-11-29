@@ -230,6 +230,12 @@ class AppAuthController extends Controller
      * Resend verification email for an app user.
      *
      * POST /api/apps/{app}/auth/resend-verification
+     *
+     * A3: one answer for an unknown address, a verified one and an unverified one. The
+     * route is unauthenticated, and three different messages told anyone which addresses
+     * are registered in the app and which of them are verified -- the very thing
+     * forgot-password's generic answer is there to hide. Only an unverified account is
+     * sent a link, as before.
      */
     public function resendVerification(Request $request, App $app): JsonResponse
     {
@@ -242,25 +248,13 @@ class AppAuthController extends Controller
             ->where('email', $validated['email'])
             ->first();
 
-        if (! $appUser) {
-            return response()->json([
-                'success' => true,
-                'message' => 'If an account with that email exists, a verification link has been sent.',
-            ]);
+        if ($appUser && ! $appUser->email_verified_at) {
+            $this->emailVerificationService->createAndSend($app, $appUser);
         }
-
-        if ($appUser->email_verified_at) {
-            return response()->json([
-                'success' => true,
-                'message' => 'Email is already verified.',
-            ]);
-        }
-
-        $this->emailVerificationService->createAndSend($app, $appUser);
 
         return response()->json([
             'success' => true,
-            'message' => 'Verification link has been sent.',
+            'message' => 'If an unverified account with that email exists, a verification link has been sent.',
         ]);
     }
 
