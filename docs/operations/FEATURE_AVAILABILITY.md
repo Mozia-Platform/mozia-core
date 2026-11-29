@@ -313,23 +313,26 @@ What remains:
 ### Routes without an SDK rate limit
 
 Besides those listed in the 1.1.1 release notes (`auth/logout`, `auth/me`, the `/apps`
-management API, `GET /api/user`, `DELETE /api/cli/token`): the plugin route
-`GET /apps/{app}/rate-limit/config`, and, when the payments plugin is enabled (it is off by
-default), `POST /apps/{app}/payments/create-intent` and `GET /apps/{app}/payments/config`;
-and the public plugin catalog `GET /api/plugins`. Put edge rate limits in front of them.
+management API, `GET /api/user`, `DELETE /api/cli/token`): the public plugin catalog
+`GET /api/plugins`, which is static (plugin names and versions, no app data). Put edge rate
+limits in front of them.
 
-Since 1.1.2, `GET /apps/{app}/search` and the analytics export
-`GET /apps/{app}/analytics/export` run the SDK rate limits
-([RATE_LIMITS.md](RATE_LIMITS.md#analytics-export)), and the Dashboard's
+Since 1.1.2, `GET /apps/{app}/search`, the analytics export
+`GET /apps/{app}/analytics/export`, the payments routes `POST /apps/{app}/payments/create-intent`
+and `GET /apps/{app}/payments/config`, and `GET /apps/{app}/rate-limit/config` run the SDK
+rate limits ([RATE_LIMITS.md](RATE_LIMITS.md#plugin-routes)), and the Dashboard's
 `POST /forgot-password`, `POST /reset-password` and `POST /user/confirm-password` are
 limited to 6 requests a minute each, per client address for guests and per user once
 signed in ([RATE_LIMITS.md](RATE_LIMITS.md#dashboard-password-routes)).
 
-### The rate-limit plugin does not limit anything
+### The rate-limit plugin can only lower the limit
 
-The "Per-App Rate Limit" plugin stores a `requests_per_minute` value and reports it at
-`GET /apps/{app}/rate-limit/config`, but nothing enforces it. Requests are limited only by
-the SDK limits in [RATE_LIMITS.md](RATE_LIMITS.md), which are set per installation.
+Since 1.1.2 the "Per-App Rate Limit" plugin's `requests_per_minute` is enforced as the
+per-principal SDK limit of its app, and only where it is lower than the server's
+`MOZIA_RATE_LIMIT_SDK_REQUESTS`. It cannot raise that limit or change the app ceiling or the
+unauthenticated limit; a value it cannot enforce is refused when saved. Up to 1.1.1 it was
+stored and reported but enforced nowhere. See
+[RATE_LIMITS.md](RATE_LIMITS.md#per-app-limit-rate-limit-plugin).
 
 ## Error contract
 

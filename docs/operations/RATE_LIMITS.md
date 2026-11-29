@@ -3,7 +3,8 @@
 How Mozia Core limits requests to the app API, how to size the limits, and what the proxy
 in front of it must do. This covers the SDK routes: records, collections, files, realtime
 (subscribe, unsubscribe, heartbeat, disconnect), broadcasting auth, push, cloud functions
-and hooks, devtools, analytics, and search (`GET /api/apps/{app}/search`, since 1.1.2). The app-auth routes (signup, login, social login, forgot and
+and hooks, devtools, analytics, search (`GET /api/apps/{app}/search`, since 1.1.2), and the
+payments and rate-limit plugin routes (since 1.1.2). The app-auth routes (signup, login, social login, forgot and
 reset password, email verification) have their own fixed limits and are unchanged.
 
 ## The policy
@@ -142,6 +143,38 @@ budget and the app ceiling, which it shares with every other SDK route of the ap
 answers `429 RATE_LIMIT` with `Retry-After` and the `X-RateLimit-*` headers like the
 records routes. Limits and defaults are unchanged. Up to 1.1.1 the export had no rate
 limit.
+
+## Plugin routes
+
+Since 1.1.2 the payments routes, `POST /api/apps/{app}/payments/create-intent` and
+`GET /api/apps/{app}/payments/config` (payments are off by default), and
+`GET /api/apps/{app}/rate-limit/config` run the same SDK stack. Up to 1.1.1 they had no rate
+limit: any principal of an app with payments enabled, a public client key included, could
+create PaymentIntents at the provider without limit. A request refused for its credentials,
+its key's capability or its budget never reaches the payment provider.
+
+## Per-app limit (rate-limit plugin)
+
+An app's owner can lower the per-principal limit for that app with the "Per-App Rate Limit"
+plugin's `requests_per_minute` setting. The `sdk` limiter applies the lower of that setting
+and `MOZIA_RATE_LIMIT_SDK_REQUESTS`, to every principal of the app in its own bucket, as in
+the table above. The setting:
+
+- **can only lower the limit.** Saving a value above the server's
+  `MOZIA_RATE_LIMIT_SDK_REQUESTS`, below 1, or not a whole number is refused with
+  `422 VALIDATION_ERROR` on `config.requests_per_minute`. A value stored before 1.1.2 that is
+  above the server's limit, or unusable, is ignored and the server's limit applies. If the
+  operator later lowers `MOZIA_RATE_LIMIT_SDK_REQUESTS` below an app's setting, the server's
+  value applies;
+- does not change the app ceiling (`MOZIA_RATE_LIMIT_APP_REQUESTS`) or the unauthenticated
+  limit;
+- applies only while the plugin is enabled for the app, and only while the server loads the
+  plugin (it does by default).
+
+`GET /api/apps/{app}/rate-limit/config` reports `requests_per_minute` as the limit actually
+enforced for the app's principals, whether or not the plugin is enabled. Up to 1.1.1 the
+setting was stored and reported but enforced nowhere. Reading it costs one indexed query per
+authenticated SDK request.
 
 ## Dashboard password routes
 

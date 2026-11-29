@@ -121,6 +121,43 @@ rate limit.
 The response shape, `limit` (default 1000, at most 5000) and the plugin-disabled body are
 unchanged.
 
+### Analytics list, summary and Dashboard page require `analytics.read` (RC2)
+
+The same issue (MZ-2026-008) on the analytics module: `GET /api/apps/{app}/analytics`,
+`GET /api/apps/{app}/analytics/summary` and the Dashboard page `/apps/{app}/analytics` were
+authorized on membership, so a Dashboard member whose custom role lacks `analytics.read`
+read the app's events. Keys already needed `analytics.read` and app users were already
+refused. Now:
+
+- **Dashboard members** need the `analytics.read` role permission, as for the export.
+- **App-user sessions are refused** by principal, even when the request also carries a
+  Dashboard login.
+- **The list's `limit` is clamped to 1–1000** (the records listing's maximum) and `skip` to
+  0 or more. A negative `limit` used to remove the limit, so `?limit=-1` returned every
+  event of the app in one page. `meta.limit` and `meta.skip` report the values applied.
+- Tracking events (`POST /analytics`, `analytics.write`) is unchanged and grants no read.
+
+### Payments and rate-limit plugin routes are rate-limited (RC2)
+
+`POST /api/apps/{app}/payments/create-intent`, `GET /api/apps/{app}/payments/config` (payments
+is off by default) and `GET /api/apps/{app}/rate-limit/config` ran without any rate limit, so
+any principal of the app, a public client key included, could create PaymentIntents at the
+provider as fast as it could send requests. They now run the SDK stack, as search and the
+export do ([RATE_LIMITS.md](RATE_LIMITS.md#plugin-routes)). Authorization is unchanged
+(`payments.create`, `payments.read`, `app.read` for keys). A refused or throttled request
+never reaches the payment provider. A key of another app gets `403` instead of `401`, and a
+super admin who is not a member of the app is admitted.
+
+### The rate-limit plugin's setting is enforced (RC2)
+
+The "Per-App Rate Limit" plugin stored `requests_per_minute` and reported it, but nothing
+enforced it. It now lowers the per-principal SDK limit of its app
+([RATE_LIMITS.md](RATE_LIMITS.md#per-app-limit-rate-limit-plugin)); it can never raise it.
+Saving a value that is not a whole number from 1 up to the server's
+`MOZIA_RATE_LIMIT_SDK_REQUESTS` (120 by default) is refused with `422`. A value stored
+before 1.1.2 above the server's limit, or unusable, is ignored: the server's limit applies,
+and `GET /rate-limit/config` reports the limit actually enforced.
+
 ### `resend-verification` no longer tells which addresses have an account (#41)
 
 `POST /api/apps/{app}/auth/resend-verification` is public. It answered an unknown address,
@@ -262,6 +299,12 @@ These correct documents shipped with 1.1.1. No behaviour changes with them.
 | Analytics export with a key of another app | `401` | `403 FORBIDDEN` | none |
 | Analytics export by a super admin who is not a member of the app | `403` | answered | none |
 | Analytics export over budget | no limit | `429 RATE_LIMIT`; spends the caller's SDK budget | raise the SDK limits |
+| Analytics list or summary, or the Dashboard analytics page, by a member whose role lacks `analytics.read` | answered | `403 FORBIDDEN` | grant `analytics.read` to the role |
+| Analytics list with `limit` below 1 or above 1000 | below 0: every event; 0: none; above: as asked | clamped to 1–1000, reported in `meta.limit` | page with `skip`, or use the export |
+| Payments `create-intent` and `config`, `rate-limit/config` over budget | no limit | `429 RATE_LIMIT`; spends the caller's SDK budget | raise the SDK limits |
+| Payments and `rate-limit/config` with a key of another app | `401` | `403 FORBIDDEN` | none |
+| Rate-limit plugin `requests_per_minute` | stored, not enforced | lowers the app's per-principal SDK limit | disable the plugin or clear the setting |
+| Saving a rate-limit plugin `requests_per_minute` above the server's limit, below 1, or not a whole number | stored | `422 VALIDATION_ERROR` on `config.requests_per_minute` | none |
 | `resend-verification` for a verified or an unverified address | "Email is already verified." / "Verification link has been sent." | the same message as for an unknown address | none |
 | Dashboard `POST /forgot-password`, `/reset-password`, `/user/confirm-password`, 7th request within a minute | answered | `429` | none |
 | Collection create or update with a new or changed non-null `on_delete` | stored | `422` on `schema.fields.N.on_delete` | none; send `null`, leave it out, or send the stored value unchanged |
@@ -364,11 +407,8 @@ The full list is in [FEATURE_AVAILABILITY.md](FEATURE_AVAILABILITY.md#known-limi
   an email address. It is now limited to 6 requests a minute per address.
 - **Some routes have no SDK rate limit:** `POST /apps/{app}/auth/logout`,
   `GET /apps/{app}/auth/me`, the app management API under `/apps`, `GET /api/user`,
-  `DELETE /api/cli/token`, the plugin route `GET /apps/{app}/rate-limit/config` and, when
-  payments are enabled (off by default), `/apps/{app}/payments/*`, and `GET /api/plugins`.
-  Put edge rate limits in front of them.
-- **The rate-limit plugin's `requests_per_minute` is not enforced.** It is stored and
-  reported, nothing more.
+  `DELETE /api/cli/token`, and the static plugin catalog `GET /api/plugins`. Put edge rate
+  limits in front of them.
 - **Search** can hide more than the record body does (dotted or malformed hidden-field
   entries), its timing is not addressed, and only PostgreSQL is certified.
 - **Relations are never cascaded or cleared.** Stored delete rules are enforced only as
