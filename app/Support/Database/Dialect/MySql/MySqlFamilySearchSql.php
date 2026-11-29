@@ -73,8 +73,11 @@ class MySqlFamilySearchSql implements SearchSql
         // whose data holds any backslash therefore matches nothing for a subject with
         // hidden fields there: fail closed, as a poisoned row. Rows with no hidden fields
         // keep the open match. MySQL normalises its JSON and needs no such guard.
+        // The ACL counts too (run 175, item 1): it is written with escapes (`array` cast),
+        // and a role path built from a raw slug such as `é-role` does not find the stored
+        // `\u00e9-role` entry, so that role's hidden names were missed.
         $escaped = $this->engine() === Engine::MariaDb
-            ? "LOCATE(X'5C', CAST({$data} AS BINARY)) = 0 AND "
+            ? "LOCATE(X'5C', CAST({$data} AS BINARY)) = 0 AND LOCATE(X'5C', CAST({$acl} AS BINARY)) = 0 AND "
             : '';
 
         return new SqlFragment(

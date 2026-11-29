@@ -141,7 +141,7 @@ test('DB-7: search and the field-visibility gate have no driver check or PHP mem
 test('MariaDB: a row carrying hidden fields whose data holds a backslash matches nothing (probe run 175)', function () {
     $maria = new MySqlFamilySearchSql(fn () => Engine::MariaDb);
     $mysql = new MySqlFamilySearchSql(fn () => Engine::MySql);
-    $guard = "LOCATE(X'5C', CAST(d AS BINARY)) = 0 AND NOT ";
+    $guard = "LOCATE(X'5C', CAST(d AS BINARY)) = 0 AND LOCATE(X'5C', CAST(a AS BINARY)) = 0 AND NOT ";
 
     $hidden = $maria->visibleTermMatch('d', 'a', 'x', HiddenFieldSubject::appUser(5));
     $open = $maria->visibleTermMatch('d', 'a', 'x', null)->sql;
@@ -149,7 +149,7 @@ test('MariaDB: a row carrying hidden fields whose data holds a backslash matches
     // Once, at the head of the redacted branch, only on MariaDB, form B, no new binding;
     // the open branch (no hidden fields on the row) is the unguarded match.
     expect($hidden->sql)->toContain(' THEN ('.$guard)
-        ->and(substr_count($hidden->sql, 'LOCATE('))->toBe(1)
+        ->and(substr_count($hidden->sql, 'LOCATE('))->toBe(2)
         ->and($hidden->sql)->toEndWith(" ELSE {$open} END)")
         ->and($hidden->bindings)->toHaveCount(4)
         ->and($maria->visibleTermMatch('d', 'a', 'x', null)->sql)->not->toContain('LOCATE(')
