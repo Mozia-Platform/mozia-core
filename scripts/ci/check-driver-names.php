@@ -31,9 +31,7 @@ const PATTERNS = [
 ];
 
 /** file => owning task. Remove the line in the commit that removes the check. */
-const PENDING = [
-    'app/Console/Commands/DeploymentCheckCommand.php' => 'DB-3 engine requirements (infra fixing)',
-];
+const PENDING = [];
 
 /**
  * Lines that only RECORD the configured driver as data (a manifest, a log line) and decide
