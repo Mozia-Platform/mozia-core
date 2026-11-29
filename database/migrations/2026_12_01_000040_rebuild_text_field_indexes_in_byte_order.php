@@ -10,9 +10,11 @@ use Modules\Collections\app\Models\Collection;
  * Record sort and string comparison are byte order in 1.2.0 (COLLATE "C" on PostgreSQL).
  * A text field index built before it is in the database collation on `data->>'f'`, which
  * the new sort key does not use, so it serves nothing. SchemaIndexManager now builds text
- * indexes on the sort key under a versioned name (`..._c`); syncing every collection drops
- * each old-named text index and creates its replacement. Numeric, boolean and date indexes
- * keep their names and are left alone.
+ * indexes on the sort key under a new name (`idx_records_c<id>t_...`); syncing every
+ * collection drops each old-named text index and creates its replacement. Numeric, boolean
+ * and date indexes keep their names and are left alone, except those whose field name is not
+ * its own slug or whose name passed 63 bytes (R2-F1b): they move to a hashed name once, and
+ * stop being dropped and recreated on every sync.
  *
  * Operator-visible DDL on upgrade: one CREATE INDEX per indexed text field, which blocks
  * writes to `records` while it builds. Record data is not touched. A failed CREATE is

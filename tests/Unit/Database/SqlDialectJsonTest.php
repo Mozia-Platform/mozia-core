@@ -47,6 +47,21 @@ test('$eq, $ne, $in and $nin on a string reach the byte comparison on the MySQL 
         ->toBe(["({$equality} OR {$equality})", ['John', 'Ann']]);
 })->with(['mysql', 'mariadb']);
 
+test('an unsupported driver runs no record query (R2-F3)', function () {
+    $connection = Mockery::mock(Illuminate\Database\Connection::class);
+    $connection->shouldReceive('getDriverName')->andReturn('sqlite');
+    $json = (new App\Support\Database\Dialect\DialectResolver)->for($connection)->json();
+
+    // The MySQL-family SQL is MySQL's; SQLite would read CAST(x AS BINARY) as a number.
+    foreach (['textPath', 'stringValue', 'textSortKey', 'stringComparisonValue', 'calendarDate'] as $method) {
+        expect(fn () => $json->{$method}('a'))
+            ->toThrow(App\Support\Database\Dialect\UnsupportedEngineException::class, 'Record querying is not available');
+    }
+
+    expect(fn () => $json->numericOperand())->toThrow(App\Support\Database\Dialect\UnsupportedEngineException::class)
+        ->and(fn () => $json->stringEquals('X', 'v'))->toThrow(App\Support\Database\Dialect\UnsupportedEngineException::class);
+});
+
 test('PostgreSQL typed string equality is byte-identical to DB-2', function () {
     $string = (new PostgresJsonSql)->stringValue('s');
 

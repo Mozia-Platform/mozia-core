@@ -16,8 +16,11 @@ use Modules\Collections\app\Models\Collection;
  */
 class SchemaIndexManager
 {
-    /** The suffix of a text index built on the D4 byte-order key (PGC-6). */
-    protected const TEXT_INDEX_VERSION = '_c';
+    /** PostgreSQL truncates a longer identifier (NAMEDATALEN - 1). */
+    protected const MAX_NAME_BYTES = 63;
+
+    /** Hex digits of the field-name hash in a hashed index name. */
+    protected const HASH_LENGTH = 10;
 
     /**
      * D5: PostgreSQL only. On the MySQL family `indexed: true` is a documented no-op
@@ -138,18 +141,38 @@ class SchemaIndexManager
     }
 
     /**
-     * The index name for a field of $type. A text index carries the version suffix `_c`
-     * (PGC-6, Q5): its expression changed in 1.2.0, and a new name is what makes sync()
-     * replace an index built before -- the old name is no longer desired, so it is dropped,
-     * and the new one is created. Numeric, boolean and date indexes did not change and keep
-     * their names; so does a call without a type.
+     * The index name for a field of $type: `idx_records_c<id><tags>_<field>`.
+     *
+     * The tags sit between the collection id and the first `_`, where no field name can
+     * reach, so the four kinds of name never collide with each other:
+     *
+     *   (none)  numeric, boolean or date index, or a call without a type -- unchanged
+     *   t       text index on the D4 byte-order key (PGC-6, Q5). Its expression changed in
+     *           1.2.0; the new name is what makes sync() drop an index built before and
+     *           create its replacement
+     *   h       the field name is not its own slug -- it holds a `.`, an upper-case letter
+     *           (PostgreSQL folds unquoted names to lower case) or any other character --
+     *           or the name would pass 63 bytes, which PostgreSQL truncates. The slug is cut
+     *           to fit and a hash of the exact field name follows it, so `a.b` and `a_b`,
+     *           `Name` and `name`, and two long names sharing a prefix all differ, and the
+     *           name PostgreSQL stores is the name computed, so a sync matches it instead of
+     *           dropping and recreating it every time
+     *
+     * A plain name is the field name itself, so plain names are distinct per field.
      */
     public function indexName(int $collectionId, string $field, ?string $type = null): string
     {
-        $safeField = preg_replace('/[^a-zA-Z0-9_]/', '_', $field);
-        $version = $type === null || $this->isUnversionedType($type) ? '' : self::TEXT_INDEX_VERSION;
+        $prefix = "idx_records_c{$collectionId}".($type !== null && ! $this->isUnversionedType($type) ? 't' : '');
+        $slug = strtolower((string) preg_replace('/[^a-zA-Z0-9_]/', '_', $field));
+        $plain = "{$prefix}_{$slug}";
 
-        return "idx_records_c{$collectionId}_{$safeField}{$version}";
+        if ($slug === $field && strlen($plain) <= self::MAX_NAME_BYTES) {
+            return $plain;
+        }
+
+        $room = self::MAX_NAME_BYTES - strlen("{$prefix}h_") - 1 - self::HASH_LENGTH;
+
+        return "{$prefix}h_".substr($slug, 0, max(0, $room)).'_'.substr(hash('sha256', $field), 0, self::HASH_LENGTH);
     }
 
     protected function isUnversionedType(string $type): bool
@@ -160,24 +183,43 @@ class SchemaIndexManager
     /**
      * Get existing custom field indexes for a collection from pg_indexes.
      *
+     * R2-F1: the filter used to be `LIKE 'idx_records_c1_%'`, in which `_` matches any
+     * character, so collection 1 claimed collection 12's indexes (`idx_records_c12_...`) and
+     * sync() dropped them as undesired. The LIKE now escapes `_` and only narrows the read;
+     * ownIndexNames() decides, exactly.
+     *
      * @return array<string, string> index name => index name
      */
     protected function getExistingFieldIndexes(int $collectionId): array
     {
-        $prefix = "idx_records_c{$collectionId}_";
-
-        $rows = DB::table('pg_indexes')
+        $names = DB::table('pg_indexes')
             ->where('tablename', 'LIKE', 'records%')
-            ->where('indexname', 'LIKE', "{$prefix}%")
-            ->select('indexname')
-            ->get();
+            ->whereRaw("indexname LIKE ? ESCAPE '!'", ["idx!_records!_c{$collectionId}%"])
+            ->pluck('indexname')
+            ->all();
 
-        $indexes = [];
-        foreach ($rows as $row) {
-            $indexes[$row->indexname] = $row->indexname;
+        return $this->ownIndexNames($collectionId, $names);
+    }
+
+    /**
+     * The names among $names that are this collection's field indexes, in any of the four
+     * forms indexName() makes, and in the form names had before 1.2.0 (which the plain form
+     * covers), so a sync can still drop those.
+     *
+     * @param  array<int, string>  $names
+     * @return array<string, string> index name => index name
+     */
+    protected function ownIndexNames(int $collectionId, array $names): array
+    {
+        $own = [];
+
+        foreach ($names as $name) {
+            if (preg_match('/^idx_records_c'.$collectionId.'t?h?_/', $name) === 1) {
+                $own[$name] = $name;
+            }
         }
 
-        return $indexes;
+        return $own;
     }
 
     protected function jsonPathExpression(string $field): string
