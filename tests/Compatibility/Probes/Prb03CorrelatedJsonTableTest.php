@@ -129,3 +129,70 @@ it('PRB-03 the DB-6 CASE document (JSON results mixed with the literal [] ) work
         ->and($observed['either_count'])->toBe(['ok' => 3])
         ->and($observed['case_document_type']['ok'] ?? null)->toBe(array_fill_keys(range(1, 10), 'ARRAY'));
 })->with(ProbeTargets::MYSQL_FAMILY)->group('PRB-03');
+
+/*
+ * DB-7 (MySqlFamilySearchSql, 710b0c8) passes the same mixed CASE -- JSON results and the
+ * literal '[]' -- into JSON_MERGE_PRESERVE to gather the hidden-field entries of a
+ * principal, merges those merges again with '[]', and walks the result with a correlated
+ * JSON_TABLE ... FOR ORDINALITY. These are its children(), merge() and element() texts for
+ * an app user with id 5.
+ */
+it('PRB-03 the DB-7 JSON_MERGE_PRESERVE of mixed CASE documents gathers hidden entries per row', function (string $engine): void {
+    $db = ProbeTargets::connect($engine);
+    ProbeTargets::table($db, $engine, 'probe_prb03c', 'id INT PRIMARY KEY, acl JSON NULL');
+
+    // id => [acl, the typed hidden entries DB-7 must gather for app user 5]
+    $rows = [
+        1 => ['{"field_access": {"hidden_fields": {"app_users": {"5": ["email", "phone"]}, "users": {"5": ["ssn"]}}}}', ['email', 'phone', 'ssn']],
+        2 => ['{"field_access": {"hidden_fields": {"app_users": [null, null, null, null, null, ["name"]]}}}', ['name']],
+        3 => ['{"field_access": {"hidden_fields": {"app_users": {"5": "email"}}}}', []],
+        4 => ['{"field_access": {"hidden_fields": {"app_users": {"5": {"a": "x", "b": "y"}}}}}', ['x', 'y']],
+        5 => ['{}', []],
+        6 => [null, []],
+        7 => ['{"field_access": {"hidden_fields": {"app_users": {"5": [7, 1.5, "f"]}}}}', [7, 1.5, 'f']],
+        8 => ['{"field_access": {"hidden_fields": {"app_users": {"5": {}}, "users": {"5": []}}}}', []],
+    ];
+    foreach ($rows as $id => [$acl]) {
+        $db->insert('INSERT INTO probe_prb03c (id, acl) VALUES (?, ?)', [$id, $acl]);
+    }
+
+    $map = '$."field_access"."hidden_fields"';
+    $children = fn (string $entry) => "(CASE JSON_TYPE({$entry}) WHEN 'ARRAY' THEN {$entry} WHEN 'OBJECT' THEN COALESCE(JSON_EXTRACT({$entry}, '\$.*'), '[]') ELSE '[]' END)";
+    $merge = fn (array $arrays) => "JSON_MERGE_PRESERVE('[]', ".implode(', ', $arrays).')';
+
+    $typedParts = [];
+    foreach (['app_users', 'users'] as $space) {
+        $typedParts[] = $children("JSON_EXTRACT(t.acl, '{$map}.\"{$space}\".\"5\"')");
+        $typedParts[] = $children("JSON_EXTRACT(t.acl, '{$map}.\"{$space}\"[5]')");
+    }
+    $typed = $merge($typedParts);
+    $names = $merge([$typed, "'[]'"]);
+    $element = "JSON_EXTRACT({$names}, CONCAT('\$[', hidden_names.i - 1, ']'))";
+    $hides = "EXISTS (SELECT 1 FROM JSON_TABLE({$names}, '\$[*]' COLUMNS (i FOR ORDINALITY)) AS hidden_names "
+        ."WHERE JSON_TYPE({$element}) = 'STRING' AND CAST(JSON_UNQUOTE({$element}) AS BINARY) = CAST(? AS BINARY))";
+
+    $merged = ProbeReport::attempt(fn () => collect($db->select(
+        "SELECT t.id, JSON_TYPE({$names}) AS type, CAST({$names} AS CHAR) AS merged FROM probe_prb03c t ORDER BY t.id"
+    ))->mapWithKeys(fn ($row) => [(int) $row->id => ['type' => $row->type, 'merged' => json_decode((string) $row->merged, true)]])->all());
+
+    $hiding = fn (string $name) => ProbeReport::attempt(fn () => array_map('intval', array_column(
+        $db->select("SELECT t.id FROM probe_prb03c t WHERE {$hides} ORDER BY t.id", [$name]), 'id'
+    )));
+
+    $observed = [
+        'merged' => $merged,
+        'rows_hiding_email' => $hiding('email'),
+        'rows_hiding_x' => $hiding('x'),
+        'rows_hiding_f' => $hiding('f'),
+    ];
+
+    foreach ($observed as $name => $value) {
+        ProbeReport::observe('PRB-03', $engine, "db7_merge_{$name}", $value);
+    }
+
+    expect($merged)->toHaveKey('ok')
+        ->and($merged['ok'])->toBe(array_map(fn ($row) => ['type' => 'ARRAY', 'merged' => $row[1]], $rows))
+        ->and($observed['rows_hiding_email'])->toBe(['ok' => [1]])
+        ->and($observed['rows_hiding_x'])->toBe(['ok' => [4]])
+        ->and($observed['rows_hiding_f'])->toBe(['ok' => [7]]);
+})->with(ProbeTargets::MYSQL_FAMILY)->group('PRB-03');
