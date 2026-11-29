@@ -28,25 +28,53 @@ class PostgresRequirements implements EngineRequirements
 
     /**
      * [PG-CHANGE D1, deployment-check only: PGC-7] Case-insensitive search (D1) folds case
-     * with lower(), which follows the database's LC_CTYPE. Under C or POSIX it folds ASCII
-     * letters only, so the guaranteed Unicode repertoire would not match case-insensitively.
-     * An ICU collation in the server makes the folding independent of the ctype.
+     * with plain lower() under the database's default collation, so what matters is that
+     * collation, not which collations the server could offer: with a libc default whose ctype
+     * is C or POSIX, lower() folds ASCII letters only, and the guaranteed Unicode repertoire
+     * would not match case-insensitively (QA2-DB3-1). When search adopts an explicit ICU
+     * collation (Q2, after PRB-24), this check tests that collation instead.
      */
     protected function unicodeCtype(): RequirementCheck
     {
         try {
-            $icu = (int) $this->connection->selectOne("select count(*) as n from pg_collation where collname = 'und-x-icu'")->n > 0;
-            $ctype = (string) $this->connection->selectOne('select datctype from pg_database where datname = current_database()')->datctype;
+            $database = $this->connection->selectOne('select datlocprovider as provider, datctype as ctype, pg_encoding_to_char(encoding) as encoding from pg_database where datname = current_database()');
+            $icuAvailable = (int) $this->connection->selectOne("select count(*) as n from pg_collation where collname = 'und-x-icu'")->n > 0;
         } catch (Throwable $e) {
             return new RequirementCheck('database_unicode', RequirementCheck::WARN, 'Could not be checked ('.get_class($e).').');
         }
 
-        $utf8 = preg_match('/utf-?8/i', $ctype) === 1 && ! in_array(strtoupper($ctype), ['C', 'POSIX'], true);
+        return self::unicodeFolding((string) $database->provider, (string) $database->ctype, (string) $database->encoding, $icuAvailable);
+    }
 
-        return match (true) {
-            $icu => new RequirementCheck('database_unicode', RequirementCheck::OK, "ICU collations are available (und-x-icu); LC_CTYPE is {$ctype}."),
-            $utf8 => new RequirementCheck('database_unicode', RequirementCheck::OK, "LC_CTYPE is {$ctype}: case-insensitive search folds Unicode letters."),
-            default => new RequirementCheck('database_unicode', RequirementCheck::WARN, "LC_CTYPE is {$ctype} and the server has no ICU collations: case-insensitive search folds ASCII letters only, not the documented Unicode repertoire. Use a server built with ICU, or a database created with a UTF-8 LC_CTYPE (see docs/operations/DATABASE_ENGINES.md)."),
-        };
+    /**
+     * Whether lower() under the database's default collation folds Unicode letters.
+     *
+     * @param  string  $provider  pg_database.datlocprovider: 'i' (ICU), 'c' (libc) or 'b' (builtin, PostgreSQL 17)
+     * @param  bool  $icuAvailable  the server has ICU collations; reported, but lower() does not use them
+     */
+    public static function unicodeFolding(string $provider, string $ctype, string $encoding, bool $icuAvailable): RequirementCheck
+    {
+        if ($provider === 'i') {
+            return new RequirementCheck('database_unicode', RequirementCheck::OK, 'The database\'s default collation uses ICU: case-insensitive search folds Unicode letters.');
+        }
+
+        if ($provider === 'b') {
+            return new RequirementCheck('database_unicode', RequirementCheck::WARN, 'The database uses the builtin locale provider (PostgreSQL 17 or newer), which this check does not evaluate: its C locale folds ASCII letters only, its C.UTF-8 locale folds Unicode. Core 1.2.0 targets PostgreSQL 16 (see docs/operations/DATABASE_ENGINES.md).');
+        }
+
+        $byteCtype = in_array(strtoupper($ctype), ['C', 'POSIX'], true);
+
+        if ($provider === 'c' && ! $byteCtype && strtoupper($encoding) === 'UTF8') {
+            return new RequirementCheck('database_unicode', RequirementCheck::OK, "LC_CTYPE is {$ctype} (UTF8): case-insensitive search folds Unicode letters.");
+        }
+
+        $why = $encoding !== '' && strtoupper($encoding) !== 'UTF8'
+            ? "the database encoding is {$encoding}, not UTF8"
+            : "LC_CTYPE is {$ctype}";
+        $icu = $icuAvailable
+            ? ' The server has ICU collations, but search folds with the database\'s default collation, which does not use them.'
+            : '';
+
+        return new RequirementCheck('database_unicode', RequirementCheck::WARN, "Case-insensitive search folds ASCII letters only, not the documented Unicode repertoire: {$why}.{$icu} Use a database created with a UTF-8 LC_CTYPE, or with the ICU locale provider (see docs/operations/DATABASE_ENGINES.md).");
     }
 }
