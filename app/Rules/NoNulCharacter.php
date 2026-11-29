@@ -35,16 +35,27 @@ class NoNulCharacter implements ValidationRule
 
     /**
      * Report each ruled string attribute of $validator that holds a NUL.
+     *
+     * The validator keeps a `.` or `*` inside an input key as a placeholder
+     * (`__dot__<hash>`), in its rules and in its data alike. The value is read with that
+     * encoded key; the field is named, and checked for an earlier error, with the key as
+     * sent, exactly as the validator's own failures are.
      */
     public static function reportStrings(Validator $validator): void
     {
         $errors = $validator->errors();
+        $decode = fn (string $key): string => $this->replacePlaceholderInString($key);
 
-        foreach (array_keys($validator->getRules()) as $attribute) {
-            $attribute = (string) $attribute;
-            $value = Arr::get($validator->getData(), $attribute);
+        foreach (array_keys($validator->getRules()) as $encoded) {
+            $value = Arr::get($validator->getData(), (string) $encoded);
 
-            if (is_string($value) && str_contains($value, "\0") && ! $errors->has($attribute)) {
+            if (! is_string($value) || ! str_contains($value, "\0")) {
+                continue;
+            }
+
+            $attribute = $decode->call($validator, (string) $encoded);
+
+            if (! $errors->has($attribute)) {
                 $errors->add($attribute, self::message($attribute));
             }
         }
