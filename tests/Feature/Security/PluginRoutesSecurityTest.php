@@ -217,9 +217,25 @@ function prsPaymentsApp(bool $enabled = true): App
     return $app;
 }
 
+/**
+ * JSON_PRESERVE_ZERO_FRACTION keeps a PHP float a JSON float on the wire: without it
+ * json_encode(500.0) is `500`, a JSON integer, and a float case would test nothing.
+ */
 function prsIntent(App $app, array $headers = [], array $body = ['amount' => 500]): TestResponse
 {
-    return test()->postJson("/api/apps/{$app->id}/payments/create-intent", $body, $headers);
+    return test()->postJson("/api/apps/{$app->id}/payments/create-intent", $body, $headers, JSON_PRESERVE_ZERO_FRACTION);
+}
+
+/** A create-intent request whose JSON body is sent exactly as written. */
+function prsRawIntent(App $app, array $headers, string $json): TestResponse
+{
+    $server = ['CONTENT_TYPE' => 'application/json', 'HTTP_ACCEPT' => 'application/json'];
+
+    foreach ($headers as $name => $value) {
+        $server['HTTP_'.strtoupper(str_replace('-', '_', $name))] = $value;
+    }
+
+    return test()->call('POST', "/api/apps/{$app->id}/payments/create-intent", [], [], [], $server, $json);
 }
 
 /** Refused before the provider: no intent, no secret, and the fake was never called. */
@@ -1220,6 +1236,36 @@ test('invalid amounts, currencies and metadata are refused before the provider',
     'metadata boolean value' => [['amount' => 500, 'metadata' => ['paid' => true]], 'metadata'],
     'metadata value over 500 characters' => [['amount' => 500, 'metadata' => ['note' => str_repeat('n', 501)]], 'metadata'],
 ]);
+
+test('an amount that is not a JSON integer on the wire is refused before the provider', function (string $json): void {
+    prsEnablePayments();
+    $provider = prsFakeProvider();
+    $app = prsPaymentsApp();
+
+    $response = prsRawIntent($app, prsKey($app, AppKeyType::JavascriptKey), $json);
+
+    prsAssertNoCharge($response, $provider, 422);
+    $response->assertJsonValidationErrors(['amount']);
+})->with([
+    'integral float' => ['{"amount":1000.0}'],
+    'two zero decimals' => ['{"amount":500.00}'],
+    'exponent' => ['{"amount":5e2}'],
+    'uppercase exponent' => ['{"amount":1E3}'],
+    'integer beyond PHP integers' => ['{"amount":99999999999999999999}'],
+    'null' => ['{"amount":null}'],
+    'object' => ['{"amount":{"value":1000}}'],
+]);
+
+test('a JSON integer amount on the wire reaches the provider as an integer', function (): void {
+    prsEnablePayments();
+    $provider = prsFakeProvider();
+    $app = prsPaymentsApp();
+
+    prsRawIntent($app, prsKey($app, AppKeyType::JavascriptKey), '{"amount":1000}')->assertOk();
+
+    expect($provider->calls)->toHaveCount(1)
+        ->and($provider->calls[0]['params']['amount'])->toBe(1000);
+});
 
 test('valid amounts reach the provider normalized', function (array $body, int $amount, string $currency): void {
     prsEnablePayments();
