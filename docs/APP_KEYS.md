@@ -91,6 +91,26 @@ need it. **1.1.2 has no least-privilege reader:** the `read` key reads only reco
 `read` grant, and `scopes` can only narrow what a key's type allows. A read-only
 credential for every record of an app is under consideration; nothing is promised.
 
+## Managing keys with a key
+
+An `admin` or `master_key` key can list, create, rotate and revoke the keys of its own app
+(`/api/apps/{app}/keys`). Since 1.1.2 a key never hands out more than it holds:
+
+- **Only a master key** creates, rotates or revokes a master key. An `admin` key cannot.
+- Any other key it creates or rotates must have capabilities that are a **subset of its
+  own**: the type's capabilities, narrowed by `scopes` when the list is non-empty. An
+  `admin` key scoped to `keys.manage` and `records.read` can create a `read` key scoped to
+  `records.read`, but not an unscoped `read` key. Rotation copies the old key's type and
+  scopes, so the same rule applies to the key being rotated.
+- A key with an **expiry** creates or rotates only keys that expire no later than it does.
+  This applies to the master key too.
+- It **revokes** only keys whose every capability it holds, so a narrower key cannot cut
+  off a wider one or a master key.
+
+A refusal is `403` with `code: FORBIDDEN` and a message naming the reason, for example
+`Only a master key can create a master key.`. Dashboard members whose role grants
+`keys.manage` are not limited by these rules: they administer every key type.
+
 ## Related
 
 - [COLLECTION_APP_USER_PERMISSIONS.md](COLLECTION_APP_USER_PERMISSIONS.md): the collection
