@@ -48,6 +48,12 @@ it('lists exactly the files the model lets an app user read', function (): void 
         $ids[$label] = $file->id;
     }
 
+    // Never listed: a public file of another app, and a public file of this app that was
+    // soft-deleted (here even the uploader's own).
+    $otherApp = File::factory()->create(['app_id' => App::factory()->create()->id, 'acl' => ['read' => ['public' => true]]]);
+    $deleted = File::factory()->create(['app_id' => $app->id, 'app_user_id' => $ann->id, 'acl' => ['read' => ['public' => true]]]);
+    $deleted->delete();
+
     $expected = File::query()->where('app_id', $app->id)->get()
         ->filter(fn (File $file): bool => $file->canAppUserRead($a))
         ->pluck('id')->sort()->values()->all();
@@ -58,6 +64,8 @@ it('lists exactly the files the model lets an app user read', function (): void 
         ->and($listed['total'])->toBe(count($expected))
         // The model's answer, spelled out: public only as the JSON boolean, ids only as
         // JSON integers, in users or app_users.
+        ->and(collect($listed['items'])->pluck('id')->intersect([$otherApp->id, $deleted->id])->all())->toBe([])
+        ->and(File::withTrashed()->whereKey($deleted->id)->value('deleted_at'))->not->toBeNull()
         ->and($expected)->toBe(collect(['own', 'public true', 'users list', 'users object', 'app_users list'])
         ->map(fn (string $label): int => $ids[$label])->sort()->values()->all());
 });
