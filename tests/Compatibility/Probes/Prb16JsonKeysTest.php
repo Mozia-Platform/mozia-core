@@ -30,10 +30,12 @@ it('PRB-16 every top-level key is enumerated in full and round-trips through a q
     ProbeTargets::table($db, $engine, 'probe_prb16', 'id INT PRIMARY KEY, data JSON');
 
     // JSON_KEYS over a JSON column, as Core calls it (a bound string is not JSON to MySQL: 3146, run 173).
+    // PHP turns the array key '5' into int 5, which binds as an integer that MySQL's JSON column
+    // refuses (3140, run 175): bind the document as a string.
     $nonObjects = [];
     $id = 100;
     foreach (['[1, 2]' => 'array', '5' => 'number', '"s"' => 'string', 'null' => 'null', 'true' => 'boolean', '{}' => 'empty_object'] as $doc => $label) {
-        $db->insert('INSERT INTO probe_prb16 (id, data) VALUES (?, ?)', [++$id, $doc]);
+        $db->insert('INSERT INTO probe_prb16 (id, data) VALUES (?, ?)', [++$id, (string) $doc]);
         $nonObjects[$label] = ProbeReport::attempt(fn () => $db->scalar('SELECT JSON_KEYS(data) FROM probe_prb16 WHERE id = ?', [$id]));
     }
 
