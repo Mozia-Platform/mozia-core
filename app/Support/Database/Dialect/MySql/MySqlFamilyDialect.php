@@ -107,7 +107,9 @@ class MySqlFamilyDialect implements SqlDialect
 
     public function search(): SearchSql
     {
-        return $this->search ??= new MySqlFamilySearchSql;
+        // The collation of the search clauses differs between MySQL and MariaDB; the engine
+        // is asked only when SQL is built, so resolving the dialect still runs no query.
+        return $this->search ??= new MySqlFamilySearchSql(fn (): Engine => $this->engine());
     }
 
     public function relations(): RelationReferenceSql

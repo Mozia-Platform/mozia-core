@@ -2,35 +2,197 @@
 
 namespace App\Support\Database\Dialect\MySql;
 
-use App\Support\Database\Dialect\Contracts\Pending;
 use App\Support\Database\Dialect\Contracts\SearchSql;
-use App\Support\Database\Dialect\DialectFeatureNotImplemented;
+use App\Support\Database\Dialect\Engine;
 use App\Support\Database\Dialect\HiddenFieldSubject;
+use App\Support\Database\Dialect\Postgres\PostgresSearchSql;
 use App\Support\Database\Dialect\SqlFragment;
+use Closure;
 
 /**
- * Pending: implemented in DB-7. Until then the MySQL family keeps its pre-1.2 code path and
- * Capabilities reports the gap.
+ * Search on MySQL 8.4 and MariaDB 10.11 / 11.4 (D1), option M1 of contract 4.4.
+ *
+ *  - Keys: JSON_KEYS(data), walked with JSON_TABLE ... FOR ORDINALITY; a non-object has no
+ *    keys and matches nothing.
+ *  - Key names: LIKE under an accent-sensitive, case-insensitive collation.
+ *  - Strings at any depth under a key: JSON_SEARCH over that key's value, which compares
+ *    unescaped string scalars only (never keys, numbers or booleans), under the same
+ *    collation -- so MariaDB's verbatim text, where `é` may be stored as an escape, still
+ *    matches the term `é` (PRB-14).
+ *  - Hidden names: the same entries as PostgreSQL, gathered into JSON arrays with
+ *    JSON_EXTRACT over quoted paths (object key and list index) and JSON_MERGE_PRESERVE.
+ *    Rows whose ACL carries no hidden_fields skip all of it.
+ *
+ * Every element is read back with JSON_EXTRACT, never through a JSON_TABLE value column,
+ * so it keeps its JSON type on both engines (as MySqlFamilyRecordAclSql does).
  */
-class MySqlFamilySearchSql implements Pending, SearchSql
+class MySqlFamilySearchSql implements SearchSql
 {
+    /** Accent-sensitive, case-insensitive collation per engine (contract 4.4, M1). */
+    public const COLLATIONS = [
+        'mysql' => 'utf8mb4_0900_as_ci',
+        'mariadb' => 'utf8mb4_uca1400_as_ci',
+    ];
+
+    protected const MAP = '$."field_access"."hidden_fields"';
+
+    /**
+     * @param  (Closure(): Engine)|null  $engine  the connection's engine, asked only when SQL is built
+     */
+    public function __construct(protected ?Closure $engine = null) {}
+
     public function carriesHiddenFields(string $acl): SqlFragment
     {
-        throw $this->pending();
+        return new SqlFragment("(JSON_EXTRACT({$acl}, '".self::MAP."') IS NOT NULL)");
     }
 
-    public function hiddenEntries(string $acl, HiddenFieldSubject $subject): SqlFragment
+    public function visibleTermMatch(string $data, string $acl, string $term, ?HiddenFieldSubject $subject): SqlFragment
     {
-        throw $this->pending();
+        $pattern = PostgresSearchSql::likePattern($term);
+        $open = $this->fieldsMatch($data, null);
+
+        if ($subject === null) {
+            return new SqlFragment($open, [$pattern, $pattern]);
+        }
+
+        [$typed, $untyped] = $this->hiddenEntries($acl, $subject);
+
+        $poisoned = $this->poisoned($typed, $untyped);
+        $redacted = $this->fieldsMatch($data, $this->merge([$typed, $untyped]));
+
+        return new SqlFragment(
+            '(CASE WHEN '.$this->carriesHiddenFields($acl)->sql." THEN (NOT {$poisoned} AND {$redacted}) ELSE {$open} END)",
+            [$pattern, $pattern, $pattern, $pattern],
+        );
     }
 
-    public function visibleTermMatch(string $data, string $acl, string $term, ?SqlFragment $hiddenEntries): SqlFragment
+    /**
+     * A top-level key of $data, not named by $names (a JSON array of hidden entries; null:
+     * none), whose name or one of whose strings at any depth contains the pattern. Takes
+     * two bindings: the pattern, twice.
+     */
+    protected function fieldsMatch(string $data, ?string $names): string
     {
-        throw $this->pending();
+        $ci = $this->collation();
+        $keys = "COALESCE(JSON_KEYS({$data}), '[]')";
+        $key = "JSON_UNQUOTE(JSON_EXTRACT({$keys}, CONCAT('\$[', search_keys.i - 1, ']')))";
+        $value = "JSON_EXTRACT({$data}, CONCAT('\$.', JSON_QUOTE({$key})))";
+        $visible = '';
+
+        if ($names !== null) {
+            $name = $this->element($names, 'hidden_names');
+            $visible = "NOT EXISTS (SELECT 1 FROM JSON_TABLE({$names}, '\$[*]' COLUMNS (i FOR ORDINALITY)) AS hidden_names"
+                ." WHERE {$this->nameable($name)}"
+                ." AND (CAST(JSON_UNQUOTE({$name}) AS BINARY) = CAST({$key} AS BINARY)"
+                ." OR CAST(SUBSTRING_INDEX(JSON_UNQUOTE({$name}), '.', 1) AS BINARY) = CAST({$key} AS BINARY))) AND ";
+        }
+
+        return "(EXISTS (SELECT 1 FROM JSON_TABLE({$keys}, '\$[*]' COLUMNS (i FOR ORDINALITY)) AS search_keys"
+            ." WHERE {$visible}({$key} LIKE ? COLLATE {$ci} ESCAPE '!'"
+            ." OR JSON_SEARCH({$value}, 'one', ? COLLATE {$ci}, '!') IS NOT NULL)))";
     }
 
-    protected function pending(): DialectFeatureNotImplemented
+    /**
+     * An entry that can name no field poisons the row: a number that is not an integer of
+     * at most 18 digits in a typed space (strings and numbers are kept there, the rest is
+     * ignored, as restrictedFieldsIn() filters), and anything but a string or such an
+     * integer in an untyped (role) entry, which getHiddenFieldsForUser() merges raw.
+     */
+    protected function poisoned(string $typed, string $untyped): string
     {
-        return DialectFeatureNotImplemented::for('SearchSql', 'DB-7');
+        $t = $this->element($typed, 'hidden_typed');
+        $u = $this->element($untyped, 'hidden_untyped');
+
+        return "(EXISTS (SELECT 1 FROM JSON_TABLE({$typed}, '\$[*]' COLUMNS (i FOR ORDINALITY)) AS hidden_typed"
+            ." WHERE JSON_TYPE({$t}) IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL') AND NOT {$this->nameableInteger($t)})"
+            ." OR EXISTS (SELECT 1 FROM JSON_TABLE({$untyped}, '\$[*]' COLUMNS (i FOR ORDINALITY)) AS hidden_untyped"
+            ." WHERE NOT {$this->nameable($u)}))";
+    }
+
+    /**
+     * The entries naming fields hidden from $subject: [typed, untyped], each a JSON array
+     * of the children of every matching entry. See PostgresSearchSql::hiddenEntries().
+     *
+     * No bindings: ids are integers, and the role slug goes in as a hex literal, which no
+     * SQL mode can read as anything but those bytes.
+     *
+     * @return array{0: string, 1: string}
+     */
+    protected function hiddenEntries(string $acl, HiddenFieldSubject $subject): array
+    {
+        if ($subject->kind === HiddenFieldSubject::PUBLIC_KEY) {
+            // Level 3 under the map, over objects (.*) and lists ([*]) at every level:
+            // everyRestrictedFieldIn()'s three foreach loops.
+            $paths = [];
+
+            foreach (['.*', '[*]'] as $a) {
+                foreach (['.*', '[*]'] as $b) {
+                    foreach (['.*', '[*]'] as $c) {
+                        $paths[] = "'".self::MAP.$a.$b.$c."'";
+                    }
+                }
+            }
+
+            return ["COALESCE(JSON_EXTRACT({$acl}, ".implode(', ', $paths)."), '[]')", "'[]'"];
+        }
+
+        $typedKey = $subject->kind === HiddenFieldSubject::APP_USER ? 'app_users' : 'dashboard_users';
+        $id = (int) $subject->id;
+        $typed = [];
+
+        foreach ([$typedKey, 'users'] as $space) {
+            // $map[$space]["<id>"]: an object key, or element <id> of a list.
+            $typed[] = $this->children("JSON_EXTRACT({$acl}, '".self::MAP.".\"{$space}\".\"{$id}\"')");
+            $typed[] = $this->children("JSON_EXTRACT({$acl}, '".self::MAP.".\"{$space}\"[{$id}]')");
+        }
+
+        if ($subject->kind !== HiddenFieldSubject::DASHBOARD_USER || $subject->roleSlug === null) {
+            return [$this->merge($typed), "'[]'"];
+        }
+
+        $slug = $subject->roleSlug;
+        $quoted = 'JSON_QUOTE(CONVERT(X\''.bin2hex($slug).'\' USING utf8mb4))';
+        $roles = [$this->children("JSON_EXTRACT({$acl}, CONCAT('".self::MAP.".\"roles\".', {$quoted}))")];
+
+        if (preg_match('/^[1-9][0-9]{0,8}$/', $slug) === 1) {
+            $roles[] = $this->children("JSON_EXTRACT({$acl}, '".self::MAP.".\"roles\"[{$slug}]')");
+        }
+
+        return [$this->merge($typed), $this->merge($roles)];
+    }
+
+    /** The values of a JSON list or object, as a JSON array; [] for anything else. */
+    protected function children(string $entry): string
+    {
+        return "(CASE JSON_TYPE({$entry}) WHEN 'ARRAY' THEN {$entry} WHEN 'OBJECT' THEN COALESCE(JSON_EXTRACT({$entry}, '\$.*'), '[]') ELSE '[]' END)";
+    }
+
+    /** @param  array<int, string>  $arrays */
+    protected function merge(array $arrays): string
+    {
+        return "JSON_MERGE_PRESERVE('[]', ".implode(', ', $arrays).')';
+    }
+
+    /** One element of a JSON array walked by JSON_TABLE ... FOR ORDINALITY as $alias. */
+    protected function element(string $array, string $alias): string
+    {
+        return "JSON_EXTRACT({$array}, CONCAT('\$[', {$alias}.i - 1, ']'))";
+    }
+
+    protected function nameable(string $value): string
+    {
+        return "(JSON_TYPE({$value}) = 'STRING' OR {$this->nameableInteger($value)})";
+    }
+
+    protected function nameableInteger(string $value): string
+    {
+        return "(JSON_TYPE({$value}) IN ('INTEGER', 'UNSIGNED INTEGER') AND CHAR_LENGTH(REPLACE(CAST({$value} AS CHAR), '-', '')) <= 18)";
+    }
+
+    protected function collation(): string
+    {
+        $engine = $this->engine === null ? Engine::MySql : ($this->engine)();
+
+        return self::COLLATIONS[$engine === Engine::MariaDb ? 'mariadb' : 'mysql'];
     }
 }

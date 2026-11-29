@@ -3,8 +3,8 @@
 namespace App\Support\Security;
 
 use App\Models\User;
+use App\Support\Database\Dialect\DialectResolver;
 use App\Support\PrincipalDTO;
-use Illuminate\Support\Facades\DB;
 use Modules\Apps\app\Models\App;
 use Modules\Collections\app\Models\Collection;
 use Modules\Records\app\Models\Record;
@@ -214,8 +214,14 @@ class FieldVisibility
     }
 
     /**
-     * Only rows that actually carry a `field_access` map, so a collection that uses no
+     * Only rows that actually carry a `hidden_fields` map, so a collection that uses no
      * field ACL costs one indexed scan returning nothing.
+     *
+     * A metadata read, not a membership filter (ruling Q9): the maps are unioned per
+     * collection and decide which fields may be queried, never which records are returned.
+     * The predicate is the dialect's (SearchSql::carriesHiddenFields). On PostgreSQL it
+     * gives the same field names as the former jsonb_exists() test, which also admitted a
+     * `field_access` list holding the string "hidden_fields" -- a row the loop below skips.
      *
      * @return iterable<mixed>
      */
@@ -225,15 +231,8 @@ class FieldVisibility
             ->where('collection_id', $collectionId)
             ->whereNotNull('acl');
 
-        $driver = DB::connection()->getDriverName();
+        $carries = app(DialectResolver::class)->for($query->getConnection())->search()->carriesHiddenFields('acl');
 
-        $query = match ($driver) {
-            'pgsql' => $query->whereRaw("jsonb_exists(acl::jsonb -> 'field_access', 'hidden_fields')"),
-            'sqlite' => $query->whereRaw("json_extract(acl, '$.field_access.hidden_fields') is not null"),
-            'mysql', 'mariadb' => $query->whereRaw("json_extract(acl, '$.field_access.hidden_fields') is not null"),
-            default => $query,
-        };
-
-        return $query->pluck('acl');
+        return $query->whereRaw($carries->sql, $carries->bindings)->pluck('acl');
     }
 }

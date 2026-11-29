@@ -111,7 +111,7 @@ test('capabilities state the D5 and D7 differences and the security paths still 
         'transactional_ddl' => false,
         'statement_timeout' => true, // DB-5
         'sql_record_acl' => true, // DB-6
-        'sql_search' => false,
+        'sql_search' => true, // DB-7
         'sql_relation_references' => false,
         'temporal_type' => 'datetime',
     ])
