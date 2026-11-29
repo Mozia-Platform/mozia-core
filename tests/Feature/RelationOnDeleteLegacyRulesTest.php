@@ -491,7 +491,7 @@ test('in a self-referencing collection a record that only references itself can 
         ->assertJsonPath('message', RelationDeleteRestrictedException::forRecord()->getMessage());
 });
 
-test('without a stored rule targeting the collection a delete takes no lock and leaves references as before', function () {
+test('without a stored rule targeting the collection a delete takes only its own record lock and leaves references as before', function () {
     [$app, $owner] = odlApp();
     // A rule exists in the app, but it targets customers, not vendors.
     odlLegacy($app, 'restrict');
@@ -508,7 +508,9 @@ test('without a stored rule targeting the collection a delete takes no lock and 
         ->deleteJson(odlRecordUrl($app, $vendors, $vendor))
         ->assertOk());
 
-    expect(odlRecordLocks($statements))->toBe([])
+    // The one lock is the delete's own (5.7: the caller's delete authorization is
+    // re-checked on the locked row); no rule, so no reference check and no other lock.
+    expect(odlRecordLocks($statements))->toBe(['update'])
         ->and(Record::query()->find($vendor->id))->toBeNull()
         ->and($supply->fresh()->data['vendor'])->toBe($vendor->id);
 });
@@ -606,7 +608,8 @@ test('a record delete locks the target FOR UPDATE before it looks for references
     $lockedAt = odlFirst($statements, '"records"', ' for update');
     $checkedAt = odlFirst($statements, 'jsonb_array_elements');
 
-    expect(odlRecordLocks($statements))->toBe(['update'])
+    // The delete's own lock (5.7), then A2's on the same row, which it already holds.
+    expect(odlRecordLocks($statements))->toBe(['update', 'update'])
         ->and($lockedAt)->not->toBeNull()
         ->and($checkedAt)->not->toBeNull()
         ->and($lockedAt)->toBeLessThan($checkedAt);

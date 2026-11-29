@@ -51,6 +51,9 @@
             <file>tests/Feature/RecordCursorPaginationTest.php</file>
             <file>tests/Feature/QueryContractHardeningTest.php</file>
             <file>tests/Feature/RecordsReferentialIntegrityTest.php</file>
+            <file>tests/Feature/Security/A6RelationWriteRaceTest.php</file>
+            <file>tests/Feature/Security/WriterAuthorizationRaceTest.php</file>
+            <file>tests/Feature/RecordDataShapeBoundsTest.php</file>
         </testsuite>
     </testsuites>
     <php>

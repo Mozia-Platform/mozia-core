@@ -104,6 +104,54 @@ class RelationAccessGuard
     }
 
     /**
+     * Whether a write by this principal has its relation targets checked for readability.
+     */
+    public function appliesTo(?PrincipalDTO $principal): bool
+    {
+        return self::enabled() && $principal !== null && $principal->isAppUser();
+    }
+
+    /**
+     * Refuse a write whose relation targets were found unreadable or gone once locked
+     * inside its transaction (A.6, RelationWriteLocks), with the answer guardCreate() and
+     * guardUpdate() give: the unreadable ids are swapped for one that cannot exist and the
+     * validator answers for that payload, so the response is byte-identical to the same
+     * request naming a missing target. Fields in $vanished are left as sent; the validator
+     * finds them missing on its own. Should it pass all the same, the write is refused in
+     * its words.
+     *
+     * $nameableAppUserIds are the R4 ids the write may name, as RelationWriteLocks holds
+     * them on the locked row, and the validator gets them exactly as guardCreate() and
+     * guardUpdate() pass them: without them it would look up a nameable app user that
+     * does not exist and add a "missing app users" error the same request answered
+     * outside the race does not carry -- an answer that depends on whether that app user
+     * exists.
+     *
+     * @param  array<string, mixed>  $data  the request's data, as the validator first saw it
+     * @param  array<string, array{target: string, ids: array<int, int>}>  $unreadable
+     * @param  array<string, string>  $vanished  field => target collection name
+     * @param  array<int, int>  $nameableAppUserIds  from nameableAppUserIds()
+     *
+     * @throws ValidationException
+     */
+    public function refuseAsMissing(array $data, Collection $collection, array $unreadable, array $vanished, bool $update, array $nameableAppUserIds = []): never
+    {
+        $payload = $this->withMissingTargets($data, $unreadable);
+
+        if ($update) {
+            $this->schemaValidator->validateForUpdate($payload, $collection, $nameableAppUserIds);
+        } else {
+            $this->schemaValidator->validateForCreate($payload, $collection, $nameableAppUserIds);
+        }
+
+        foreach ($vanished as $name => $target) {
+            $unreadable[$name] ??= ['target' => $target, 'ids' => []];
+        }
+
+        $this->failClosed($unreadable);
+    }
+
+    /**
      * R4: the app-user ids this app user may name in a relation to `app_users`, accepted
      * without an existence check. Empty for keys, dashboard principals and with the guard
      * off, which means "check every id" to the schema validator. For an app user it always
@@ -149,6 +197,35 @@ class RelationAccessGuard
         }
 
         return array_values(array_unique($ids));
+    }
+
+    /**
+     * The ids $data names in each relation field to `app_users`, read as the validator
+     * reads them. RelationWriteLocks checks them against nameableAppUserIds() on the row
+     * it locked (A.6).
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, array<int, int>> field => ids
+     */
+    public function appUserRelationIds(array $data, Collection $collection): array
+    {
+        $named = [];
+
+        foreach ($collection->schema['fields'] ?? [] as $field) {
+            if (! is_array($field) || ($field['type'] ?? null) !== 'relation'
+                || ($field['target_collection'] ?? null) !== 'app_users' || ! isset($field['name'])
+                || ! array_key_exists((string) $field['name'], $data)) {
+                continue;
+            }
+
+            $ids = $this->relationIds($data[(string) $field['name']], $field['mode'] ?? 'one');
+
+            if ($ids !== []) {
+                $named[(string) $field['name']] = $ids;
+            }
+        }
+
+        return $named;
     }
 
     /**
