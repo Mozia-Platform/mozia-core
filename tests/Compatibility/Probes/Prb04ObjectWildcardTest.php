@@ -1,6 +1,7 @@
 <?php
 
 use Tests\Compatibility\ProbeReport;
+use Tests\Compatibility\ProbeSql;
 use Tests\Compatibility\ProbeTargets;
 use Tests\TestCase;
 
@@ -57,7 +58,9 @@ it('PRB-04 the object wildcard wraps member values in an array', function (strin
         ->and($observed['empty_object']['value'])->toBeNull();
 })->with(ProbeTargets::MYSQL_FAMILY)->group('PRB-04');
 
-it('PRB-04 the contract principalIdGrant expression selects exactly the integer grants', function (string $engine): void {
+// Mirrors MySqlFamilyRecordAclSql::principalIdGrant() / anyValue() (ProbeSql, 280cacc): the
+// object wildcard under COALESCE(..., '[]'), elements re-extracted by ordinality.
+it('PRB-04 DB-6 principalIdGrant() selects exactly the integer grants', function (string $engine): void {
     $db = ProbeTargets::connect($engine);
     ProbeTargets::table($db, $engine, 'probe_prb04', 'id INT PRIMARY KEY, acl JSON');
 
@@ -83,13 +86,10 @@ it('PRB-04 the contract principalIdGrant expression selects exactly the integer 
         $db->insert('INSERT INTO probe_prb04 (id, acl) VALUES (?, ?)', [$id, $acl]);
     }
 
-    $k = 'JSON_EXTRACT(t.acl, \'$."read"."app_users"\')';
-    $values = "CASE JSON_TYPE({$k}) WHEN 'ARRAY' THEN {$k} WHEN 'OBJECT' THEN JSON_EXTRACT({$k}, '$.*') ELSE '[]' END";
-    $grant = "EXISTS (SELECT 1 FROM JSON_TABLE({$values}, '$[*]' COLUMNS (v JSON PATH '$')) g "
-        ."WHERE JSON_TYPE(g.v) IN ('INTEGER', 'UNSIGNED INTEGER') AND CAST(g.v AS CHAR) = ?)";
+    $grant = ProbeSql::principalIdGrant('t.acl', 'app_users', 5);
 
     $result = ProbeReport::attempt(fn () => array_map('intval', array_column(
-        $db->select("SELECT t.id FROM probe_prb04 t WHERE {$grant} ORDER BY t.id", ['5']), 'id'
+        $db->select("SELECT t.id FROM probe_prb04 t WHERE {$grant->sql} ORDER BY t.id", $grant->bindings), 'id'
     )));
 
     ProbeReport::observe('PRB-04', $engine, 'principal_id_grant', $result);

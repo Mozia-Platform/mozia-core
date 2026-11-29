@@ -301,6 +301,10 @@ commands:
     parameters:
       targets:
         type: string
+      root_password:
+        type: string
+        default: ci-root-disposable
+        description: The MySQL-family services' throwaway root password (as in their definitions).
     steps:
       - run:
           name: Wait for << parameters.targets >>
@@ -315,6 +319,20 @@ commands:
                 sleep 1
               done
               [ -n "$ready" ] || { echo "${engine} on ${port} did not accept connections within 150s"; exit 1; }
+
+              # DB-9's race tests read lock waits from information_schema.INNODB_TRX, which needs
+              # PROCESS. Granted as root to the CI test users only ('mozia_ci', and 'mozia' in the
+              # integration services), on this throwaway server; a server with neither fails here.
+              if [ "$engine" != pgsql ]; then
+                P="$port" R='<< parameters.root_password >>' php -r '
+                  $p = new PDO("mysql:host=".getenv("DB_HOST").";port=".getenv("P"), "root", getenv("R"), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+                  $st = $p->prepare("SELECT User FROM mysql.user WHERE Host = ? AND User IN (?, ?)");
+                  $st->execute(["%", "mozia_ci", "mozia"]);
+                  $users = $st->fetchAll(PDO::FETCH_COLUMN);
+                  if ($users === []) { fwrite(STDERR, "no CI test user (mozia_ci or mozia) to grant PROCESS to\n"); exit(1); }
+                  foreach ($users as $u) { $p->exec("GRANT PROCESS ON *.* TO ".$p->quote($u)."@".$p->quote("%")); echo "granted PROCESS to {$u}@%\n"; }
+                '
+              fi
             done
 
   record-db-environment:
@@ -370,19 +388,60 @@ commands:
                 || { echo "scripts/qualification/$s does not list << parameters.engine >> in MOZQ_ENGINES: the gate is not ported to this engine yet."; exit 1; }
             done
 
-  install-mysql84-client:
-    description: Oracle MySQL 8.4 client tools (mysqldump, mysql) on the job's host, from Oracle's apt repository with the signing-key fingerprint pinned and an expired key refused. G8 on MySQL 8.4 uses them (owner decision Q7); the Docker image carries none.
+  check-signing-key:
+    description: Accept a downloaded apt signing-key file only if every primary key in it has the pinned fingerprint, none is revoked or expired, and at least one unrevoked, unexpired key or subkey can sign. Expired or revoked subkeys are listed.
+    parameters:
+      file:
+        type: string
+      fingerprint:
+        type: string
     steps:
+      - run:
+          name: Check the signing key in << parameters.file >>
+          command: |
+            set -euo pipefail
+            gpg --show-keys --with-colons << parameters.file >> > /tmp/signing-key.colons
+            # pub/sub: field 2 validity (r revoked, e expired), 7 expiry (epoch), 12 capabilities;
+            # the fpr record after each carries its fingerprint in field 10.
+            awk -F: -v want=<< parameters.fingerprint >> -v now="$(date +%s)" '
+              function state(v, x) { return v == "r" ? "revoked" : ((v == "e" || (x != "" && x + 0 <= now)) ? "expired" : "valid") }
+              $1 == "pub" { kind = "pub"; primaries++; v = $2; x = $7; cap = $12; next }
+              $1 == "sub" { kind = "sub"; v = $2; x = $7; cap = $12; next }
+              $1 == "fpr" && kind == "pub" {
+                st = state(v, x)
+                if ($10 != want) { stray = stray " " $10 }
+                if (st != "valid") { bad = bad " primary " $10 " is " st }
+                if (st == "valid" && cap ~ /s/) { signer = 1 }
+                kind = ""; next
+              }
+              $1 == "fpr" && kind == "sub" {
+                st = state(v, x)
+                if (st != "valid") { print "note: subkey " $10 " is " st }
+                if (st == "valid" && cap ~ /s/) { signer = 1 }
+                kind = ""; next
+              }
+              END {
+                if (primaries == 0) { print "no public key in the file"; exit 1 }
+                if (stray != "") { print "the file holds keys other than " want ":" stray; exit 1 }
+                if (bad != "") { print "refused:" bad; exit 1 }
+                if (!signer) { print "no unrevoked, unexpired key or subkey can sign"; exit 1 }
+                print "signing key " want ": " primaries " primary key, valid, can sign"
+              }' /tmp/signing-key.colons
+
+  install-mysql84-client:
+    description: Oracle MySQL 8.4 client tools (mysqldump, mysql) on the job's host, from Oracle's apt repository; the key file is checked by check-signing-key. G8 on MySQL 8.4 uses them (owner decision Q7); the Docker image carries none.
+    steps:
+      - run:
+          name: Oracle MySQL 8.4 signing key
+          # RPM-GPG-KEY-mysql-2025: the same key as -2023 (whose copy expired 2025-10-22), renewed to 2027-10-23.
+          command: curl -fsSLo /tmp/mysql.asc https://repo.mysql.com/RPM-GPG-KEY-mysql-2025
+      - check-signing-key:
+          file: /tmp/mysql.asc
+          fingerprint: BCA43417C3B485DD128EC6D4B7B3B788A8D3785C
       - run:
           name: Oracle MySQL 8.4 client tools
           command: |
             set -euo pipefail
-            # RPM-GPG-KEY-mysql-2025: the same key as -2023 (whose copy expired 2025-10-22), renewed to 2027-10-23.
-            curl -fsSLo /tmp/mysql.asc https://repo.mysql.com/RPM-GPG-KEY-mysql-2025
-            gpg --show-keys --with-colons /tmp/mysql.asc | awk -F: '$1=="fpr"{print $10; exit}' | grep -qx BCA43417C3B485DD128EC6D4B7B3B788A8D3785C
-            # An expired copy fails here with a clear message rather than as EXPKEYSIG inside apt.
-            gpg --show-keys --with-colons /tmp/mysql.asc | awk -F: '$1=="pub"{print $2; exit}' | grep -vqx e \
-              || { echo "the MySQL signing key at repo.mysql.com has expired; fetch its renewed copy"; exit 1; }
             sudo gpg --dearmor --yes -o /usr/share/keyrings/mysql.gpg /tmp/mysql.asc
             echo "deb [signed-by=/usr/share/keyrings/mysql.gpg] https://repo.mysql.com/apt/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") mysql-8.4-lts" \
               | sudo tee /etc/apt/sources.list.d/mysql.list >/dev/null
@@ -391,19 +450,21 @@ commands:
             echo 'export MOZQ_MYSQL_BIN_DIR=/usr/bin' >> "$BASH_ENV"
 
   install-mariadb-client:
-    description: MariaDB client tools (mariadb-dump, mariadb) of the server's exact version, from the MariaDB archive with the signing-key fingerprint pinned.
+    description: MariaDB client tools (mariadb-dump, mariadb) of the server's exact version, from the MariaDB archive; the key file is checked by check-signing-key.
     parameters:
       version:
         type: string
     steps:
       - run:
+          name: MariaDB signing key
+          command: curl -fsSLo /tmp/mariadb.asc https://mariadb.org/mariadb_release_signing_key.pgp
+      - check-signing-key:
+          file: /tmp/mariadb.asc
+          fingerprint: 177F4010FE56CA3336300305F1656F24C74CD1D8
+      - run:
           name: MariaDB << parameters.version >> client tools
           command: |
             set -euo pipefail
-            curl -fsSLo /tmp/mariadb.asc https://mariadb.org/mariadb_release_signing_key.pgp
-            gpg --show-keys --with-colons /tmp/mariadb.asc | awk -F: '$1=="fpr"{print $10; exit}' | grep -qx 177F4010FE56CA3336300305F1656F24C74CD1D8
-            gpg --show-keys --with-colons /tmp/mariadb.asc | awk -F: '$1=="pub"{print $2; exit}' | grep -vqx e \
-              || { echo "the MariaDB signing key has expired; fetch its renewed copy"; exit 1; }
             sudo gpg --dearmor --yes -o /usr/share/keyrings/mariadb.gpg /tmp/mariadb.asc
             echo "deb [signed-by=/usr/share/keyrings/mariadb.gpg] https://archive.mariadb.org/mariadb-<< parameters.version >>/repo/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") main" \
               | sudo tee /etc/apt/sources.list.d/mariadb.list >/dev/null
@@ -897,9 +958,9 @@ jobs:
           path: test-results
           destination: extended-production-install-php8.4-<< parameters.engine >>
 
-  # G8 backup/restore with the engine-matched client, and G11 queue/scheduler/retention.
-  # G7m (composite-key migration rehearsal) and G14 ("not applicable") have no MySQL-family
-  # gate script yet; they are added here when DB-10/DB-13 provide them.
+  # G7m composite-key migration rehearsal (100k records, needs DB-10's 2026_12_01_000001),
+  # G8 backup/restore with the engine-matched client (the only gate that needs one),
+  # G11 queue/scheduler/retention, and G14, which asserts D7 "not applicable" here.
   extended-mf-data-gates:
     parameters:
       <<: *mf-gate-parameters
@@ -914,7 +975,7 @@ jobs:
     steps:
       - checkout
       - assert-gate-engine:
-          scripts: g8-backup-restore.sh g11-queue-scheduler.sh
+          scripts: g7m-composite-fk.sh g8-backup-restore.sh g11-queue-scheduler.sh g14-partitions.sh
           engine: << parameters.mozq_engine >>
       - steps: << parameters.client >>
       - composer-install:
@@ -924,17 +985,23 @@ jobs:
       - record-db-environment:
           targets: << parameters.engine >>:3306
       - qualification-gate:
+          title: G7m composite-key migration rehearsal
+          script: g7m-composite-fk.sh
+      - qualification-gate:
           title: G8 backup and restore
           script: g8-backup-restore.sh
       - qualification-gate:
           title: G11 queue, scheduler and retention
           script: g11-queue-scheduler.sh
+      - qualification-gate:
+          title: G14 partitions not applicable (D7)
+          script: g14-partitions.sh
       - store_artifacts:
           path: test-results
           destination: extended-data-gates-php8.4-<< parameters.engine >>
 
-  # G13 and the upload gateway. Until the two scripts list the MySQL family in MOZQ_ENGINES
-  # (an INF follow-up), the first step stops the job in seconds.
+  # G13 and the upload gateway, as on pg (ported by infra, 4e7a524: the session revoke runs
+  # through PDO, so no client binary is needed).
   extended-mf-realtime-gateway:
     parameters: *mf-gate-parameters
     docker:
@@ -1132,6 +1199,8 @@ jobs:
       PROBE_USERNAME: mozia_ci
       PROBE_PASSWORD: ci-disposable
       PROBE_ROOT_PASSWORD: ci-root-disposable
+      # Pipeline parameters reach the script as variables, never as script text (QA2-CI-6).
+      PROBE_GROUPS: "<< pipeline.parameters.db_probe_groups >>"
     steps:
       - checkout
       - run:
@@ -1157,14 +1226,17 @@ jobs:
           no_output_timeout: 15m
           command: |
             set -uo pipefail
-            PROBE_GROUPS='<< pipeline.parameters.db_probe_groups >>'
             [[ "$PROBE_GROUPS" =~ ^[A-Za-z0-9,_-]*$ ]] || { echo "db_probe_groups may hold only group names and commas"; exit 1; }
+            # One --group per name: a comma-separated --group is deprecated in PHPUnit 11.5.
+            groups=()
+            IFS=, read -ra names <<< "$PROBE_GROUPS"
+            for g in "${names[@]}"; do [ -n "$g" ] && groups+=(--group "$g"); done
             for pair in << parameters.targets >>; do
               export "PROBE_$(echo "${pair%%:*}" | tr '[:lower:]' '[:upper:]')_PORT=${pair##*:}"
             done
             export PROBE_REPORT_DIR="$PWD/test-results/probes"
             mkdir -p "$PROBE_REPORT_DIR"
-            php -d memory_limit=-1 vendor/bin/pest -c phpunit.dbprobe.xml --colors=never ${PROBE_GROUPS:+--group="$PROBE_GROUPS"} \
+            php -d memory_limit=-1 vendor/bin/pest -c phpunit.dbprobe.xml --colors=never "${groups[@]}" \
               --log-junit test-results/probes/junit.xml 2>&1 | tee test-results/probes/output.txt
             status=${PIPESTATUS[0]}
             php -r '
@@ -1190,6 +1262,9 @@ jobs:
       targets:
         type: string
     executor: << parameters.runtime >>
+    environment:
+      # Pipeline parameters reach the script as variables, never as script text (QA2-CI-6).
+      SUITES: "<< pipeline.parameters.db_dev_suites >>"
     steps:
       - checkout
       - run:
@@ -1217,7 +1292,6 @@ jobs:
           no_output_timeout: 20m
           command: |
             set -uo pipefail
-            SUITES='<< pipeline.parameters.db_dev_suites >>'
             [[ "$SUITES" =~ ^[A-Za-z0-9,]+$ ]] || { echo "db_dev_suites may hold only suite names and commas"; exit 1; }
             status=0
             for pair in << parameters.targets >>; do
