@@ -30,6 +30,66 @@ services:
       start_period: 5s
     networks: [integration]
 
+  # MySQL 8.4 and MariaDB 11.4 / 10.11 (Core 1.2.0), opt-in by profile. scripts/integration.sh
+  # picks the profile from DB_CONNECTION (and INTEGRATION_DB_SERVICE for MariaDB 10.11). Vendor
+  # server defaults, as in CI: Core's connection options alone must be enough. Each has its
+  # own port, so one can run beside the others. No volume, as for postgres.
+  mysql:
+    image: mysql:8.4
+    profiles: [mysql]
+    environment:
+      MYSQL_DATABASE: "${DB_DATABASE:-mozia_integration}"
+      MYSQL_USER: "${DB_USERNAME:-mozia}"
+      MYSQL_PASSWORD: "${DB_PASSWORD:-secret}"
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+    ports:
+      - "${INTEGRATION_MYSQL_PORT:-53306}:3306"
+    healthcheck:
+      # Exits 0 once the server answers on TCP, even with "access denied"; the entrypoint
+      # keeps TCP closed until its initialisation is over.
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+    networks: [integration]
+
+  mariadb:
+    image: mariadb:11.4
+    profiles: [mariadb]
+    environment:
+      MARIADB_DATABASE: "${DB_DATABASE:-mozia_integration}"
+      MARIADB_USER: "${DB_USERNAME:-mozia}"
+      MARIADB_PASSWORD: "${DB_PASSWORD:-secret}"
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
+    ports:
+      - "${INTEGRATION_MARIADB_PORT:-53307}:3306"
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+    networks: [integration]
+
+  mariadb1011:
+    image: mariadb:10.11
+    profiles: [mariadb1011]
+    environment:
+      MARIADB_DATABASE: "${DB_DATABASE:-mozia_integration}"
+      MARIADB_USER: "${DB_USERNAME:-mozia}"
+      MARIADB_PASSWORD: "${DB_PASSWORD:-secret}"
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
+    ports:
+      - "${INTEGRATION_MARIADB1011_PORT:-53308}:3306"
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+    networks: [integration]
+
   redis:
     image: redis:7-alpine
     ports:

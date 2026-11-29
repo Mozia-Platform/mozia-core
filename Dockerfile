@@ -84,6 +84,7 @@ RUN apk add --no-cache \
     && docker-php-ext-install -j$(nproc) \
         pdo_pgsql \
         pgsql \
+        pdo_mysql \
         mbstring \
         zip \
         intl \
@@ -99,6 +100,21 @@ RUN apk add --no-cache $PHPIZE_DEPS \
     && pecl install redis \
     && docker-php-ext-enable redis \
     && apk del $PHPIZE_DEPS
+
+# Every extension Core needs must LOAD, on each supported engine: pdo_pgsql for PostgreSQL,
+# pdo_mysql for MySQL and MariaDB (Core 1.2.0). pdo_mysql uses the bundled mysqlnd driver, so
+# it needs no client library. The build chain above ends in `|| true`, which swallows any
+# failure before it, so it cannot fail the build by itself; this check can.
+RUN set -e; \
+    if php -v 2>&1 | grep -qi 'unable to load'; then \
+        echo "FAIL: an extension does not load" >&2; php -v >&2; exit 1; \
+    fi; \
+    for ext in pdo_pgsql pgsql pdo_mysql mbstring zip intl pcntl bcmath redis; do \
+        if ! php -m | grep -qx "$ext"; then \
+            echo "FAIL: PHP extension $ext is not loaded" >&2; exit 1; \
+        fi; \
+    done; \
+    echo "PHP extensions load: pdo_pgsql pgsql pdo_mysql mbstring zip intl pcntl bcmath redis"
 
 # PostgreSQL client tools for `mozia:backup`, `mozia:backup-verify` and `mozia:restore`,
 # which shell out to pg_dump and pg_restore. Without them the image answered
@@ -118,6 +134,37 @@ RUN set -e; \
             *) echo "FAIL: $tool is not PostgreSQL 16: $version" >&2; exit 1 ;; \
         esac; \
     done
+
+# MariaDB client tools (mariadb-dump, mariadb) for backups on MariaDB 10.11 and 11.4.
+# mariadb-dump reads servers of its own series or older, so the client must be at least the
+# newest supported series, 11.4; the check fails the build otherwise.
+#
+# MySQL 8.4 is different. Alpine ships no Oracle client, and mariadb-dump is not a supported
+# client for MySQL 8.4 (Stage 2 ruling Q7). The package also installs its binaries under the
+# MySQL names (mysql, mysqldump, ...). Those names are removed here, so nothing in the image
+# can pick a MariaDB binary for a MySQL server by name. MySQL 8.4 backups use Oracle client
+# tools supplied by the operator through MOZIA_MYSQL_BIN_DIR, as MOZIA_PG_BIN_DIR does for
+# PostgreSQL. Oracle's Linux binaries link against glibc and this image uses musl, so in
+# practice the operator runs MySQL backups from a host or sidecar with the Oracle client.
+RUN set -e; \
+    apk add --no-cache mariadb-client; \
+    version="$(mariadb-dump --version)"; \
+    echo "$version"; \
+    series="$(echo "$version" | sed -n 's/.*[^0-9]\([0-9][0-9]*\)\.\([0-9][0-9]*\)\.[0-9][0-9]*-MariaDB.*/\1 \2/p')"; \
+    major="${series% *}"; minor="${series#* }"; \
+    if [ -z "$series" ] || [ "$major" -lt 11 ] || { [ "$major" -eq 11 ] && [ "$minor" -lt 4 ]; }; then \
+        echo "FAIL: mariadb-dump is not MariaDB 11.4 or newer: $version" >&2; exit 1; \
+    fi; \
+    mariadb --version; \
+    for tool in mysql mysqldump mysqladmin mysqlcheck mysqlimport mysqlshow mysqlbinlog; do \
+        path="$(command -v "$tool" || true)"; \
+        if [ -n "$path" ] && "$path" --version 2>&1 | grep -q MariaDB; then \
+            rm -f "$path"; echo "removed $path: a MariaDB binary under a MySQL name"; \
+        fi; \
+    done; \
+    if command -v mysqldump >/dev/null 2>&1; then \
+        echo "FAIL: mysqldump is still on PATH: $(mysqldump --version 2>&1)" >&2; exit 1; \
+    fi
 
 # PHP config
 RUN mv "$PHP_INI_DIR/php.ini-production" "$PHP_INI_DIR/php.ini"

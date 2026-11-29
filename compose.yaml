@@ -49,6 +49,79 @@ services:
                 - '${DB_USERNAME}'
             retries: 3
             timeout: 5s
+    # MySQL 8.4 and MariaDB 11.4 / 10.11 (Core 1.2.0), opt-in through a profile, for example
+    # `docker compose --profile mysql up` with DB_CONNECTION=mysql and DB_HOST=mysql. Vendor
+    # server defaults on purpose: Core's connection options alone must satisfy the engine
+    # checks of `mozia:deployment-check`. PostgreSQL stays the default and is unchanged.
+    mysql:
+        image: 'mysql:8.4'
+        profiles:
+            - mysql
+        ports:
+            - '${FORWARD_MYSQL_PORT:-3306}:3306'
+        environment:
+            MYSQL_DATABASE: '${DB_DATABASE}'
+            MYSQL_USER: '${DB_USERNAME}'
+            MYSQL_PASSWORD: '${DB_PASSWORD:-secret}'
+            MYSQL_RANDOM_ROOT_PASSWORD: 'yes'
+        volumes:
+            - 'sail-mysql:/var/lib/mysql'
+        networks:
+            - sail
+        healthcheck:
+            # Exits 0 once the server answers on TCP, even with "access denied"; the
+            # entrypoint keeps TCP closed until its initialisation is over.
+            test:
+                - CMD-SHELL
+                - 'mysqladmin ping -h 127.0.0.1 --silent'
+            retries: 10
+            timeout: 5s
+    mariadb:
+        image: 'mariadb:11.4'
+        profiles:
+            - mariadb
+        ports:
+            - '${FORWARD_MARIADB_PORT:-3307}:3306'
+        environment:
+            MARIADB_DATABASE: '${DB_DATABASE}'
+            MARIADB_USER: '${DB_USERNAME}'
+            MARIADB_PASSWORD: '${DB_PASSWORD:-secret}'
+            MARIADB_RANDOM_ROOT_PASSWORD: '1'
+        volumes:
+            - 'sail-mariadb:/var/lib/mysql'
+        networks:
+            - sail
+        healthcheck:
+            test:
+                - CMD
+                - healthcheck.sh
+                - '--connect'
+                - '--innodb_initialized'
+            retries: 10
+            timeout: 5s
+    mariadb1011:
+        image: 'mariadb:10.11'
+        profiles:
+            - mariadb1011
+        ports:
+            - '${FORWARD_MARIADB1011_PORT:-3308}:3306'
+        environment:
+            MARIADB_DATABASE: '${DB_DATABASE}'
+            MARIADB_USER: '${DB_USERNAME}'
+            MARIADB_PASSWORD: '${DB_PASSWORD:-secret}'
+            MARIADB_RANDOM_ROOT_PASSWORD: '1'
+        volumes:
+            - 'sail-mariadb1011:/var/lib/mysql'
+        networks:
+            - sail
+        healthcheck:
+            test:
+                - CMD
+                - healthcheck.sh
+                - '--connect'
+                - '--innodb_initialized'
+            retries: 10
+            timeout: 5s
     redis:
         image: 'redis:7-alpine'
         ports:
@@ -71,4 +144,10 @@ volumes:
     sail-pgsql:
         driver: local
     sail-redis:
+        driver: local
+    sail-mysql:
+        driver: local
+    sail-mariadb:
+        driver: local
+    sail-mariadb1011:
         driver: local

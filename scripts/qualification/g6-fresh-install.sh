@@ -7,8 +7,11 @@
 # Substitutions, printed as such: `php artisan serve` stands in for the web server (the
 # nginx gateway has its own gate), and `docker exec [-i] mozia-app php artisan` becomes
 # `php artisan` in the install directory. The browser part is G12.
+#
+# MOZQ_DB_ENGINE=pgsql (default) | mysql | mariadb selects the database (see lib.sh). On
+# MySQL and MariaDB the install is a fresh one, the only kind Core 1.2.0 supports there.
 
-MOZQ_GATE=G6
+MOZQ_GATE=G6 MOZQ_ENGINES="pgsql mysql mariadb"
 source "$(dirname "$0")/lib.sh"
 
 DB=mozq_install PORT=${MOZQ_HTTP_PORT:-18769}; BASE=http://127.0.0.1:$PORT
@@ -27,15 +30,16 @@ unset LARAVEL_STORAGE_PATH APP_ENV APP_DEBUG APP_KEY APP_URL DB_CONNECTION DB_HO
     DB_DATABASE DB_USERNAME DB_PASSWORD CACHE_STORE SESSION_DRIVER QUEUE_CONNECTION BROADCAST_CONNECTION FILESYSTEM_DISK
 
 section "INSTALL §1 Requirements"
-missing=""; for e in pdo_pgsql pgsql mbstring zip intl bcmath pcntl; do php -r 'exit(extension_loaded($argv[1])?0:1);' "$e" || missing="$missing $e"; done
+if [ "$MOZQ_DB_ENGINE" = pgsql ]; then drivers="pdo_pgsql pgsql"; else drivers="pdo_mysql"; fi
+missing=""; for e in $drivers mbstring zip intl bcmath pcntl; do php -r 'exit(extension_loaded($argv[1])?0:1);' "$e" || missing="$missing $e"; done
 expect "required PHP extensions loaded" "${missing:-none}" "none"
 php -r 'exit(extension_loaded("Zend OPcache")?0:1);' || log "NOTE: opcache not loaded in this CLI (a performance setting, not a functional one)"
-log "PHP $(php -r 'echo PHP_VERSION;'), composer $(composer --version 2>/dev/null | awk '{print $3}'), node $(node -v), PostgreSQL server $(psqlq postgres 'show server_version')"
+log "PHP $(php -r 'echo PHP_VERSION;'), composer $(composer --version 2>/dev/null | awk '{print $3}'), node $(node -v), ${DB_LABEL} server $(server_version)"
 
 section "INSTALL §2 Configure"
 cp .env.example .env
 newdb $DB
-setenv .env APP_ENV=production APP_DEBUG=false APP_URL=$BASE DB_CONNECTION=pgsql DB_HOST="$PGHOST" DB_PORT="$PGPORT" DB_DATABASE=$DB DB_USERNAME="$PGUSER" DB_PASSWORD="$PGPASSWORD"
+setenv .env APP_ENV=production APP_DEBUG=false APP_URL=$BASE DB_CONNECTION="$MOZQ_DB_ENGINE" DB_HOST="$DBHOST" DB_PORT="$DBPORT" DB_DATABASE=$DB DB_USERNAME="$DBADMIN" DB_PASSWORD="$DBADMINPASS"
 expect "APP_ENV / APP_DEBUG in .env" "$(grep -E '^APP_(ENV|DEBUG)=' .env | tr '\n' ' ')" "APP_ENV=production APP_DEBUG=false "
 
 section "INSTALL §3 Install"
@@ -48,13 +52,13 @@ expect "APP_KEY written to .env" "$(grep -cE '^APP_KEY=base64:.{40,}' .env)" "1"
 expect_cmd "npm ci && npm run build" 0 bash -c 'npm ci --no-audit --no-fund && npm run build'
 expect "Dashboard manifest built" "$([ -s public/build/manifest.json ] && echo yes)" "yes"
 expect_cmd "php artisan migrate --force" 0 php artisan migrate --force
-expect "migrations applied" "$(psqlq $DB 'select count(*) from migrations')" "$(ls database/migrations/*.php Modules/*/database/migrations/*.php 2>/dev/null | wc -l | tr -d ' ')"
+expect "migrations applied" "$(dbq $DB 'select count(*) from migrations')" "$(ls database/migrations/*.php Modules/*/database/migrations/*.php 2>/dev/null | wc -l | tr -d ' ')"
 php artisan db:seed --force >> "$W/commands.log" 2>&1
-expect "db:seed creates no account outside local/testing" "$(psqlq $DB 'select count(*) from users')" "0"
+expect "db:seed creates no account outside local/testing" "$(dbq $DB 'select count(*) from users')" "0"
 
 section "INSTALL §4 First administrator: refusals"
 printf '%s\n' 'Sample-Address-Pass-1!' | php artisan mozia:bootstrap-admin --name=S --email=admin@example.com --password-stdin >> "$W/commands.log" 2>&1
-expect "sample address refused in production: exit / users" "$([ $? != 0 ] && echo nonzero) $(psqlq $DB 'select count(*) from users')" "nonzero 0"
+expect "sample address refused in production: exit / users" "$([ $? != 0 ] && echo nonzero) $(dbq $DB 'select count(*) from users')" "nonzero 0"
 
 section "INSTALL §5 Serve (SUBSTITUTION: php artisan serve on :$PORT for the web server)"
 port_free $PORT; port_free $((PORT + 1))
@@ -100,10 +104,14 @@ php artisan mozia:deployment-check --json 2>/dev/null > "$W/dc.json"
 php artisan mozia:deployment-check >/dev/null 2>&1
 expect "deployment-check exit" "$?" "0"
 expect "critical findings" "$(php -r '$c=json_decode(file_get_contents($argv[1]),true); echo implode(",", array_map(fn($x)=>$x["capability"], array_filter($c, fn($x)=>$x["severity"]==="critical"))) ?: "none";' "$W/dc.json")" "none"
-major=$(psqlq postgres 'show server_version_num' | cut -c1-2)
 dbrow=$(php -r '$c=json_decode(file_get_contents($argv[1]),true); foreach($c as $x) if($x["capability"]==="database") echo $x["state"]," | ",$x["detail"];' "$W/dc.json")
 log "database row: $dbrow"
-if [ "$major" = 16 ]; then
+if [ "$MOZQ_DB_ENGINE" != pgsql ]; then
+    # A supported MySQL-family version on a correctly configured session; the per-setting
+    # engine lines (isolation, time zone, collation, strict mode) are covered by "critical
+    # findings" above, because each of them fails rather than warns.
+    expect "database row on ${DB_LABEL} $(server_version)" "$(echo "$dbrow" | cut -d' ' -f1)" "OK"
+elif major=$(psqlq postgres 'show server_version_num' | cut -c1-2); [ "$major" = 16 ]; then
     expect "database row on PostgreSQL 16" "$(echo "$dbrow" | grep -Ec '^OK \| Connected \(PostgreSQL 16\.[0-9]+\), the Core 1.0 target major\. This is a runtime compatibility check, not release certification\.')" "1"
 else
     expect "database row on PostgreSQL $major (not the target)" "$(echo "$dbrow" | cut -d' ' -f1)" "WARN"
@@ -118,9 +126,9 @@ expect "cloud function create, rest_api_key (not allowed to manage functions)" "
 expect "cloud function create, the owner's dashboard session" "$(code -X POST -b "$JAR" -c "$JAR" -H "X-XSRF-TOKEN: $(read_xsrf)" -H "Referer: $BASE/apps" -H 'Content-Type: application/json' "$API/functions" -d '{"name":"f","code":"return 1;"}') $(json_get "$W/last.json" code)" "503 CLOUD_CODE_DISABLED"
 expect "payments route absent by default" "$(code -X POST -H "X-Mozia-Api-Key: $REST_KEY" "$API/payments/create-intent")" "404"
 printf '%s\n' 'Second-Admin-Pass-2026!' | php artisan mozia:bootstrap-admin --name=Second --email=second@mozq-install.dev --password-stdin >> "$W/commands.log" 2>&1
-expect "second bootstrap refused: exit / platform admins" "$([ $? != 0 ] && echo nonzero) $(psqlq $DB 'select count(*) from users where is_super_admin')" "nonzero 1"
-for _ in $(seq 1 30); do [ "$(psqlq $DB 'select count(*) from jobs')" = 0 ] && break; sleep 1; done
-expect "jobs drained / failed_jobs" "$(psqlq $DB 'select count(*) from jobs') $(psqlq $DB 'select count(*) from failed_jobs')" "0 0"
+expect "second bootstrap refused: exit / platform admins" "$([ $? != 0 ] && echo nonzero) $(dbq $DB 'select count(*) from users where is_super_admin')" "nonzero 1"
+for _ in $(seq 1 30); do [ "$(dbq $DB 'select count(*) from jobs')" = 0 ] && break; sleep 1; done
+expect "jobs drained / failed_jobs" "$(dbq $DB 'select count(*) from jobs') $(dbq $DB 'select count(*) from failed_jobs')" "0 0"
 expect "local disk holds the uploaded file" "$([ "$(find storage/app/private -type f ! -name .gitignore | wc -l)" -ge 1 ] && echo yes)" "yes"
 
 section "production-smoke.sh (the existing PROD-02 probe)"

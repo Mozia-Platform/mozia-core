@@ -64,11 +64,36 @@ wait_for_service() {
     fail "Timed out waiting for service: $service_name"
 }
 
+env_value() {
+    grep -E "^$1=" "$ENV_FILE" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d "\"'" || true
+}
+
 ensure_env_file
 ensure_app_key
 
+# The database service: postgres by default; for MySQL or MariaDB (Core 1.2.0) the service
+# named by DB_HOST, which is also its compose profile.
+db_service=postgres
+case "$(env_value DB_CONNECTION)" in
+    ''|pgsql) ;;
+    mysql|mariadb)
+        db_service="$(env_value DB_HOST)"
+        case "$db_service" in
+            mysql|mariadb|mariadb1011) ;;
+            *) fail "DB_HOST must name the mysql, mariadb or mariadb1011 service, got '$db_service'" ;;
+        esac
+        export COMPOSE_PROFILES="${COMPOSE_PROFILES:+$COMPOSE_PROFILES,}$db_service"
+        ;;
+    *) fail "DB_CONNECTION must be pgsql, mysql or mariadb" ;;
+esac
+
 log "Building and starting staging dependencies"
-compose up -d postgres redis s3 mailpit
+if [ "$db_service" = postgres ]; then
+    compose up -d postgres redis s3 mailpit
+else
+    compose up -d postgres "$db_service" redis s3 mailpit
+    wait_for_service "$db_service"
+fi
 
 wait_for_service postgres
 wait_for_service redis
