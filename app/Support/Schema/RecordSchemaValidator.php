@@ -13,11 +13,19 @@ class RecordSchemaValidator
     /**
      * Validate record data against a collection schema on create.
      *
+     * $nameableAppUserIds are app-user ids a relation to `app_users` may name without the
+     * existence check. RelationAccessGuard passes them for an app-user principal (R4): the
+     * caller, the app users the record's ACL grants, and values already on a record the
+     * caller can read. Every other app-user id is refused by the guard before it gets
+     * here, so the answer an app user gets never depends on whether another app user
+     * exists. Empty (keys, dashboard users, the guard switched off) checks every id.
+     *
      * @param  array<string, mixed>  $data
+     * @param  array<int, int>  $nameableAppUserIds
      *
      * @throws ValidationException
      */
-    public function validateForCreate(array $data, Collection $collection): void
+    public function validateForCreate(array $data, Collection $collection, array $nameableAppUserIds = []): void
     {
         $schema = $collection->schema;
 
@@ -44,7 +52,7 @@ class RecordSchemaValidator
                 if ($typeError) {
                     $errors["data.{$name}"][] = $typeError;
                 } else {
-                    $relationErrors = $this->validateRelationValue($collection, $name, $data[$name], $field);
+                    $relationErrors = $this->validateRelationValue($collection, $name, $data[$name], $field, $nameableAppUserIds);
                     if ($relationErrors !== []) {
                         $errors["data.{$name}"] = array_merge($errors["data.{$name}"] ?? [], $relationErrors);
                     }
@@ -72,10 +80,11 @@ class RecordSchemaValidator
      * but a required field that is sent may not be blanked.
      *
      * @param  array<string, mixed>  $data
+     * @param  array<int, int>  $nameableAppUserIds  see validateForCreate()
      *
      * @throws ValidationException
      */
-    public function validateForUpdate(array $data, Collection $collection): void
+    public function validateForUpdate(array $data, Collection $collection, array $nameableAppUserIds = []): void
     {
         $schema = $collection->schema;
 
@@ -99,7 +108,7 @@ class RecordSchemaValidator
                 if ($typeError) {
                     $errors["data.{$key}"][] = $typeError;
                 } else {
-                    $relationErrors = $this->validateRelationValue($collection, $key, $value, $fields[$key]);
+                    $relationErrors = $this->validateRelationValue($collection, $key, $value, $fields[$key], $nameableAppUserIds);
                     if ($relationErrors !== []) {
                         $errors["data.{$key}"] = array_merge($errors["data.{$key}"] ?? [], $relationErrors);
                     }
@@ -165,9 +174,10 @@ class RecordSchemaValidator
 
     /**
      * @param  array<string, mixed>  $field
+     * @param  array<int, int>  $nameableAppUserIds
      * @return array<int, string>
      */
-    protected function validateRelationValue(Collection $collection, string $name, mixed $value, array $field): array
+    protected function validateRelationValue(Collection $collection, string $name, mixed $value, array $field, array $nameableAppUserIds = []): array
     {
         if (($field['type'] ?? null) !== 'relation' || $value === null) {
             return [];
@@ -195,16 +205,22 @@ class RecordSchemaValidator
                 return ["The {$name} relation must reference valid app user ids."];
             }
 
-            if ($normalizedIds->isEmpty()) {
+            // R4: ids the caller may name are not looked up, so whether they exist
+            // never shows in the answer (see validateForCreate()).
+            $checkedIds = $normalizedIds
+                ->reject(fn (int $relationId): bool => in_array($relationId, $nameableAppUserIds, true))
+                ->values();
+
+            if ($checkedIds->isEmpty()) {
                 return [];
             }
 
             $existingCount = AppUser::query()
                 ->where('app_id', $collection->app_id)
-                ->whereIn('id', $normalizedIds->all())
+                ->whereIn('id', $checkedIds->all())
                 ->count();
 
-            if ($existingCount !== $normalizedIds->count()) {
+            if ($existingCount !== $checkedIds->count()) {
                 return ["The {$name} relation references missing app users."];
             }
 

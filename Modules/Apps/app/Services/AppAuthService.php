@@ -68,7 +68,11 @@ class AppAuthService
             ->where('email', $data['email'])
             ->first();
 
-        if (! $appUser || ! Hash::check($data['password'], $appUser->password)) {
+        // An unknown address is checked against a stand-in hash, so it costs the same
+        // password hash as a known one: a fast answer no longer says "not registered".
+        $passwordMatches = Hash::check($data['password'], $appUser?->password ?? self::unknownUserHash());
+
+        if (! $appUser || ! $passwordMatches) {
             // Same as signup: the reason has to survive into $exception->errors() or
             // the caller sees a bare 422. The message stays deliberately generic so it
             // does not reveal whether the address is registered.
@@ -80,6 +84,17 @@ class AppAuthService
         event(new AppUserLoggedIn($app, $appUser));
 
         return $this->createAuthSession($app, $appUser, $data['device_info'] ?? null);
+    }
+
+    /**
+     * A hash of a random secret, made once per process with the configured hasher, that
+     * no password matches. Login checks it for an address with no account.
+     */
+    protected static function unknownUserHash(): string
+    {
+        static $hash = null;
+
+        return $hash ??= Hash::make(Str::random(40));
     }
 
     /**

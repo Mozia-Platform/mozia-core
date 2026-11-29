@@ -180,7 +180,7 @@ test('file ACL can explicitly grant delete access', function (): void {
     )->assertOk();
 });
 
-test('upload ACL rejects users from another app', function (): void {
+test('upload ACL from an app user never stores users from another app', function (): void {
     Storage::fake('local');
 
     $app = App::factory()->create();
@@ -188,12 +188,15 @@ test('upload ACL rejects users from another app', function (): void {
     $appUser = AppUser::factory()->create(['app_id' => $app->id]);
     $otherAppUser = AppUser::factory()->create(['app_id' => $otherApp->id]);
 
-    $this->postJson("/api/apps/{$app->id}/files", [
+    // R4 (1.1.2): a 422 here told an app user which ids are users of the app. The id is
+    // now left out of the stored ACL instead; keys and dashboard members still get the
+    // 422 (AppUserIdentityPrivacyTest).
+    $upload = $this->postJson("/api/apps/{$app->id}/files", [
         'file' => UploadedFile::fake()->create('cross-app.txt', 1),
         'acl' => ['read' => ['users' => [$otherAppUser->id]]],
-    ], fileSecuritySessionHeaders($app, $appUser))
-        ->assertUnprocessable()
-        ->assertJsonValidationErrors(['acl.read.users.0']);
+    ], fileSecuritySessionHeaders($app, $appUser))->assertCreated();
+
+    expect(File::query()->findOrFail($upload->json('data.id'))->acl)->toBe(['read' => ['users' => []]]);
 });
 
 test('dashboard file access follows role permissions', function (): void {
