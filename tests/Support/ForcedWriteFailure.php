@@ -3,9 +3,11 @@
 namespace Tests\Support;
 
 use Closure;
+use Exception;
 use Illuminate\Database\Connection;
 use Illuminate\Database\QueryException;
 use PDOException;
+use ReflectionProperty;
 
 /**
  * Make one kind of write fail, for the tests that check nothing is left half-done.
@@ -54,10 +56,9 @@ final class ForcedWriteFailure
         $exception = new PDOException("SQLSTATE[45000]: <<Unknown error>>: 1644 {$message}");
         $exception->errorInfo = ['45000', 1644, $message];
 
-        // PDOException's code is a string SQLSTATE; its constructor only takes an int.
-        (function (): void {
-            $this->code = '45000';
-        })->call($exception);
+        // PDOException's code is a string SQLSTATE; its constructor only takes an int. Set
+        // through reflection: the earlier bound closure left it 0 (F1 run 203).
+        (new ReflectionProperty(Exception::class, 'code'))->setValue($exception, '45000');
 
         return $exception;
     }
