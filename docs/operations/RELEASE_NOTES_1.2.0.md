@@ -6,14 +6,21 @@
 > database engine.** Statements below about MySQL and MariaDB describe what 1.2.0 is built to
 > do, not a qualified result.
 >
-> **Qualification so far:**
-> - **F1, the backend suite: passed** on all 8 combinations (PostgreSQL 16, MySQL 8.4,
->   MariaDB 10.11 and MariaDB 11.4, each on PHP 8.2 and 8.4), at `afe76a8`
->   (`rc/core-1.2.0-rc1`), 3331 passing tests per job.
-> - **F2, the extended release gates: pending.**
-> - **F3, the Mozia Examples security suite: pending.**
+> **Qualification so far** (final candidate `rc/core-1.2.0-rc1` = `d2cb31c`):
+> - **F1, the backend suite:** passed on PostgreSQL 16, MySQL 8.4, MariaDB 10.11 and
+>   MariaDB 11.4, each on PHP 8.2 and 8.4, with 3331 tests per job, at `afe76a8` and
+>   `82273c1`. **Re-running at `d2cb31c`.**
+> - **F2, the extended release gates** (data, realtime, end-to-end, integration, production
+>   install and Docker): passed at `afe76a8` on PostgreSQL (PHP 8.2 and 8.4) and on MySQL and
+>   MariaDB (PHP 8.4), except backup and restore on MariaDB. That was fixed (see
+>   [Backup on MariaDB](#backup-on-mariadb)) and the backup gates were re-qualified.
+> - **F3, the Mozia Examples core integration, realtime included:** passed on all four engines
+>   against `afe76a8`.
+> - **Client SDKs against the candidate:** Android 1.1.0, the `@mozia/js` 0.4.0 candidate, the
+>   CLI (two-factor login), Flutter, React Native (against the unpublished JS candidate) and
+>   iOS (on macOS) passed.
 
-<!-- QUALIFICATION SUMMARY: partial. F1 recorded above; F2 (engine-dependent extended gates on PHP 8.4 for MySQL and MariaDB, both PHP versions for PostgreSQL) and F3 (Mozia Examples security suite) pending. Add pipeline ids and remove "not qualified" only when every gate has passed. Record no result that has not run. -->
+<!-- QUALIFICATION SUMMARY: final candidate d2cb31c; F1 re-run at d2cb31c pending. Remove the DRAFT and not-qualified markers only when the coordinator confirms the final SHA. Record no result that has not run. -->
 
 ## Breaking behaviour changes
 
@@ -400,6 +407,19 @@ already did.
   ACL still holds an escaped character never matches search for a caller who has hidden
   fields on it.
 
+### Backup on MariaDB
+
+These fix backup on MariaDB during the 1.2.0 release candidates; no released version was
+affected.
+
+- **Multi-line `INSERT`.** `mariadb-dump` writes an extended `INSERT` with one row per line.
+  The dump inspection read only the one-line form, so every MariaDB backup was refused. It now
+  reads both forms with the same checks, and a backup that meets a line it does not know names
+  that line.
+- **Autocommit lines of the image's `mariadb-dump` 11.8.** The client in the Docker image
+  writes `SET @OLD_AUTOCOMMIT=@@AUTOCOMMIT, @@AUTOCOMMIT=0;` and its restore line around the
+  data. These exact lines are now accepted; any other plain `SET` is still refused.
+
 ### DevTools and Dashboard listings
 
 DevTools' records by collection and the Dashboard relation picker apply the record read ACL in
@@ -682,6 +702,9 @@ where a section above changes them. In addition:
 - **`indexed: true` builds no index on MySQL and MariaDB**, so large sorted queries are
   slower there.
 - **MySQL 8.4 backups need the Oracle client outside the Docker image.**
+- **Core's own `platform.*` analytics events are not recorded.** The listener that records
+  them never runs, on any engine. This predates 1.2.0 and will be fixed after the public
+  launch. Events that clients send are recorded as before.
 - **On MySQL 8.4, `.` in `$regex` matches CR LF as one character.** With the dot-all
   matching every engine uses, MySQL treats the pair `\r\n` as a single character, so a
   pattern can match a string with CR LF on MySQL and not on PostgreSQL or MariaDB (PRB-12).
