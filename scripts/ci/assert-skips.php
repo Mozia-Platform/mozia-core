@@ -19,6 +19,13 @@
  */
 const ENGINES = ['pgsql', 'mysql', 'mariadb1011', 'mariadb114'];
 
+/** DB-4's sync test: pg only, because D5 makes field indexes a no-op on the MySQL family (coordinator ruling). */
+const FIELD_INDEX_SYNC = [
+    'tests/Feature/Database/FieldIndexSyncTest.php',
+    null,
+    'D5: `indexed: true` creates no index on the MySQL family; the no-op is asserted in AdvancedArchitectureTest.',
+];
+
 /**
  * engine => list of [file, test name or null for every test in the file, reason]; '*' applies to every engine.
  *
@@ -33,9 +40,9 @@ const ALLOWED = [
         ],
     ],
     'pgsql' => [],
-    'mysql' => [],
-    'mariadb1011' => [],
-    'mariadb114' => [],
+    'mysql' => [FIELD_INDEX_SYNC],
+    'mariadb1011' => [FIELD_INDEX_SYNC],
+    'mariadb114' => [FIELD_INDEX_SYNC],
 ];
 
 [$junit, $engine] = [$argv[1] ?? '', $argv[2] ?? ''];
