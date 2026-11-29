@@ -2,6 +2,8 @@
 
 use App\Actions\Fortify\ConfirmTwoFactorAuthentication;
 use App\Models\User;
+use App\Support\Database\Dialect\DialectResolver;
+use App\Support\Database\Dialect\Engine;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -184,7 +186,7 @@ test('confirming again on an already confirmed account is harmless and keeps its
 test('a database failure during confirmation rolls back both the confirmation and the revocation', function () {
     [$user, $cli] = confirmationFixture($this);
     $secret = enableTwoFactor($this, $user);
-    $postgres = DB::connection()->getDriverName() === 'pgsql';
+    $postgres = app(DialectResolver::class)->for()->engine() === Engine::Postgres;
 
     // A database error at the revocation step, after confirmed_at was written: a real
     // trigger on PostgreSQL; on MySQL and MariaDB, where creating one would commit the

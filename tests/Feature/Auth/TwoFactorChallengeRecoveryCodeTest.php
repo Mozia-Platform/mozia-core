@@ -2,6 +2,8 @@
 
 use App\Http\Controllers\Auth\TwoFactorAuthenticatedSessionController;
 use App\Models\User;
+use App\Support\Database\Dialect\DialectResolver;
+use App\Support\Database\Dialect\Engine;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -181,7 +183,7 @@ test('without the challenge state the controller sends the user back to log in, 
  */
 function refuseRecoveryCodeWrites(): ?ForcedWriteFailure
 {
-    if (DB::connection()->getDriverName() !== 'pgsql') {
+    if (app(DialectResolver::class)->for()->engine() !== Engine::Postgres) {
         return ForcedWriteFailure::on(
             DB::connection(),
             fn (string $sql): bool => str_starts_with($sql, 'update `users`') && str_contains($sql, '`two_factor_recovery_codes`'),

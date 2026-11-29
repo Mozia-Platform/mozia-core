@@ -2,6 +2,8 @@
 
 namespace Tests\Support;
 
+use App\Support\Database\Dialect\DialectResolver;
+use App\Support\Database\Dialect\Engine;
 use Illuminate\Database\Connection;
 
 /**
@@ -28,9 +30,10 @@ final class RaceLocks
     /** @var array<string, string> the statement each MySQL-family session showed last */
     private static array $lastSeen = [];
 
+    /** Asked of the dialect, as feature code asks it: no driver-name check here. */
     public static function isPostgres(Connection $connection): bool
     {
-        return $connection->getDriverName() === 'pgsql';
+        return app(DialectResolver::class)->for($connection)->engine() === Engine::Postgres;
     }
 
     /** The test takes the barrier; children that wait on it block until release(). */

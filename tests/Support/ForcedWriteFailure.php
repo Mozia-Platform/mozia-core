@@ -15,7 +15,8 @@ use PDOException;
  * commits the test's transaction implicitly. There the failure is raised at the driver
  * boundary instead, just before the matching statement would run, as the
  * QueryException a SIGNAL from a trigger produces (SQLSTATE 45000): the statement never
- * reaches the database, and the caller sees the same exception type at the same point.
+ * reaches the database, and the caller sees the same exception, with the same SQLSTATE
+ * and driver error number, at the same point.
  */
 final class ForcedWriteFailure
 {
@@ -35,16 +36,30 @@ final class ForcedWriteFailure
 
         $connection->beforeExecuting(function (string $query, array $bindings, Connection $connection) use ($failure): void {
             if ($failure->active && ($failure->matches)(strtolower($query))) {
-                throw new QueryException(
-                    (string) $connection->getName(),
-                    $query,
-                    $bindings,
-                    new PDOException("SQLSTATE[45000]: <<Unknown error>>: 1644 {$failure->message}"),
-                );
+                throw new QueryException((string) $connection->getName(), $query, $bindings, self::signal($failure->message));
             }
         });
 
         return $failure;
+    }
+
+    /**
+     * The PDOException a trigger's SIGNAL raises on MySQL and MariaDB, identity included:
+     * SQLSTATE '45000' as its code and errorInfo ['45000', 1644, message] (ER_SIGNAL_EXCEPTION).
+     * QueryException copies both, so code that classifies by SQLSTATE or driver error number
+     * sees exactly what a real trigger produces.
+     */
+    public static function signal(string $message): PDOException
+    {
+        $exception = new PDOException("SQLSTATE[45000]: <<Unknown error>>: 1644 {$message}");
+        $exception->errorInfo = ['45000', 1644, $message];
+
+        // PDOException's code is a string SQLSTATE; its constructor only takes an int.
+        (function (): void {
+            $this->code = '45000';
+        })->call($exception);
+
+        return $exception;
     }
 
     public function stop(): void
