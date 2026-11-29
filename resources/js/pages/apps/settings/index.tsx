@@ -89,6 +89,8 @@ type Tab = 'general' | 'keys' | 'sessions';
 /** What the signed-in member may do here; each flag mirrors the API's own gate. */
 type SettingsCan = {
     manageKeys: boolean;
+    /** Owner, system Admin role or super admin: a master key needs more than keys.manage. */
+    manageMasterKeys: boolean;
     viewSessions: boolean;
     revokeSessions: boolean;
     viewInstallations: boolean;
@@ -173,6 +175,7 @@ export default function AppSettings({
                         app={appData}
                         keys={keys.data}
                         canManage={can.manageKeys}
+                        canManageMaster={can.manageMasterKeys}
                     />
                 </div>
                 {activeTab === 'sessions' && (
@@ -446,10 +449,12 @@ function KeysTab({
     app,
     keys,
     canManage,
+    canManageMaster,
 }: {
     app: MoziaApp;
     keys: AppKey[];
     canManage: boolean;
+    canManageMaster: boolean;
 }) {
     const [issued, setIssued] = useState<{
         key: AppKey;
@@ -512,7 +517,8 @@ function KeysTab({
     }
 
     function actionsFor(key: AppKey) {
-        if (key.is_identifier) {
+        // The API refuses rotate and revoke on a master key without manageMasterKeys.
+        if (key.is_identifier || (key.is_master && !canManageMaster)) {
             return null;
         }
 
@@ -668,6 +674,7 @@ function KeysTab({
                 <GenerateKeyDialog
                     appId={app.id}
                     keys={keys}
+                    allowMaster={canManageMaster}
                     onClose={() => setGenerateOpen(false)}
                     onCloseAutoFocus={handleCloseAutoFocus}
                     onIssued={(key, rawKey) => {
@@ -943,13 +950,19 @@ type KeyDialogProps = {
 function GenerateKeyDialog({
     appId,
     keys,
+    allowMaster,
     onClose,
     onCloseAutoFocus,
     onIssued,
 }: KeyDialogProps & {
     keys: AppKey[];
+    allowMaster: boolean;
     onIssued: (key: AppKey, rawKey: string) => void;
 }) {
+    // Only offer the master key to those the API lets create one.
+    const serverKeyTypes = allowMaster
+        ? SERVER_KEY_TYPES
+        : SERVER_KEY_TYPES.filter((t) => t.value !== 'master_key');
     const initialType = PUBLIC_KEY_TYPES[0];
     const [keyType, setKeyType] = useState(initialType.value);
     const [name, setName] = useState(() =>
@@ -962,7 +975,7 @@ function GenerateKeyDialog({
 
     const selected =
         ALL_KEY_TYPES.find((t) => t.value === keyType) ?? initialType;
-    const isServer = SERVER_KEY_TYPES.some((t) => t.value === keyType);
+    const isServer = serverKeyTypes.some((t) => t.value === keyType);
 
     function handleTypeChange(value: string) {
         setKeyType(value);
@@ -1075,7 +1088,7 @@ function GenerateKeyDialog({
                                     <SelectLabel>
                                         Server — secret, backend only
                                     </SelectLabel>
-                                    {SERVER_KEY_TYPES.map((t) => (
+                                    {serverKeyTypes.map((t) => (
                                         <SelectItem
                                             key={t.value}
                                             value={t.value}

@@ -73,6 +73,26 @@ class AppPolicy
     }
 
     /**
+     * Determine if the user can create, rotate or revoke a master key.
+     *
+     * A master key bypasses every record ACL and ignores scopes, so it is more than
+     * `keys.manage`: a custom role holding only `keys.manage` would otherwise mint the
+     * whole app. Allowed: the app owner, and a member whose membership resolves to the
+     * system Admin role (`is_system` and slug `admin`, AppRole::isSystemAdmin) that
+     * still holds `keys.manage`. Super admins pass in Gate::before. API keys are not
+     * decided here (AppKeyCapabilityRegistry::issuanceDenial).
+     */
+    public function manageMasterKeys(User $user, App $app): bool
+    {
+        if ($app->owner_id === $user->id) {
+            return true;
+        }
+
+        return $app->userHasPermission($user, Permission::KeysManage)
+            && $app->userHasSystemAdminRole($user);
+    }
+
+    /**
      * Determine if the user can view sessions.
      */
     public function viewSessions(User $user, App $app): bool
