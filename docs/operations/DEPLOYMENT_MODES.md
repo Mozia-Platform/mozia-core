@@ -176,7 +176,8 @@ verified; nothing in CI or compose is left on a floating tag.
 |---|---|---|
 | PHP | 8.2 – 8.4 | Backend CI matrix (8.2, 8.4); production install job on 8.4 |
 | PostgreSQL | 16 | CI service, staging, local compose |
-| MySQL / MariaDB | **not yet supported** (planned for 1.2.0, not qualified) | not tested — the quota work is verified on PostgreSQL only (invariants 13, 16) |
+| MySQL | 8.4 (since 1.2.0; fresh installations only) | backend CI on PHP 8.2 and 8.4; extended gates on PHP 8.4. The quota work is verified on PostgreSQL only (invariants 13, 16) |
+| MariaDB | 10.11 and 11.4 (since 1.2.0; fresh installations only) | backend CI on PHP 8.2 and 8.4; extended gates on PHP 8.4. The quota work is verified on PostgreSQL only (invariants 13, 16) |
 | Redis | 7 | CI service, staging, local compose — all `redis:7-alpine` |
 | Object storage | S3 API; Zenko CloudServer (pinned) and AWS S3 | integration and E2E jobs |
 | Node (asset build) | 22 | Backend CI |

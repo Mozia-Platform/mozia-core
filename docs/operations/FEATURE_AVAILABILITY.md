@@ -382,8 +382,12 @@ What remains:
 - **Timing is not addressed.** Records that carry `field_access.hidden_fields` cost more to
   match, so a search's duration can depend on how many such records the searched
   collections hold, including records the caller cannot read.
-- **PostgreSQL 16 only**, like the rest of Core 1.1.2. MySQL and MariaDB are not yet
-  supported; support is planned for 1.2.0 and has not been qualified.
+- **Engine differences.** Since 1.2.0 search runs on PostgreSQL 16, MySQL 8.4 and MariaDB
+  10.11 and 11.4 with the same matching rule. Case pairs are matched case-insensitively on
+  every engine; other characters, such as fullwidth letters, can differ, and on MariaDB a
+  record whose data or ACL holds an escaped character never matches for a caller with hidden
+  fields on it (see the
+  [1.2.0 release notes](RELEASE_NOTES_1.2.0.md#what-differs-between-engines)).
 - **Substring only.** No ranking, stemming or full-text index.
 
 ### Identifiers and names

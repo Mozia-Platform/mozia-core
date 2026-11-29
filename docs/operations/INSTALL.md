@@ -4,17 +4,42 @@ The minimum supported way to bring up a new Mozia Core server, and the security 
 starts with. [GETTING_STARTED.md](../GETTING_STARTED.md) walks the same path with Docker,
 end to end, including a first app, key and client.
 
-**Supported:** PostgreSQL 16, on a server or container you control. MySQL, MariaDB, SQLite
-and shared hosting are **not** certified for production. MySQL and MariaDB support is
-planned for 1.2.0 and has not been qualified.
+**Supported:** PostgreSQL 16, MySQL 8.4, MariaDB 10.11 and MariaDB 11.4 (MySQL and MariaDB
+since 1.2.0), on PHP 8.2 or 8.4, on a server or container you control. SQLite and shared
+hosting are **not** certified for production. This guide uses PostgreSQL; for MySQL or
+MariaDB see [MySQL and MariaDB](#mysql-and-mariadb).
+
+## MySQL and MariaDB
+
+Since 1.2.0. **Fresh installations only:** there is no migration from PostgreSQL, and an
+installation that ran an earlier Core on MySQL or MariaDB, which no earlier release supported,
+is not converted.
+
+1. Create an empty database. Core sets its session settings itself (`utf8mb4` with a binary
+   NO PAD collation, `READ COMMITTED`, time zone `+00:00`, strict mode, InnoDB); leave
+   `DB_COLLATION`, `DB_ISOLATION_LEVEL`, `DB_TIMEZONE`, `DB_STRICT` and `DB_ENGINE` unset.
+   `mozia:deployment-check` fails other values.
+2. In `.env`, set `DB_CONNECTION=mysql` for MySQL or `DB_CONNECTION=mariadb` for MariaDB, and
+   `DB_PORT=3306`, with the usual `DB_HOST`, `DB_DATABASE`, `DB_USERNAME` and `DB_PASSWORD`.
+   `.env.example` has these lines commented.
+3. Run `php artisan migrate`, then `php artisan mozia:deployment-check`, and fix every
+   `FAIL` before going live.
+
+Server prerequisites (InnoDB, a binary log in `ROW` or `MIXED` format if enabled,
+`max_sort_length` of 1024 or more) and the deployment-check lines are in
+[DATABASE_ENGINES.md](DATABASE_ENGINES.md). Backups: MariaDB uses the image's `mariadb-dump`;
+MySQL 8.4 needs Oracle's client on the host (`MOZIA_MYSQL_BIN_DIR`) or in a sidecar container
+([BACKUP_RESTORE.md](BACKUP_RESTORE.md#mysql-and-mariadb-core-120-not-qualified)). What
+behaves differently between engines is listed in the
+[1.2.0 release notes](RELEASE_NOTES_1.2.0.md#what-differs-between-engines).
 
 ## 1. Requirements
 
 | | |
 |---|---|
 | PHP | 8.2 or newer (`composer.json`: `^8.2`; the image ships 8.3) |
-| PHP extensions | `pdo_pgsql`, `pgsql`, `mbstring`, `zip`, `intl`, `bcmath`, `pcntl`, `opcache`; `redis` when Redis is the cache or queue |
-| Database | PostgreSQL 16 |
+| PHP extensions | `pdo_pgsql` and `pgsql` (PostgreSQL) or `pdo_mysql` (MySQL, MariaDB), `mbstring`, `zip`, `intl`, `bcmath`, `pcntl`, `opcache`; `redis` when Redis is the cache or queue. The Docker image has all three database extensions |
+| Database | PostgreSQL 16, MySQL 8.4, MariaDB 10.11 or MariaDB 11.4 |
 | Build tools | Composer 2; Node.js and npm to build the Dashboard assets (`npm ci && npm run build`) |
 | Object storage | S3-compatible, for files (see GETTING_STARTED §3 and §7) |
 
