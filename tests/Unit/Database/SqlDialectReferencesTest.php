@@ -81,11 +81,18 @@ test('the MySQL-family reference and lock concerns are real SQL, not Pending', f
 })->with(['mysql', 'mariadb']);
 
 test('every engine reads the numeric-string pattern with PHP\'s whitespace, not Unicode\'s (PGC-12)', function () {
-    expect(LegacyRelationDeleteRules::NUMERIC_STRING_PATTERN)->toBe(MySqlFamilyRelationReferenceSql::numericStringPattern());
-
-    expect(MySqlFamilyRelationReferenceSql::numericStringPattern())
+    expect(LegacyRelationDeleteRules::NUMERIC_STRING_PATTERN)
         ->toBe('^[ \t\n\r\x0B\f]*\+?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?0*[0-9]{1,4})?[ \t\n\r\x0B\f]*$')
         ->not->toContain('\s');
+
+    // The MySQL family ends at end of input (\z): ICU's $ would also stop before a final
+    // U+0085, U+2028 or U+2029 (QA2-DB8-1). PostgreSQL's $ is already end of string.
+    expect(MySqlFamilyRelationReferenceSql::numericStringPattern())
+        ->toBe('^[ \t\n\r\x0B\f]*\+?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?0*[0-9]{1,4})?[ \t\n\r\x0B\f]*\z')
+        ->and(MySqlFamilyRelationReferenceSql::numericStringTrimPattern())
+        ->toBe('^[ \t\n\r\x0B\f]+|[ \t\n\r\x0B\f]+\z')
+        ->and(preg_match('/'.MySqlFamilyRelationReferenceSql::numericStringPattern().'/u', "5\u{2028}"))->toBe(0)
+        ->and(preg_match('/'.MySqlFamilyRelationReferenceSql::numericStringPattern().'/u', "\t5 \n"))->toBe(1);
 });
 
 test('every engine strips the same whitespace before the numeric cast (DB-8b)', function () {
@@ -113,14 +120,14 @@ test('MySQL-family reference SQL reads scalars, lists and index-keyed objects, w
     $relations = new MySqlFamilyRelationReferenceSql;
     $path = '$."customer"';
     $pattern = MySqlFamilyRelationReferenceSql::numericStringPattern();
-    $trim = LegacyRelationDeleteRules::NUMERIC_STRING_TRIM_PATTERN;
+    $trim = MySqlFamilyRelationReferenceSql::numericStringTrimPattern();
     $number = [$path, $path, $path, $path, $pattern, $path, $trim];
     $indexKeyed = [$path, $path, $path, $path, $path];
 
     $byId = $relations->referencesId('`records`.`data`', 'customer', 42);
     $live = $relations->referencesLiveRecordIn('`records`.`data`', 'customer', 7, 9);
 
-    expect($byId->bindings)->toBe([...$number, 42, $path, $path, ...$number, 42, ...$indexKeyed, $path, ...$number, 42])
+    expect($byId->bindings)->toBe([...$number, 42, $path, $path, ...$number, 42, ...$indexKeyed, $path, $path, ...$number, 42])
         ->and(substr_count($byId->sql, '?'))->toBe(count($byId->bindings))
         ->and($byId->sql)->toContain("JSON_TABLE(CASE WHEN JSON_TYPE(JSON_EXTRACT(`records`.`data`, ?)) = 'ARRAY'")
         ->toContain("'\$[*]' COLUMNS (i FOR ORDINALITY)) AS g")
@@ -130,8 +137,9 @@ test('MySQL-family reference SQL reads scalars, lists and index-keyed objects, w
         ->toContain('REGEXP ?')
         ->toContain('JSON_LENGTH(JSON_EXTRACT(`records`.`data`, ?)) = (SELECT COUNT(*) FROM JSON_TABLE(')
         ->toContain("WHERE JSON_CONTAINS_PATH(JSON_EXTRACT(`records`.`data`, ?), 'one', CONCAT('\$.\"', kk.ki - 1, '\"'))")
-        ->toContain("'\$[*]' COLUMNS (i FOR ORDINALITY)) AS h")
-        ->and($live->bindings)->toBe([...$number, 7, 9, $path, $path, ...$number, 7, 9, ...$indexKeyed, $path, ...$number, 7, 9])
+        ->toContain("JSON_TABLE(CASE WHEN JSON_TYPE(JSON_EXTRACT(`records`.`data`, ?)) = 'OBJECT' THEN JSON_KEYS(JSON_EXTRACT(`records`.`data`, ?)) ELSE '[]' END, '\$[*]' COLUMNS (i FOR ORDINALITY)) AS h")
+        ->not->toContain('JSON_TABLE(JSON_KEYS(')
+        ->and($live->bindings)->toBe([...$number, 7, 9, $path, $path, ...$number, 7, 9, ...$indexKeyed, $path, $path, ...$number, 7, 9])
         ->and(substr_count($live->sql, '?'))->toBe(count($live->bindings))
         ->and($live->sql)->toContain('IN (SELECT t.id FROM records AS t WHERE t.app_id = ? AND t.collection_id = ? AND t.deleted_at IS NULL)');
 });

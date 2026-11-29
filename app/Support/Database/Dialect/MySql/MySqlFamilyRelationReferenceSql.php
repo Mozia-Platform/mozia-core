@@ -28,6 +28,8 @@ use App\Support\Schema\LegacyRelationDeleteRules;
  * value (`1e9999`) saturates and names no record, as PHP's (int) cast names none either.
  * The pattern spells whitespace as PHP's is_numeric() does (PGC-12): MySQL's ICU and
  * MariaDB's PCRE2 would read `\s` as Unicode whitespace, which the cast does not accept.
+ * It ends with `\z` (numericStringPattern()). Every JSON_TABLE gets a document that is
+ * never NULL: the array, the object's keys, or '[]'.
  *
  * The field name goes in as a bound JSON path with the member quoted, so a name with dots,
  * spaces, quotes or leading digits reads that one key. The SQL is assembled by compose(),
@@ -49,11 +51,28 @@ class MySqlFamilyRelationReferenceSql implements RelationReferenceSql
     }
 
     /**
-     * NUMERIC_STRING_PATTERN, which spells whitespace out for every engine (PGC-12).
+     * NUMERIC_STRING_PATTERN as the MySQL family reads it: the same whitespace (PGC-12),
+     * ended by `\z` instead of `$`. ICU's `$` (MySQL) also matches before a final U+0085,
+     * U+2028 or U+2029, so "5" followed by one of them would count as a reference although
+     * is_numeric() says no. `\z` is end of input for ICU and PCRE2 alike. It cannot be the
+     * shared spelling: PostgreSQL's ARE has no `\z`, and its `$` already means end of string.
      */
     public static function numericStringPattern(): string
     {
-        return LegacyRelationDeleteRules::NUMERIC_STRING_PATTERN;
+        return self::endOfInput(LegacyRelationDeleteRules::NUMERIC_STRING_PATTERN);
+    }
+
+    /**
+     * NUMERIC_STRING_TRIM_PATTERN, ended the same way (DB-8b).
+     */
+    public static function numericStringTrimPattern(): string
+    {
+        return self::endOfInput(LegacyRelationDeleteRules::NUMERIC_STRING_TRIM_PATTERN);
+    }
+
+    protected static function endOfInput(string $pattern): string
+    {
+        return str_ends_with($pattern, '$') ? substr($pattern, 0, -1).'\z' : $pattern;
     }
 
     /**
@@ -83,7 +102,8 @@ class MySqlFamilyRelationReferenceSql implements RelationReferenceSql
             '({scalar} {test} '
             ."OR EXISTS (SELECT 1 FROM JSON_TABLE(CASE WHEN JSON_TYPE({v}) = 'ARRAY' THEN {v} ELSE '[]' END, "
             ."'\$[*]' COLUMNS (i FOR ORDINALITY)) AS g WHERE {element} {test}) "
-            .'OR ({indexKeyed} AND EXISTS (SELECT 1 FROM JSON_TABLE(JSON_KEYS({v}), '
+            .'OR ({indexKeyed} AND EXISTS (SELECT 1 FROM JSON_TABLE('
+            ."CASE WHEN JSON_TYPE({v}) = 'OBJECT' THEN JSON_KEYS({v}) ELSE '[]' END, "
             ."'\$[*]' COLUMNS (i FOR ORDINALITY)) AS h WHERE {member} {test})))",
             [
                 'scalar' => $this->number($v),
@@ -109,7 +129,7 @@ class MySqlFamilyRelationReferenceSql implements RelationReferenceSql
             [
                 'e' => $e,
                 'pattern' => new SqlFragment('?', [self::numericStringPattern()]),
-                'trim' => new SqlFragment('?', [LegacyRelationDeleteRules::NUMERIC_STRING_TRIM_PATTERN]),
+                'trim' => new SqlFragment('?', [self::numericStringTrimPattern()]),
             ],
         );
     }
