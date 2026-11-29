@@ -61,3 +61,33 @@ it('lists exactly the files the model lets an app user read', function (): void 
         ->and($expected)->toBe(collect(['own', 'public true', 'users list', 'users object', 'app_users list'])
         ->map(fn (string $label): int => $ids[$label])->sort()->values()->all());
 });
+
+/*
+| R-25-1: a file ACL stored with the escape \u0000 before 1.2.0. PostgreSQL's jsonb refuses
+| it, and the listing reads files.acl as jsonb there; such an ACL is read as no grants
+| instead of failing the listing. Uploads refuse NUL since 1.2.0 (O24).
+*/
+it('keeps listing when a stored file ACL holds a NUL key', function (): void {
+    $app = App::factory()->create();
+    $ann = AppUser::factory()->create(['app_id' => $app->id]);
+    $bob = AppUser::factory()->create(['app_id' => $app->id]);
+
+    $nul = File::factory()->create(['app_id' => $app->id, 'app_user_id' => $bob->id]);
+    DB::update('UPDATE files SET acl = ? WHERE id = ?', ["{\"read\": {\"users\": {\"\\u0000\": {$ann->id}}}}", $nul->id]);
+    $public = File::factory()->create(['app_id' => $app->id, 'app_user_id' => $bob->id, 'acl' => ['read' => ['public' => true]]]);
+
+    $service = app(FileService::class);
+    $forAnn = collect($service->listForAppUser($app, $ann->id, limit: 100)['items'])->pluck('id')->sort()->values()->all();
+    $forBob = collect($service->listForAppUser($app, $bob->id, limit: 100)['items'])->pluck('id')->sort()->values()->all();
+
+    $engine = app(\App\Support\Database\Dialect\DialectResolver::class)->for(DB::connection())->engine();
+
+    // The uploader keeps the file everywhere, and the rest of the listing is unaffected.
+    expect($forBob)->toBe(collect([$nul->id, $public->id])->sort()->values()->all());
+
+    // PostgreSQL reads that ACL as no grants (fail closed); MySQL and MariaDB store and
+    // read it, so there the listing still equals the model, which grants the id.
+    expect($forAnn)->toBe($engine === \App\Support\Database\Dialect\Engine::Postgres
+        ? [$public->id]
+        : collect([$nul->id, $public->id])->sort()->values()->all());
+});

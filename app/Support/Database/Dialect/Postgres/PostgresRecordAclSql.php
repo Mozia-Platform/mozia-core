@@ -71,10 +71,19 @@ class PostgresRecordAclSql implements RecordAclSql
         );
     }
 
-    /** A `json` column read as jsonb; for a jsonb column the cast changes nothing. */
+    /**
+     * A `json` column read as jsonb; for a jsonb column the cast changes nothing.
+     *
+     * jsonb refuses the escape \u0000, which a `json` column stores as written, so one such
+     * ACL would make the cast, and the whole query, fail. An ACL whose text holds that
+     * escape is read as SQL NULL instead: every clause is then false for it (fail closed;
+     * the uploader keeps it through files.app_user_id). Write requests refuse NUL since
+     * 1.2.0 (O24), so only rows stored before can reach this. A literal backslash followed
+     * by `u0000` in a string is read the same way, which can only hide, never grant.
+     */
     public function aclColumn(string $column): string
     {
-        return "({$column})::jsonb";
+        return "(CASE WHEN strpos(({$column})::text, '\\u0000') > 0 THEN NULL ELSE ({$column})::jsonb END)";
     }
 
     /** The key is spliced into the SQL, so only the known id keys are accepted. */
