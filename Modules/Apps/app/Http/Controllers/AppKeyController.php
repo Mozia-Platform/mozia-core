@@ -4,10 +4,13 @@ namespace Modules\Apps\app\Http\Controllers;
 
 use App\Enums\AppKeyType;
 use App\Http\Traits\ApiResponse;
+use App\Support\PrincipalDTO;
+use App\Support\Security\AppKeyCapabilityRegistry;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use Illuminate\Support\Carbon;
 use Modules\Apps\app\Exceptions\AppKeyStateException;
 use Modules\Apps\app\Http\Requests\GenerateAppKeyRequest;
 use Modules\Apps\app\Models\App;
@@ -22,6 +25,7 @@ class AppKeyController extends Controller
 
     public function __construct(
         protected AppKeyService $keyService,
+        protected AppKeyCapabilityRegistry $capabilities,
     ) {}
 
     /**
@@ -55,6 +59,11 @@ class AppKeyController extends Controller
     /**
      * Generate a new key. Returns raw key value only this once.
      *
+     * An API key may only create a key it could itself be: never a master key unless it
+     * is one, never a capability it lacks, never a longer life than its own
+     * (AppKeyCapabilityRegistry::issuanceDenial, MZ-2026-009). Dashboard members with
+     * keys.manage keep full key administration.
+     *
      * POST /api/apps/{app}/keys
      */
     public function store(GenerateAppKeyRequest $request, App $app): JsonResponse
@@ -62,6 +71,22 @@ class AppKeyController extends Controller
         $this->authorize('manageKeys', $app);
 
         $type = AppKeyType::from($request->validated('key_type'));
+
+        $caller = $this->callingKey($request);
+        if ($caller !== null) {
+            $expiresAt = $request->validated('expires_at');
+            $denial = $this->capabilities->issuanceDenial(
+                $caller,
+                $type,
+                $request->validated('scopes'),
+                $expiresAt !== null ? Carbon::parse($expiresAt) : null,
+            );
+
+            if ($denial !== null) {
+                return $this->forbiddenResponse($denial);
+            }
+        }
+
         $result = $this->keyService->generate($app, $type, $request->validated());
 
         return $this->successResponse([
@@ -74,14 +99,22 @@ class AppKeyController extends Controller
     /**
      * Revoke a key.
      *
+     * An API key may only revoke a key whose every capability it holds, so a lesser key
+     * cannot cut off a master key or a wider one (MZ-2026-009).
+     *
      * POST /api/apps/{app}/keys/{appKey}/revoke
      */
-    public function revoke(App $app, AppKey $appKey): JsonResponse
+    public function revoke(Request $request, App $app, AppKey $appKey): JsonResponse
     {
         $this->authorize('manageKeys', $app);
 
         if ($appKey->app_id !== $app->id) {
             return $this->notFoundResponse('Key not found for this app.');
+        }
+
+        $caller = $this->callingKey($request);
+        if ($caller !== null && ($denial = $this->capabilities->revocationDenial($caller, $appKey)) !== null) {
+            return $this->forbiddenResponse($denial);
         }
 
         if ($appKey->is_revoked) {
@@ -105,14 +138,32 @@ class AppKeyController extends Controller
     /**
      * Regenerate a key (revoke old, create new). Returns raw key only this once.
      *
+     * The caller receives a working copy of the key -- same type, scopes and expiry -- so
+     * an API key may rotate only a key it could create (MZ-2026-009).
+     *
      * POST /api/apps/{app}/keys/{appKey}/regenerate
      */
-    public function regenerate(App $app, AppKey $appKey): JsonResponse
+    public function regenerate(Request $request, App $app, AppKey $appKey): JsonResponse
     {
         $this->authorize('manageKeys', $app);
 
         if ($appKey->app_id !== $app->id) {
             return $this->notFoundResponse('Key not found for this app.');
+        }
+
+        $caller = $this->callingKey($request);
+        if ($caller !== null && ! $appKey->isIdentifier()) {
+            $denial = $this->capabilities->issuanceDenial(
+                $caller,
+                $appKey->key_type,
+                $appKey->scopes,
+                $appKey->expires_at,
+                'rotate',
+            );
+
+            if ($denial !== null) {
+                return $this->forbiddenResponse($denial);
+            }
         }
 
         try {
@@ -126,5 +177,15 @@ class AppKeyController extends Controller
             'raw_key' => $result['raw_key'],
             'warning' => 'Store this key securely. It will not be shown again.',
         ]);
+    }
+
+    /**
+     * The API key this request authenticated with, or null for a dashboard member.
+     */
+    protected function callingKey(Request $request): ?AppKey
+    {
+        $principal = $request->attributes->get('principal');
+
+        return $principal instanceof PrincipalDTO && $principal->isKey() ? $principal->appKey : null;
     }
 }
