@@ -1,0 +1,324 @@
+# Mozia Core 1.2.0 release notes (DRAFT, not qualified)
+
+> **DRAFT. Not released and not qualified.** These notes describe the planned 1.2.0. Nothing
+> here is supported until 1.2.0 is released with the qualification summary below filled in.
+> Until then **Core 1.1.2 is the current release, and PostgreSQL 16 is the only supported
+> database engine.** Statements below about MySQL and MariaDB describe what 1.2.0 is built to
+> do, not a qualified result.
+
+<!-- QUALIFICATION SUMMARY: pending. Nothing below has been qualified. Replace this comment, in the style of the 1.1.2 notes, with the results and pipeline ids once they exist. Planned matrix (owner decision): the backend suite on all 8 combinations (PostgreSQL 16, MySQL 8.4, MariaDB 10.11, MariaDB 11.4, each on PHP 8.2 and 8.4); the engine-dependent extended gates on PHP 8.4 only for MySQL and MariaDB, and on both PHP versions for PostgreSQL; the Mozia Examples security suite. Record no result that has not run. -->
+
+<!-- SEMVER REVIEW: pending. D1–D4 and Q11 (PGC-1..9) change PostgreSQL behaviour for existing installations. The owner is asked whether "1.2.0" represents these changes fairly. Remove this comment once decided. -->
+
+**Before you upgrade, read these:**
+
+- **Upgrading an existing PostgreSQL installation changes some answers on purpose.** Search,
+  role grants in record ACLs, `$regex`, string ordering and record JSON shapes behave
+  differently: see [Behaviour changes on PostgreSQL](#behaviour-changes-on-postgresql).
+- **The legacy ACL audit still comes first** for installations that have run 1.1.0 or
+  earlier ([UPGRADES.md](UPGRADES.md#legacy-acl-audit-required-before-upgrading)).
+- **The upgrade rebuilds the text field indexes** of every collection field with
+  `indexed: true`, which blocks writes to `records` while each index builds. Plan a
+  maintenance window ([Upgrading a PostgreSQL installation](#upgrading-a-postgresql-installation)).
+- **MySQL 8.4 and MariaDB 10.11 and 11.4 are for fresh installations only.** An existing
+  installation running on MySQL or MariaDB, which no release ever supported, cannot be
+  migrated to 1.2.0 ([Database engines](#database-engines)).
+- **Records stored as a top-level JSON list** before 1.2.0 are served as objects but are
+  not found by search or field filters until they are converted
+  ([Legacy list-shaped records](#legacy-list-shaped-records)).
+
+## Database engines
+
+1.2.0 is built to run on four engines. Each line becomes supported only when the
+qualification summary records it.
+
+| Engine | Versions | Status in this draft |
+|---|---|---|
+| PostgreSQL | 16 | supported since 1.0; 1.2.0 not yet qualified |
+| MySQL | 8.4.x | **not qualified**; fresh installations only |
+| MariaDB | 10.11.x, 11.4.x | **not qualified**; fresh installations only |
+
+**Fresh installations only on MySQL and MariaDB.** Core never supported MySQL or MariaDB
+before 1.2.0. An installation that was run on one of them anyway is not migrated: 1.2.0 does
+not convert its tables, columns or data, and running 1.2.0 against it is not supported.
+Install fresh and move the data through the API.
+
+### Requirements on MySQL and MariaDB
+
+Core sets these on its `mysql` and `mariadb` connections, and `mozia:deployment-check`
+fails a production installation that does not meet them:
+
+| Setting | MySQL 8.4 | MariaDB 10.11 / 11.4 |
+|---|---|---|
+| Connection (`DB_CONNECTION`) | `mysql` | `mariadb` (the `mysql` driver against a MariaDB server is a warning) |
+| Character set | `utf8mb4` | `utf8mb4` |
+| Collation, connection and every Core table | `utf8mb4_0900_bin` (binary, NO PAD) | `utf8mb4_nopad_bin` (`utf8mb4_bin` pads and is refused) |
+| Transaction isolation | `READ COMMITTED` | `READ COMMITTED` |
+| Session time zone | `+00:00` (UTC) | `+00:00` (UTC) |
+| SQL mode | strict (`STRICT_TRANS_TABLES`) | strict |
+| Storage engine | InnoDB for every Core table | InnoDB |
+| Binary log | if enabled, `ROW` or `MIXED` format | same |
+
+The defaults can be overridden through the environment; overriding them to other values is
+refused by `mozia:deployment-check` in production.
+
+### What differs between engines
+
+These are capability differences, reported by `mozia:deployment-check` and, for signed-in
+Dashboard users, in the Dashboard. They are not defects.
+
+| Capability | PostgreSQL | MySQL / MariaDB |
+|---|---|---|
+| Per-collection partitions of `records` | yes | **no**: records stay in one table (deployment-check INFO) |
+| `indexed: true` on a schema field | builds an index | **accepted and stored, not applied**: queries work without an index (deployment-check INFO, notice in the schema editor) |
+| Timestamp columns | `timestamp` | `DATETIME`, in UTC (no 2038 limit) |
+| Ordering of strings longer than 1024 bytes | whole string | strings equal over their first 1024 bytes are ordered by id |
+| Object key order in stored `data` | sorted | MySQL sorts; MariaDB keeps insertion order. Clients must not depend on key order on any engine |
+| Backup client | `pg_dump` (in the Docker image) | MySQL 8.4: the official Oracle client, outside the image ([Backups](#backups-on-mysql-84)); MariaDB: `mariadb-dump` (in the image) |
+
+The engine name and its capabilities are shown to every signed-in Dashboard user; no public
+API reports them.
+
+### Backups on MySQL 8.4
+
+The Docker image cannot run the official MySQL 8.4 client, so `mozia:backup` inside the image
+refuses on MySQL 8.4 and names this procedure:
+
+- **Docker deployments:** back up and restore from the host, or from a sidecar container
+  running the official `mysql:8.4.x` image, with its `mysqldump` and `mysql` clients.
+- **Host and VM installations (glibc):** set `MOZIA_MYSQL_BIN_DIR` to the directory of the
+  Oracle `mysqldump` and `mysql` clients, or put them on `PATH`. Core refuses a missing or
+  unrunnable client, and a MariaDB client, with the sidecar procedure.
+
+MariaDB backs up with `mariadb-dump` from a MariaDB 11.4 or later client
+(`MOZIA_MARIADB_BIN_DIR`, or the client the image ships). PostgreSQL is unchanged.
+
+## Behaviour changes on PostgreSQL
+
+These apply to every engine. On PostgreSQL they change answers an existing installation
+gave on 1.1.2. Each was decided so that all four engines answer alike.
+
+### Search matches field names and string values (PGC-1)
+
+Search used to match the term against the JSON text of a record's visible `data`. It now
+matches a **literal, case-insensitive substring** of:
+
+- the name of a top-level key of `data` visible to the caller; or
+- a JSON **string** value at any depth under such a key.
+
+Numbers, booleans and `null`, nested key names, JSON punctuation and text spanning two fields
+no longer match. A record whose `data` is not an object matches nothing.
+
+| Record `data` | Term | 1.1.2 | 1.2.0 |
+|---|---|---|---|
+| `{"count": 42}` | `42` | match | no match (a number) |
+| `{"count": 42}` | `count` | match | match (a top-level name) |
+| `{"meta": {"tag": "red"}}` | `tag` | match | no match (a nested name) |
+| `{"meta": {"tag": "red"}}` | `red` | match | match |
+| `{"a": "x", "b": "y"}` | `x", "b` | match | no match (spans fields) |
+
+Case-insensitive matching is guaranteed for **case pairs** (simple lowercase mapping, one code
+point to one) in Basic Latin, Latin-1 Supplement, Latin Extended-A, Greek and Coptic, and
+Cyrillic; caseless scripts and emoji match literally. There is no normalisation and matching
+is accent- and width-sensitive. Engine-dependent and not guaranteed: `ß`/`ẞ`, Turkic `İ`/`ı`,
+Greek final sigma, titlecase digraphs, mappings changed after Unicode 9.0, and compatibility
+forms such as `ª º ¹ ² ³ µ` and fullwidth letters. On PostgreSQL, case folding follows the
+database's `LC_CTYPE`: `mozia:deployment-check` warns when it is `C` or `POSIX` and no ICU
+collation is available (PGC-7).
+
+**Migration advice:** to find records by a number or boolean, use a field filter
+(`where`) instead of search. Search for top-level names or string values only.
+
+### Role grants in record ACLs are strict (PGC-2)
+
+Role entries in a record ACL (`read.roles`, `write.roles`, `field_access.*.roles`) now match a
+Dashboard role slug only when both are the same string:
+
+- `roles: [true]` no longer grants every role;
+- numbers never match a slug: `7`, `7.0`, `"07"` and `"0.7e1"` no longer grant the role `"7"`;
+- the same strict rule applies to reads, writes and deletes;
+- a malformed grant (a scalar `roles`, `read`, `write` or id list) denies that clause instead
+  of answering `500`; another clause, for example `public: true`, can still grant. The app
+  owner and the record's creator can now read a record whose `read` is a scalar.
+
+**Migration advice:** list role slugs as strings (`"roles": ["editor"]`). Find ACLs that
+relied on `true` or numeric role entries before upgrading, and rewrite them.
+
+### `$regex` accepts a portable subset, on strings only (PGC-3)
+
+`$regex` patterns are validated before any SQL. Allowed: literal characters, `\` before one of
+`. ^ $ | ( ) [ ] { } * + ? \ / -`, `.`, bracket expressions with literals and the ranges
+`0-9`, `a-z`, `A-Z`, `^` and `$`, `|`, groups, and greedy quantifiers `* + ? {m} {m,} {m,n}`
+with `n` at most 255. The 256-character limit stays.
+
+Refused with `422`: backreferences (as before), lookaround, lazy and possessive quantifiers,
+the escapes `\b \B \y \m \M \d \D \w \W \s \S \A \Z \z`, `\p{..}`, octal and hex escapes,
+POSIX classes such as `[[:alpha:]]`, and inline flags such as `(?i)`.
+
+Matching is case-sensitive; `.` matches any character, line terminators included; `^` and `$`
+match only at the start and end of the string. `$regex` now matches **JSON strings only**: a
+number or boolean no longer matches its text form. Realtime subscription filters use the same
+pattern language.
+
+**Migration advice:** replace `\d` with `[0-9]`, `\w` with `[a-zA-Z0-9_]`, `\s` with a space
+or an explicit bracket of the characters you need, and `(?i)` with explicit alternatives or
+brackets (`[Hh]ello`). Filter numbers with comparison operators instead of `$regex`.
+
+### Strings compare and sort in byte order (PGC-4, PGC-5)
+
+String range comparisons (`$gt`, `$gte`, `$lt`, `$lte`) and ordering by a field use byte
+order of the UTF-8 text (PostgreSQL `COLLATE "C"`), on every engine. Uppercase letters sort
+before lowercase, and accented letters after ASCII: `["B", "a", "é"]` sorts as `B`, `a`, `é`,
+where a locale collation gave `a`, `B`, `é`.
+
+When ordering by a field, numbers come first in numeric order, then strings and booleans in
+byte order, then objects, lists, JSON `null` and missing values, by id. Objects and lists no
+longer sort among strings by their text. Cursors follow the same order.
+
+**Migration advice:** sort case-insensitively in the client if you need it, or store a
+lowercased copy of the field to sort on. Credentials and identities (emails, keys) are not
+affected: they keep exact comparison.
+
+### Text field indexes are rebuilt (PGC-6)
+
+Indexes that Core builds for `indexed: true` text fields are rebuilt with `COLLATE "C"` so
+they serve the new order. The rebuild happens on upgrade (migration
+`2026_12_01_000040`): see [Upgrading a PostgreSQL installation](#upgrading-a-postgresql-installation).
+
+### deployment-check warns about a `C` ctype (PGC-7)
+
+`mozia:deployment-check` warns when the database has no ICU collation and its `LC_CTYPE` is
+`C` or `POSIX`, because case-insensitive search then folds only ASCII.
+
+### Record `data` and `included` are always JSON objects (PGC-8)
+
+The top-level `data` of every record payload is a JSON object, `{}` when empty: REST show,
+list items, create and update responses, each `included` entry's `data`, realtime events,
+Dashboard pages, and DevTools record views and record versions. `included`, when present, is
+always an object keyed by relation field name. On 1.1.2 both could arrive as lists (`[]`
+when every field was hidden, or a list when the keys were exactly `"0"` … `"n-1"`). Receipts
+still carry no `data`, and `acl` keeps its stored shape (it can be `null` or `[]`).
+
+New writes also **store** top-level `data` as an object, so keys `"0"` … `"n-1"` are fields
+that search and field filters see (`where: {"0": …}` matches them). Records stored before
+1.2.0 as a top-level list are described under
+[Legacy list-shaped records](#legacy-list-shaped-records).
+
+SDKs need no change for this: decoding an object where a list was possible is already
+handled, and it removes the top-level list cases that the 1.1.2
+[client SDK compatibility](RELEASE_NOTES_1.1.2.md#client-sdk-compatibility) section lists.
+
+### Nested `0`…`n-1` maps and negative zero are canonicalised on write (PGC-9)
+
+Below the top level, a map whose keys are exactly `"0"` … `"n-1"`, **in any order**, is stored,
+returned by the write and returned by every later read as the list of its values. On 1.1.2 a
+map written out of order (`{"1": "b", "0": "a"}`) came back as an object in the create response
+and as a list afterwards. Nested `{}` is still stored as `[]`. `-0.0` is stored as `0.0`.
+Integers and floats otherwise keep their type.
+
+**Migration advice:** as before, use keys that are not the sequence `"0"` … `"n-1"` (for
+example `"k0"`) when you need an object.
+
+### A NUL character is refused with `422` (PGC-10)
+
+A NUL character (U+0000) in record data or an ACL, a value or a key at any depth, answers
+`422 VALIDATION_ERROR` naming the field, where PostgreSQL answered `500`. The same applies to
+every other validated text input (names, emails, signup and login fields, the search term,
+the analytics `payload`, `device_info`). The value is never echoed. A literal six-character
+`\u0000` text is stored as sent.
+
+### Planned, not yet implemented in this draft (PGC-11, PGC-12)
+
+- **PGC-11:** the relation delete check will treat a ruled field value that is an object with
+  keys exactly `"0"` … `"n-1"` as the list it represents, so such a value can no longer let a
+  restricted delete through.
+- **PGC-12:** Unicode spaces in a numeric-looking string will no longer reach the numeric
+  conversion, which answered `500`.
+
+Remove this section, or move each item up, when it lands.
+
+## Legacy list-shaped records
+
+A record written on PostgreSQL before 1.2.0 whose top-level `data` is stored as a JSON list
+(keys `"0"` … `"n-1"`, or empty) is served as an object, and becomes an object on its next
+update. Until then search and field filters do not see its fields: `where: {"0": …}` and a
+search for one of its values do not match it. No data is migrated automatically.
+
+To convert such records:
+
+```bash
+php artisan mozia:records:canonicalize-shapes            # dry run: counts only
+php artisan mozia:records:canonicalize-shapes --apply    # after a backup
+```
+
+`--app=<id>` limits it to one app and `--batch=<n>` sets the batch size. It is idempotent and
+does not change `updated_at`, version history or realtime. Stored record versions are not
+rewritten. `mozia:deployment-check` reports the number of such records (capped at 10,000) as
+a warning, and names the command.
+
+## Upgrading a PostgreSQL installation
+
+1. **From 1.1.0 or earlier:** run the legacy ACL audit first
+   ([UPGRADES.md](UPGRADES.md#legacy-acl-audit-required-before-upgrading)).
+2. **Review the behaviour changes** above against your app: search terms, ACL role entries,
+   `$regex` patterns and sort expectations.
+3. **Back up**, deploy and run `php artisan migrate`. The migration `2026_12_01_000040`
+   rebuilds every text field index Core built for `indexed: true`: one `CREATE INDEX` per
+   such field, each blocking writes to `records` while it builds. Data is not changed. Run it
+   in a maintenance window on a large `records` table.
+4. **Run `mozia:deployment-check`.** Expect the ctype warning if it applies (PGC-7), and a
+   `record_shapes` count. On a large installation that line scans the whole `records` table
+   when there are no legacy rows.
+5. **Convert legacy list-shaped records** if the count is not 0
+   ([above](#legacy-list-shaped-records)).
+6. Do not run `php artisan cache:clear`; re-run `config:cache` and `route:cache` if you use
+   them.
+
+## Installing on MySQL or MariaDB
+
+Fresh installations only. Create the database with the settings in
+[Requirements on MySQL and MariaDB](#requirements-on-mysql-and-mariadb), set `DB_CONNECTION`
+to `mysql` or `mariadb`, run `php artisan migrate`, and run `mozia:deployment-check` before
+going live.
+
+- The migration that adds the composite foreign key on `records(collection_id, app_id)`
+  refuses to run when existing rows violate it. A fresh installation cannot hit this; it
+  also needs a maintenance window on a large InnoDB table.
+- Records are not partitioned and `indexed: true` builds no index
+  ([What differs between engines](#what-differs-between-engines)).
+- Back up MySQL 8.4 as described in [Backups on MySQL 8.4](#backups-on-mysql-84).
+
+## Operations and internals
+
+No behaviour change; listed for operators who read the SQL.
+
+- **Retention pruner (PGI-1).** Each batch now selects the ids to remove, then deletes those
+  that are still eligible, in two statements instead of one. A batch removes the same rows
+  or fewer, never others. A row that stops being eligible in between is skipped, and a short
+  batch ends that app's run early; the rest waits for the next run.
+- **Request log (PGI-2).** A NUL in a logged header or body is written as the six characters
+  `\u0000`, so logging a refused request no longer fails.
+- **Unsupported drivers.** A record listing on an unsupported database driver (for example
+  SQLite) answers `500` instead of filtering in PHP. Production installations on such a
+  driver are already refused by `mozia:deployment-check`.
+- **Security filtering stays in SQL on every engine.** Record ACLs, search membership and
+  hidden fields, and the relation reference check run in SQL on each engine;
+  `mozia:deployment-check` fails if an engine would fall back to filtering in PHP.
+
+## Client SDKs
+
+1.2.0 needs no SDK change beyond those listed for 1.1.2. Top-level `data` and `included`
+are always objects (PGC-8). The write receipt, the `acl` shapes and the error codes are as
+in 1.1.2. Fixed Android and Flutter releases for the 1.1.2 changes are still pending release
+([1.1.2 client SDK compatibility](RELEASE_NOTES_1.1.2.md#client-sdk-compatibility)).
+
+## Known open issues
+
+The 1.1.2 [known open issues](RELEASE_NOTES_1.1.2.md#known-open-issues) still apply, except
+where a section above changes them. In addition:
+
+- **Search case folding beyond case pairs is engine-dependent** (see PGC-1).
+- **String ordering on MySQL and MariaDB** uses the first 1024 bytes of each string.
+- **`indexed: true` builds no index on MySQL and MariaDB**, so large sorted queries are
+  slower there.
+- **MySQL 8.4 backups need the Oracle client outside the Docker image.**
