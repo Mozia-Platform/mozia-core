@@ -79,14 +79,29 @@ Follow the procedure above; `migrate` reports nothing to run. What changes is be
   remediation has been restored since.
 - **No cache action.** Do not run `php artisan cache:clear` for this upgrade. If you cache
   configuration or routes, run `php artisan config:cache` and `php artisan route:cache`
-  again after deploying, as for any code change: the rate limits of the search route and
-  the analytics export, and the Dashboard password-route throttles, are attached to
-  routes, and a route cache built from 1.1.1 does not have them.
+  again after deploying, as for any code change: the rate limits of the search route, the
+  analytics export, the payments routes and `rate-limit/config`, and the Dashboard
+  password-route throttles, are attached to routes, and a route cache built from 1.1.1
+  does not have them.
 - **Review relation delete rules before upgrading** (below). Many apps have them, and
   deletes that succeeded on 1.1.1 can now answer `409`.
-- **Analytics export needs `analytics.read`.** Members of a custom role without the
-  `analytics.read` permission can no longer export; grant it to the roles that need the
-  export. App-user sessions are refused. The owner and the system roles keep access.
+- **Analytics needs `analytics.read`, ingestion `analytics.write`.** Members of a custom
+  role without `analytics.read` can no longer export, list or summarise events or open the
+  analytics page; grant it to the roles that need them. App-user sessions are refused. The
+  owner and the system roles keep read access. Sending events as a member needs
+  `analytics.write` (the owner and the admin role); the editor and viewer roles lose it.
+- **Master keys are managed by the owner, the system Admin role and super admins only.**
+  Members of a custom role with `keys.manage` and `admin` API keys get `403` for a master
+  key, and an expiring key cannot create or rotate a key that outlives it
+  ([APP_KEYS.md](../APP_KEYS.md#managing-keys-with-a-key)). Where DevTools are on, the
+  same rule decides who sees logged request and response bodies: members of a custom role
+  with `keys.manage` get `bodies_withheld: true`. Review the keys an `admin` key
+  may have issued ([RELEASE_NOTES_1.1.2.md](RELEASE_NOTES_1.1.2.md#operator-actions)).
+- **Writes can answer with a receipt.** A create or update of a record the caller may not
+  read returns `readable: false` and no `data`. The Android SDK 1.0.0 does not handle it,
+  and the Flutter SDK 1.0.0 fails on list-shaped `data`: check
+  [Client SDK compatibility](RELEASE_NOTES_1.1.2.md#client-sdk-compatibility) before
+  upgrading.
 - **Keys read what they read in 1.1.1.** A non-master key still reads only records with no
   `read` grant, so a backend that reads records created by app users still needs the
   master key ([APP_KEYS.md](../APP_KEYS.md)).

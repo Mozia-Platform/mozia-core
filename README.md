@@ -55,7 +55,7 @@ Pusher-protocol server such as Laravel Reverb) and search (substring match, not 
 **Not included:** push delivery (`501 PUSH_UNAVAILABLE`), Cloud Code (`503
 CLOUD_CODE_DISABLED`), outbound webhooks, payments and billing, team membership on an app,
 app-user roles or groups, disabling or deleting app users, and MySQL, MariaDB or SQLite in
-production. App-user signup is always open. **Mozia Cloud**, a hosted service, is coming soon and is
+production (MySQL and MariaDB support is planned for 1.2.0). App-user signup is always open. **Mozia Cloud**, a hosted service, is coming soon and is
 not available. Details: [Supported features](https://mozia.zossia.com/docs/guide/features).
 
 ## Quick Start
@@ -160,7 +160,8 @@ keep working, and backups taken before the upgrade can contain their values.
 - Keep `APP_KEY` in your secrets backup, apart from database backups: a restore needs it.
 - What each key type may read and write: [App keys](docs/APP_KEYS.md). A non-master server
   key cannot read records created by app users, but a server key that can write records may
-  update or delete any record of its app and gets the full record back from an update.
+  update or delete any record of its app. A create or update returns the record only to a
+  caller that may read it; any other caller gets a receipt without the record's data.
 - Core enforces collection grants, record ACLs and field privacy. Memberships, workflows and
   other app policy are yours: see [Developer responsibilities and trusted backends](docs/TRUSTED_BACKEND.md).
 
