@@ -225,8 +225,15 @@ pass() { MOZQ_PASS=$((MOZQ_PASS + 1)); log "PASS  $*"; }
 fail() { MOZQ_FAIL=$((MOZQ_FAIL + 1)); log "FAIL  $*"; }
 # expect <description> <actual> <expected>
 expect() { if [ "$2" = "$3" ]; then pass "$1 ($2)"; else fail "$1: got '$2', expected '$3'"; fi; }
-# expect_cmd <description> <expected-exit> cmd...   (output goes to $W/commands.log)
-expect_cmd() { local d=$1 want=$2; shift 2; "$@" >> "$W/commands.log" 2>&1; local got=$?; expect "$d: exit" "$got" "$want"; }
+# expect_cmd <description> <expected-exit> cmd...   (output goes to $W/commands.log; on an
+# unexpected exit its last 40 lines are also printed, so the gate log shows why)
+expect_cmd() {
+    local d=$1 want=$2 got; shift 2
+    "$@" > "$W/last-command.log" 2>&1; got=$?
+    cat "$W/last-command.log" >> "$W/commands.log"
+    expect "$d: exit" "$got" "$want"
+    [ "$got" = "$want" ] || tail -n 40 "$W/last-command.log" | sed 's/^/    | /'
+}
 
 finish() {
     log ""

@@ -77,7 +77,14 @@ section() { log ""; log "## $*"; }
 pass() { MOZQ_PASS=$((MOZQ_PASS + 1)); log "PASS  $*"; }
 fail() { MOZQ_FAIL=$((MOZQ_FAIL + 1)); log "FAIL  $*"; }
 expect() { if [ "$2" = "$3" ]; then pass "$1 ($2)"; else fail "$1: got '$2', expected '$3'"; fi; }
-expect_cmd() { local d=$1 want=$2; shift 2; "$@" >> "$W/commands.log" 2>&1; local got=$?; expect "$d: exit" "$got" "$want"; }
+# On an unexpected exit the command's last 40 lines are printed too, so the gate log shows why.
+expect_cmd() {
+    local d=$1 want=$2 got; shift 2
+    "$@" > "$W/last-command.log" 2>&1; got=$?
+    cat "$W/last-command.log" >> "$W/commands.log"
+    expect "$d: exit" "$got" "$want"
+    [ "$got" = "$want" ] || tail -n 40 "$W/last-command.log" | sed 's/^/    | /'
+}
 
 app() { docker exec -u www-data $P-app "$@"; }
 app2() { docker exec -u www-data $P-app2 "$@"; }
@@ -217,9 +224,14 @@ sql mozq_app "rename table analytics to mozq_analytics_away" >/dev/null
 WORKER_LINE='Base table or view not found' WORKER_WHAT='the missing table'
 fi
 expect "no log file before the worker's line" "$(app sh -c 'test -e storage/logs/laravel.log && echo present || echo absent')" "absent"
-tinker 'event(new \App\Events\CollectionCreated(\Modules\Apps\app\Models\App::findOrFail(1), \Modules\Collections\app\Models\Collection::findOrFail(1))); echo "queued";' >/dev/null
+QUEUED=$(tinker 'event(new \App\Events\CollectionCreated(\Modules\Apps\app\Models\App::findOrFail(1), \Modules\Collections\app\Models\Collection::findOrFail(1))); echo "queued";' 2>&1)
 wait_for 60 "logged '$WORKER_LINE' | awk '{print (\$1 > 0) ? \"yes\" : \"no\"}'" yes || true
 expect "the worker logged $WORKER_WHAT" "$(logged "$WORKER_LINE" | awk '{print ($1 > 0) ? "yes" : "no"}')" "yes"
+if [ "$(logged "$WORKER_LINE" | awk '{print ($1 > 0) ? "yes" : "no"}')" != yes ]; then
+    # Why: did the event queue, and what did the workers say?
+    printf '%s\n' "$QUEUED" | tail -n 20 | sed 's/^/    tinker | /'
+    docker logs --tail 40 $P-app 2>&1 | sed 's/^/    app | /'
+fi
 [ "$ENGINE" = pgsql ] || sql mozq_app "rename table mozq_analytics_away to analytics" >/dev/null
 expect "laravel.log owner" "$(app stat -c '%U:%G' storage/logs/laravel.log 2>/dev/null)" "www-data:www-data"
 RAW=$(tinker 'echo \Modules\Apps\app\Models\AppKey::issue(\Modules\Apps\app\Models\App::findOrFail(1), \App\Enums\AppKeyType::MasterKey)->rawKey;')
