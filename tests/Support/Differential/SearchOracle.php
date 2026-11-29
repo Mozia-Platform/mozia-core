@@ -142,8 +142,8 @@ final class SearchOracle
 
     /**
      * MariaDB keeps record JSON as written and matches escaped keys and strings as their
-     * escaped text, so a row carrying hidden fields whose data holds a backslash matches
-     * nothing there (fail closed, probe run 175). PostgreSQL and MySQL normalise and are
+     * escaped text, so a row carrying hidden fields whose data or ACL holds a backslash
+     * matches nothing there (fail closed, probe run 175). PostgreSQL and MySQL normalise and are
      * judged by the D1 rule alone.
      */
     protected static function escapedOnMariaDb(string $rawData, ?string $rawAcl): bool
@@ -152,7 +152,7 @@ final class SearchOracle
         $carries = is_array($acl) && is_array($acl['field_access'] ?? null) && array_key_exists('hidden_fields', $acl['field_access']);
 
         return $carries
-            && str_contains($rawData, '\\')
+            && (str_contains($rawData, '\\') || str_contains((string) $rawAcl, '\\'))
             && app(DialectResolver::class)->for(DB::connection())->engine() === Engine::MariaDb;
     }
 

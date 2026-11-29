@@ -13,8 +13,9 @@ use Illuminate\Database\Query\Builder;
  * copies of every SQL-building method of the mirrored dialect classes at
  * integration/stage2-01 `a08f9dd` (after the probe run 173 C1 fixes, contract 4.12 forms
  * B/T/J), one per source method, with only `$this`/`self` calls redirected to this class;
- * MySqlFamilySearchSql::visibleTermMatch() is re-copied from `eb66f4f` (probe run 175, the
- * MariaDB escape guard), so SOURCE is `eb66f4f`. Each docblock names its source.
+ * MySqlFamilySearchSql::visibleTermMatch(), fieldsMatch() and stringsMatch() are re-copied
+ * from `96c9163` (probe run 175: the MariaDB escape guard on data and ACL, and MariaDB string
+ * matching without JSON_SEARCH), so SOURCE is `96c9163`. Each docblock names its source.
  *
  * Drift guard (ruling R-C1-ci-1): output equivalence, no pinned hashes. Where the real
  * classes are in the tree, Prb00MirrorTest builds the same calls with the real class and
@@ -26,7 +27,7 @@ use Illuminate\Database\Query\Builder;
  */
 final class ProbeSql
 {
-    public const SOURCE = 'eb66f4f';
+    public const SOURCE = '96c9163';
 
     private const JSON = 'App\Support\Database\Dialect\MySql\MySqlFamilyJsonSql';
 
@@ -82,11 +83,12 @@ final class ProbeSql
         self::SEARCH.'::carriesHiddenFields' => ['search.carriesHiddenFields', 'search.appUser'],
         self::SEARCH.'::visibleTermMatch' => ['search.open.mysql', 'search.appUser', 'search.dashboardRole', 'search.dashboardNumericRole', 'search.publicKey'],
         self::SEARCH.'::fieldsMatch' => ['search.open.mysql', 'search.open.mariadb', 'search.appUser'],
+        self::SEARCH.'::stringsMatch' => ['search.open.mysql', 'search.open.mariadb', 'search.appUser', 'search.dashboardRole', 'search.publicKey'],
         self::SEARCH.'::poisoned' => ['search.appUser', 'search.publicKey'],
         self::SEARCH.'::hiddenEntries' => ['search.appUser', 'search.dashboardRole', 'search.dashboardNumericRole', 'search.publicKey'],
         self::SEARCH.'::children' => ['search.appUser', 'search.dashboardRole'],
         self::SEARCH.'::merge' => ['search.appUser', 'search.dashboardRole'],
-        self::SEARCH.'::element' => ['search.appUser'],
+        self::SEARCH.'::element' => ['search.open.mariadb', 'search.appUser'],
         self::SEARCH.'::nameable' => ['search.appUser'],
         self::SEARCH.'::nameableInteger' => ['search.appUser'],
         self::SEARCH.'::collation' => ['search.open.mysql', 'search.open.mariadb'],
@@ -344,7 +346,7 @@ final class ProbeSql
     }
 
     /**
-     * MySqlFamilySearchSql::visibleTermMatch() (eb66f4f). $engine is 'mysql' or 'mariadb' (the
+     * MySqlFamilySearchSql::visibleTermMatch() (96c9163). $engine is 'mysql' or 'mariadb' (the
      * constructor's engine closure, read by engine() and collation()).
      */
     public static function visibleTermMatch(string $data, string $acl, string $term, ?HiddenFieldSubject $subject, string $engine): SqlFragment
@@ -361,10 +363,10 @@ final class ProbeSql
         $poisoned = self::poisoned($typed, $untyped);
         $redacted = self::fieldsMatch($data, self::merge([$typed, $untyped]), $engine);
 
-        // Probe run 175 (A): on MariaDB a row whose data holds any backslash fails closed
-        // for a subject with hidden fields.
+        // Probe run 175 (A, item 1): on MariaDB a row whose data or ACL holds any backslash
+        // fails closed for a subject with hidden fields.
         $escaped = $engine === 'mariadb'
-            ? "LOCATE(X'5C', CAST({$data} AS BINARY)) = 0 AND "
+            ? "LOCATE(X'5C', CAST({$data} AS BINARY)) = 0 AND LOCATE(X'5C', CAST({$acl} AS BINARY)) = 0 AND "
             : '';
 
         return new SqlFragment(
@@ -379,7 +381,7 @@ final class ProbeSql
         return self::visibleTermMatch($data, '', $term, null, $engine);
     }
 
-    /** MySqlFamilySearchSql::fieldsMatch(), with collation() inlined from $engine. */
+    /** MySqlFamilySearchSql::fieldsMatch() (96c9163), with collation() inlined from $engine. */
     public static function fieldsMatch(string $data, ?string $names, string $engine): string
     {
         $ci = self::COLLATIONS[$engine === 'mariadb' ? 'mariadb' : 'mysql'];
@@ -400,7 +402,25 @@ final class ProbeSql
 
         return "(EXISTS (SELECT 1 FROM JSON_TABLE({$keys}, '\$[*]' COLUMNS (i FOR ORDINALITY)) AS search_keys"
             ." WHERE {$visible}({$key} LIKE ? COLLATE {$ci} ESCAPE '!'"
-            ." OR JSON_SEARCH({$value}, 'one', ? COLLATE {$ci}, '!') IS NOT NULL)))";
+            .' OR '.self::stringsMatch($value, $ci, $engine).')))';
+    }
+
+    /**
+     * MySqlFamilySearchSql::stringsMatch() (96c9163): JSON_SEARCH on MySQL; on MariaDB every
+     * value at any depth, JSON strings only, unquoted, LIKE under the collation. One binding.
+     */
+    public static function stringsMatch(string $value, string $ci, string $engine): string
+    {
+        if ($engine !== 'mariadb') {
+            return "JSON_SEARCH({$value}, 'one', ? COLLATE {$ci}, '!') IS NOT NULL";
+        }
+
+        $all = "COALESCE(JSON_EXTRACT({$value}, '\$', '\$**.*', '\$**[*]'), JSON_ARRAY())";
+        $element = self::element($all, 'search_values');
+
+        return "EXISTS (SELECT 1 FROM JSON_TABLE({$all}, '\$[*]' COLUMNS (i FOR ORDINALITY)) AS search_values"
+            ." WHERE CAST(JSON_TYPE({$element}) AS BINARY) = 'STRING'"
+            ." AND JSON_UNQUOTE({$element}) LIKE ? COLLATE {$ci} ESCAPE '!')";
     }
 
     /** MySqlFamilySearchSql::poisoned(). */
