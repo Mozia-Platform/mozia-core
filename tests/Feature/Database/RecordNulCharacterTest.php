@@ -74,6 +74,25 @@ test('an update carrying a NUL is refused and leaves the record as it was', func
     expect($record->fresh()->data)->toBe(['title' => 'before']);
 })->with(['PUT', 'PATCH']);
 
+test('a NUL in the ACL is refused with a 422 naming where it is, never the value', function (string $method, array $acl, array $errors): void {
+    [$owner, $app, $typed] = nulFixture();
+    $record = Record::factory()->create(['app_id' => $app->id, 'collection_id' => $typed->id, 'data' => ['title' => 'before'], 'acl' => null]);
+    $url = $method === 'POST' ? nulUrl($app, $typed) : nulUrl($app, $typed, $record);
+
+    $this->actingAs($owner, 'sanctum')
+        ->json($method, $url, ['data' => ['title' => 'ok'], 'acl' => $acl])
+        ->assertStatus(422)
+        ->assertJsonPath('errors', $errors);
+
+    expect(Record::query()->where('collection_id', $typed->id)->count())->toBe(1)
+        ->and($record->fresh()->data)->toBe(['title' => 'before'])
+        ->and($record->fresh()->acl)->toBeNull();
+})->with(['POST', 'PUT', 'PATCH'])->with([
+    'role' => [['read' => ['public' => false, 'roles' => ['ok', "ed\0itor"]]], ['acl.read.roles' => ['The acl.read.roles field must not contain the NUL character (\\u0000).']]],
+    'hidden field name' => [['field_access' => ['hidden_fields' => ["sal\0ary"]]], ['acl.field_access.hidden_fields' => ['The acl.field_access.hidden_fields field must not contain the NUL character (\\u0000).']]],
+    'key' => [['read' => ["ro\0les" => ['x']]], ['acl.read' => ['ACL keys must not contain the NUL character (\\u0000).']]],
+]);
+
 test('the request log keeps a refused request, with the NUL spelled out', function (): void {
     [$owner, $app, $typed] = nulFixture();
 
