@@ -16,8 +16,10 @@
 # On MySQL and MariaDB (MOZQ_DB_ENGINE) the image is the same and so are sections 1 and 2;
 # the worker's first line comes from a missing table instead of an overlapping partition.
 # Section 3 asserts that records are not partitioned (D7). Section 4 uses mariadb-dump from
-# the image on MariaDB; on MySQL 8.4 the image has no client (ruling Q7), so it asserts that
-# mozia:backup refuses rather than reach for a MariaDB binary.
+# the image on MariaDB. On MySQL 8.4 the image has no client (owner decision on Q7): it
+# asserts that mozia:backup refuses, then rehearses the sidecar procedure with the database
+# container itself (the official mysql image) as the sidecar -- dump there, adopt it with
+# --database-dump, restore it there, finish with --database-restored-externally.
 #
 # It starts its own containers and network (mozq-g15-*) from an image the caller built, and
 # removes only those. It refuses to start if any of them already exists. Synthetic data only;
@@ -205,10 +207,31 @@ fi
 
 section "4. Backup and restore inside the image"
 if [ "$ENGINE" = mysql ]; then
-# Ruling Q7: MySQL 8.4 dumps need Oracle's client, which the image does not carry; the
-# operator supplies it (MOZIA_MYSQL_BIN_DIR). Without it the command must refuse.
-app php artisan mozia:backup /tmp/mozq-backup >> "$W/commands.log" 2>&1
-expect "mozia:backup on MySQL without operator-supplied client tools" "$([ $? != 0 ] && echo refused)" "refused"
+# Owner decision on Q7: the image carries no MySQL client, so in the image the command must
+# refuse, and name the sidecar route.
+app php artisan down >/dev/null 2>&1
+app php artisan mozia:backup /tmp/mozq-refused > "$W/refused.log" 2>&1
+expect "mozia:backup in the image without a MySQL client" "$([ $? != 0 ] && echo refused) $(grep -c -- '--database-dump' "$W/refused.log")" "refused 1"
+# The sidecar: the official client in the database container, during the same window.
+MYSQL_PWD=$PW docker exec -e MYSQL_PWD $DBC mysqldump -u mozia --single-transaction --routines --triggers --hex-blob \
+    --default-character-set=utf8mb4 --no-tablespaces --set-gtid-purged=OFF mozq_app > "$W/sidecar.sql" 2>> "$W/commands.log"
+docker cp "$W/sidecar.sql" $P-app:/tmp/sidecar.sql >/dev/null && docker exec $P-app chmod 644 /tmp/sidecar.sql
+expect_cmd "mozia:backup --database-dump (sidecar dump, maintenance mode)" 0 app php artisan mozia:backup /tmp/mozq-backup --database-dump=/tmp/sidecar.sql
+app php artisan up >/dev/null 2>&1
+B=$(app sh -c 'ls -d /tmp/mozq-backup/mozia-backup-* | head -1')
+expect_cmd "mozia:backup-verify" 0 app php artisan mozia:backup-verify "$B"
+expect "manifest records the external dump" "$(app php -r '$m=json_decode(file_get_contents($argv[1]."/manifest.json"),true); echo $m["database"]["dump"]," ",$m["database"]["client"];' "$B")" "external mysqldump"
+rootsql "create database mozq_restore character set utf8mb4 collate utf8mb4_0900_bin; grant all on mozq_restore.* to 'mozia'@'%'" >/dev/null
+app cat "$B/database.dump" | MYSQL_PWD=$PW docker exec -i -e MYSQL_PWD $DBC mysql -u mozia --default-character-set=utf8mb4 mozq_restore 2>> "$W/commands.log"
+expect "sidecar restore of database.dump" "$?" "0"
+docker run -d --name $P-app2 --network "$NET" --env-file "$W/app2.env" "$IMAGE" >/dev/null
+wait_for 60 "docker exec $P-app2 sh -c 'wget -q -O /dev/null http://127.0.0.1/up && echo up'" up || true
+app tar -C /tmp -cf - mozq-backup | docker exec -i -u www-data $P-app2 tar -C /tmp -xf -
+expect_cmd "mozia:restore --database-restored-externally (files and verification)" 0 app2 php artisan mozia:restore "$B" --yes --database-restored-externally
+for t in users apps app_keys collections records; do
+    expect "$t rows match" "$(sql mozq_restore "select count(*) from $t" 2>/dev/null)" "$(sql mozq_app "select count(*) from $t")"
+done
+expect "files under storage/ and bootstrap/cache owned by root, restore target" "$(docker exec $P-app2 find /var/www/html/storage /var/www/html/bootstrap/cache -user root | wc -l | tr -d ' ')" "0"
 else
 app php artisan down >/dev/null 2>&1
 expect_cmd "mozia:backup as www-data (maintenance mode)" 0 app php artisan mozia:backup /tmp/mozq-backup
