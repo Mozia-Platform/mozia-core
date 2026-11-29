@@ -23,6 +23,12 @@ use Closure;
  *    JSON_EXTRACT over quoted paths (object key and list index) and JSON_MERGE_PRESERVE.
  *    Rows whose ACL carries no hidden_fields skip all of it.
  *
+ * Contract 4.12 (C1): JSON-function text is utf8mb4_bin, which the engines refuse to compare
+ * with a literal or parameter in the connection collation. Type tests and name comparisons
+ * are binary (form B); a quoted key or slug that builds a path is converted at the CONCAT
+ * (form T); JSON constants are JSON_ARRAY() (form J). The key name that meets
+ * `LIKE ? COLLATE <ci>` stays bare: its explicit collation decides (rule 2).
+ *
  * Every element is read back with JSON_EXTRACT, never through a JSON_TABLE value column,
  * so it keeps its JSON type on both engines (as MySqlFamilyRecordAclSql does).
  */
@@ -74,9 +80,11 @@ class MySqlFamilySearchSql implements SearchSql
     protected function fieldsMatch(string $data, ?string $names): string
     {
         $ci = $this->collation();
-        $keys = "COALESCE(JSON_KEYS({$data}), '[]')";
+        $keys = "COALESCE(JSON_KEYS({$data}), JSON_ARRAY())";
         $key = "JSON_UNQUOTE(JSON_EXTRACT({$keys}, CONCAT('\$[', search_keys.i - 1, ']')))";
-        $value = "JSON_EXTRACT({$data}, CONCAT('\$.', JSON_QUOTE({$key})))";
+        // Form T where the quoted key builds a path; $key itself stays bare, because it also
+        // meets `LIKE ? COLLATE <ci>` below (contract 4.12 rule 2).
+        $value = "JSON_EXTRACT({$data}, CONCAT('\$.', CONVERT(JSON_QUOTE({$key}) USING utf8mb4) COLLATE utf8mb4_bin))";
         $visible = '';
 
         if ($names !== null) {
@@ -84,7 +92,7 @@ class MySqlFamilySearchSql implements SearchSql
             $visible = "NOT EXISTS (SELECT 1 FROM JSON_TABLE({$names}, '\$[*]' COLUMNS (i FOR ORDINALITY)) AS hidden_names"
                 ." WHERE {$this->nameable($name)}"
                 ." AND (CAST(JSON_UNQUOTE({$name}) AS BINARY) = CAST({$key} AS BINARY)"
-                ." OR CAST(SUBSTRING_INDEX(JSON_UNQUOTE({$name}), '.', 1) AS BINARY) = CAST({$key} AS BINARY))) AND ";
+                ." OR SUBSTRING_INDEX(CAST(JSON_UNQUOTE({$name}) AS BINARY), '.', 1) = CAST({$key} AS BINARY))) AND ";
         }
 
         return "(EXISTS (SELECT 1 FROM JSON_TABLE({$keys}, '\$[*]' COLUMNS (i FOR ORDINALITY)) AS search_keys"
@@ -104,7 +112,7 @@ class MySqlFamilySearchSql implements SearchSql
         $u = $this->element($untyped, 'hidden_untyped');
 
         return "(EXISTS (SELECT 1 FROM JSON_TABLE({$typed}, '\$[*]' COLUMNS (i FOR ORDINALITY)) AS hidden_typed"
-            ." WHERE JSON_TYPE({$t}) IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL') AND NOT {$this->nameableInteger($t)})"
+            ." WHERE CAST(JSON_TYPE({$t}) AS BINARY) IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL') AND NOT {$this->nameableInteger($t)})"
             ." OR EXISTS (SELECT 1 FROM JSON_TABLE({$untyped}, '\$[*]' COLUMNS (i FOR ORDINALITY)) AS hidden_untyped"
             ." WHERE NOT {$this->nameable($u)}))";
     }
@@ -133,7 +141,7 @@ class MySqlFamilySearchSql implements SearchSql
                 }
             }
 
-            return ["COALESCE(JSON_EXTRACT({$acl}, ".implode(', ', $paths)."), '[]')", "'[]'"];
+            return ["COALESCE(JSON_EXTRACT({$acl}, ".implode(', ', $paths).'), JSON_ARRAY())', 'JSON_ARRAY()'];
         }
 
         $typedKey = $subject->kind === HiddenFieldSubject::APP_USER ? 'app_users' : 'dashboard_users';
@@ -147,12 +155,12 @@ class MySqlFamilySearchSql implements SearchSql
         }
 
         if ($subject->kind !== HiddenFieldSubject::DASHBOARD_USER || $subject->roleSlug === null) {
-            return [$this->merge($typed), "'[]'"];
+            return [$this->merge($typed), 'JSON_ARRAY()'];
         }
 
         $slug = $subject->roleSlug;
         $quoted = 'JSON_QUOTE(CONVERT(X\''.bin2hex($slug).'\' USING utf8mb4))';
-        $roles = [$this->children("JSON_EXTRACT({$acl}, CONCAT('".self::MAP.".\"roles\".', {$quoted}))")];
+        $roles = [$this->children("JSON_EXTRACT({$acl}, CONCAT('".self::MAP.".\"roles\".', CONVERT({$quoted} USING utf8mb4) COLLATE utf8mb4_bin))")];
 
         if (preg_match('/^[1-9][0-9]{0,8}$/', $slug) === 1) {
             $roles[] = $this->children("JSON_EXTRACT({$acl}, '".self::MAP.".\"roles\"[{$slug}]')");
@@ -164,13 +172,13 @@ class MySqlFamilySearchSql implements SearchSql
     /** The values of a JSON list or object, as a JSON array; [] for anything else. */
     protected function children(string $entry): string
     {
-        return "(CASE JSON_TYPE({$entry}) WHEN 'ARRAY' THEN {$entry} WHEN 'OBJECT' THEN COALESCE(JSON_EXTRACT({$entry}, '\$.*'), '[]') ELSE '[]' END)";
+        return "(CASE CAST(JSON_TYPE({$entry}) AS BINARY) WHEN 'ARRAY' THEN {$entry} WHEN 'OBJECT' THEN COALESCE(JSON_EXTRACT({$entry}, '\$.*'), JSON_ARRAY()) ELSE JSON_ARRAY() END)";
     }
 
     /** @param  array<int, string>  $arrays */
     protected function merge(array $arrays): string
     {
-        return "JSON_MERGE_PRESERVE('[]', ".implode(', ', $arrays).')';
+        return 'JSON_MERGE_PRESERVE(JSON_ARRAY(), '.implode(', ', $arrays).')';
     }
 
     /** One element of a JSON array walked by JSON_TABLE ... FOR ORDINALITY as $alias. */
@@ -181,12 +189,12 @@ class MySqlFamilySearchSql implements SearchSql
 
     protected function nameable(string $value): string
     {
-        return "(JSON_TYPE({$value}) = 'STRING' OR {$this->nameableInteger($value)})";
+        return "(CAST(JSON_TYPE({$value}) AS BINARY) = 'STRING' OR {$this->nameableInteger($value)})";
     }
 
     protected function nameableInteger(string $value): string
     {
-        return "(JSON_TYPE({$value}) IN ('INTEGER', 'UNSIGNED INTEGER') AND CHAR_LENGTH(REPLACE(CAST({$value} AS CHAR), '-', '')) <= 18)";
+        return "(CAST(JSON_TYPE({$value}) AS BINARY) IN ('INTEGER', 'UNSIGNED INTEGER') AND CHAR_LENGTH(REPLACE(CAST({$value} AS CHAR), '-', '')) <= 18)";
     }
 
     protected function collation(): string
