@@ -10,6 +10,7 @@ use App\Support\PrincipalDTO;
 use App\Support\Query\RecordQueryBuilder;
 use App\Support\Query\RecordQueryParser;
 use App\Support\Query\RecordReadScope;
+use App\Support\Records\RecordJsonShape;
 use App\Support\Security\FieldVisibility;
 use App\Support\Security\SensitiveDataRedactor;
 use Illuminate\Http\JsonResponse;
@@ -138,8 +139,15 @@ class DevtoolsController extends Controller
             ->map(function (RecordVersion $version) use ($hiddenFields): array {
                 $payload = $version->toArray();
                 $payload['data'] = array_diff_key($version->data ?? [], array_flip($hiddenFields));
+                $payload = $this->redactor->redact($payload);
 
-                return $this->redactor->redact($payload);
+                // Stage 2 G1: a version's data is a JSON object like the record's own,
+                // also when it was stored as a list or what is left has keys 0..n-1.
+                if (is_array($payload['data'] ?? null)) {
+                    $payload['data'] = RecordJsonShape::object($payload['data']);
+                }
+
+                return $payload;
             });
 
         return response()->json([
@@ -180,7 +188,8 @@ class DevtoolsController extends Controller
             ->filter(fn (Record $record): bool => $record->canUserRead($user, $app))
             ->map(fn (Record $record): array => [
                 'id' => $record->id,
-                'data' => $this->redactor->redact($record->getFilteredDataForUser($user, $app)),
+                // Stage 2 G1: a JSON object, as in every other record body.
+                'data' => RecordJsonShape::object((array) $this->redactor->redact($record->getFilteredDataForUser($user, $app))),
                 'created_at' => $record->created_at,
             ])
             ->values();

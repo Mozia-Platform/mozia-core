@@ -8,6 +8,7 @@ use App\Support\Database\Dialect\Contracts\JsonSql;
 use App\Support\Database\Dialect\Contracts\LockingSql;
 use App\Support\Database\Dialect\Contracts\QueryErrorClassifier;
 use App\Support\Database\Dialect\Contracts\RecordAclSql;
+use App\Support\Database\Dialect\Contracts\RecordShapeSql;
 use App\Support\Database\Dialect\Contracts\RegexSql;
 use App\Support\Database\Dialect\Contracts\RelationReferenceSql;
 use App\Support\Database\Dialect\Contracts\SearchSql;
@@ -98,5 +99,10 @@ class PostgresDialect implements SqlDialect
     public function requirements(): EngineRequirements
     {
         return new PostgresRequirements;
+    }
+
+    public function recordShapes(): RecordShapeSql
+    {
+        return new PostgresRecordShapeSql;
     }
 }

@@ -22,7 +22,10 @@ use Modules\Records\app\Models\Record;
 |   PHP array as the list of its values, and is stored and returned as that list;
 | - an empty object `{}` is the same PHP array as `[]`, and is stored and returned as `[]`;
 |
-| at any depth. Every other object keeps its keys. These tests pin that boundary, the
+| at any depth below the top level. Every other object keeps its keys. Since 1.2.0 (Stage 2,
+| contract 4.11) top-level `data` is always a JSON object (G1), and a map with keys exactly
+| 0..n-1 sent in another order is the list too (G3), so every engine stores and returns the
+| same shape. These tests pin that boundary, the
 | values that do round-trip (nulls, booleans, unicode, large numbers), and the update
 | merge, through the HTTP API and the stored JSON, so they hold on every engine the suite
 | runs on. A JSON shape is read from the raw text: `list` or `object`.
@@ -108,6 +111,7 @@ dataset('a8 maps', [
     'numeric and string keys' => ['{"0":"a","x":"b"}', 'object', [0 => 'a', 'x' => 'b']],
     'string keys' => ['{"k":"v"}', 'object', ['k' => 'v']],
     'keys 0..n-1 in order' => ['{"0":"a","1":"b"}', 'list', ['a', 'b']],
+    'keys 0..n-1 out of order (G3)' => ['{"1":"b","0":"a"}', 'list', ['a', 'b']],
     'an empty object' => ['{}', 'list', []],
     'an empty list' => ['[]', 'list', []],
     'a list' => ['["a","b"]', 'list', ['a', 'b']],
@@ -129,14 +133,16 @@ test('an object keeps its keys unless they are exactly 0..n-1; {} is stored as [
     }
 })->with('a8 maps');
 
-test('a top-level data map with keys 0..n-1 is stored as a list, and merging a key into it makes it an object', function (string $method): void {
+test('a top-level data map with keys 0..n-1 is an object (G1), and merging a key into it keeps it one', function (string $method): void {
     $f = a8Fixture();
 
-    $id = a8Create($f, '{"0":"a","1":"b"}');
+    $created = a8Send($f, 'POST', a8Url($f), '{"data":{"0":"a","1":"b"}}')->assertCreated();
+    $id = (int) $created->json('data.id');
 
-    expect(a8Shape(a8Stored($id), '0'))->toBe('string')
+    expect(a8Shape((string) $created->getContent(), 'data.data'))->toBe('object')
+        ->and(a8Shape(a8Stored($id), '0'))->toBe('string')
         ->and(json_decode(a8Stored($id), true))->toBe(['a', 'b'])
-        ->and(str_starts_with(ltrim(a8Stored($id)), '['))->toBeTrue();
+        ->and(str_starts_with(ltrim(a8Stored($id)), '{'))->toBeTrue();
 
     $updated = a8Send($f, $method, a8Url($f, $id), '{"data":{"title":"x"}}')->assertOk();
 
@@ -249,7 +255,7 @@ test('an update replaces each key it names, whole, and leaves every other key as
 |--------------------------------------------------------------------------
 */
 
-test('a viewer left with only keys 0..n-1 after redaction receives them as a list', function (): void {
+test('a viewer left with only keys 0..n-1 after redaction still receives an object (G1)', function (): void {
     $f = a8Fixture();
     $owner = AppUser::factory()->create(['app_id' => $f['app']->id]);
     $other = AppUser::factory()->create(['app_id' => $f['app']->id]);
@@ -278,7 +284,7 @@ test('a viewer left with only keys 0..n-1 after redaction receives them as a lis
     $asOther = $this->getJson(a8Url($f, $record->id), $session($other))->assertOk();
     $asOwner = $this->getJson(a8Url($f, $record->id), $session($owner))->assertOk();
 
-    expect(a8Shape((string) $asOther->getContent(), 'data.data'))->toBe('list')
+    expect(a8Shape((string) $asOther->getContent(), 'data.data'))->toBe('object')
         ->and($asOther->json('data.data'))->toBe(['a', 'b'])
         ->and((string) $asOther->getContent())->not->toContain('A8-HIDDEN')
         ->and(a8Shape((string) $asOwner->getContent(), 'data.data'))->toBe('object')

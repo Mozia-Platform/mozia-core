@@ -2,6 +2,7 @@
 
 namespace App\Realtime;
 
+use App\Support\Records\RecordJsonShape;
 use Illuminate\Broadcasting\Channel;
 use Illuminate\Broadcasting\InteractsWithSockets;
 use Illuminate\Broadcasting\PrivateChannel;
@@ -47,9 +48,17 @@ class RealtimeRecordEvent implements ShouldBroadcastNow
      */
     public function broadcastWith(): array
     {
+        $payload = $this->payload;
+
+        // Stage 2 G1: the record's `data` is a JSON object on the wire, as over REST. The
+        // public payload stays a plain array for the job and its listeners.
+        if (is_array($payload['record']['data'] ?? null)) {
+            $payload['record']['data'] = RecordJsonShape::object($payload['record']['data']);
+        }
+
         return [
             'subscription_id' => $this->subscriptionId,
-            ...$this->payload,
+            ...$payload,
         ];
     }
 }

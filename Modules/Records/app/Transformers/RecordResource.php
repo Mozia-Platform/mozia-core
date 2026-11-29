@@ -4,6 +4,7 @@ namespace Modules\Records\app\Transformers;
 
 use App\Models\User;
 use App\Support\PrincipalDTO;
+use App\Support\Records\RecordJsonShape;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use JsonSerializable;
@@ -51,11 +52,14 @@ class RecordResource extends JsonResource
             'app_id' => $this->app_id,
             'collection_id' => $this->collection_id,
             // Filtered first, then shielded: the wrapper only fixes how the redacted map
-            // is encoded, never which fields it holds.
-            'data' => $this->asStored($data),
+            // is encoded, never which fields it holds. Stage 2 G1: always a JSON object,
+            // also when what is left has keys 0..n-1 or nothing at all.
+            'data' => is_array($data) ? RecordJsonShape::object($data) : $data,
+            // G2: an object keyed by relation field name, whatever the names; each
+            // included entry's `data` is an object (G1).
             'included' => $this->when(
                 $this->resource->getAttribute('included_relations') !== null,
-                fn () => $this->asStored($this->resource->getAttribute('included_relations')),
+                fn () => $this->includedAsObject(),
             ),
             // The ACL names other app users and the fields hidden from them, so it goes
             // only to principals that may act on it: the record's own creator, and the
@@ -72,6 +76,13 @@ class RecordResource extends JsonResource
             'created_at' => $this->created_at?->toISOString(),
             'updated_at' => $this->updated_at?->toISOString(),
         ];
+    }
+
+    protected function includedAsObject(): mixed
+    {
+        $included = $this->resource->getAttribute('included_relations');
+
+        return is_array($included) ? RecordJsonShape::included($included) : $included;
     }
 
     /**

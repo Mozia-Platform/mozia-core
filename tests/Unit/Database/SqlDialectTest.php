@@ -430,3 +430,14 @@ describe('DB-4 query engine', function () {
         expect(true)->toBeTrue();
     });
 });
+
+/*
+| DB-21b (append-only section): record shapes in storage.
+*/
+
+test('the top-level list test is a JSON type check on every engine', function () {
+    expect((new App\Support\Database\Dialect\Postgres\PostgresRecordShapeSql)->topLevelIsList('"records"."data"'))
+        ->toBe("jsonb_typeof(\"records\".\"data\") = 'array'")
+        ->and((new App\Support\Database\Dialect\MySql\MySqlFamilyRecordShapeSql)->topLevelIsList('`records`.`data`'))
+        ->toBe("JSON_TYPE(`records`.`data`) = 'ARRAY'");
+});
