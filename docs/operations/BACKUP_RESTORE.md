@@ -5,6 +5,7 @@ A Mozia installation is three things, and a backup needs all three:
 | Part | Where | Backed up by |
 |---|---|---|
 | PostgreSQL database | `DB_*` | `php artisan mozia:backup` (`pg_dump`, custom format) |
+| MySQL or MariaDB database (Core 1.2.0, **not qualified**) | `DB_*` | `php artisan mozia:backup` (the engine's own dump client); see [MySQL and MariaDB](#mysql-and-mariadb-core-120-not-qualified) |
 | Uploaded files | the `local` and `public` disks (`storage/app/private`, `storage/app/public`), or S3-compatible storage | `mozia:backup` for local disks; your provider for S3 |
 | `APP_KEY` | `.env` | **you**, in a separate secrets backup (below) |
 
@@ -170,6 +171,60 @@ two-factor enrolments do not. Generate a new key and restore under it as a delib
 decision; this needs a supervised manual `pg_restore`, because `mozia:restore` refuses.
 Then re-enter each plugin's secrets, and have users re-enrol two-factor authentication.
 `mozia:deployment-check` reports the unreadable values until that is done.
+
+## MySQL and MariaDB (Core 1.2.0, not qualified)
+
+> **Not qualified.** This describes Core 1.2.0, which is not released. Until its
+> qualification summary records MySQL and MariaDB, PostgreSQL 16 is the only supported
+> engine and nothing in this section is a supported procedure.
+
+The commands are the same (`mozia:backup`, `mozia:backup-verify`, `mozia:restore`); what
+differs is the client, the consistency rule and how a failed restore behaves.
+
+**Which client.** `mozia:backup` checks the client before it writes anything, and records the
+server and client versions in the manifest, with the engine.
+
+| Engine | Client | Where Core looks |
+|---|---|---|
+| PostgreSQL | `pg_dump`, `pg_restore`, `psql` | `MOZIA_PG_BIN_DIR`, then `PATH` (unchanged) |
+| MariaDB 10.11 / 11.4 | `mariadb-dump`, `mariadb`, of the server's series or newer | `MOZIA_MARIADB_BIN_DIR`, then `PATH` |
+| MySQL 8.4 | Oracle's `mysqldump` and `mysql` 8.4 | `MOZIA_MYSQL_BIN_DIR`, then `PATH` |
+
+- A client is used only when its `--version` names the right vendor at the server's series
+  or newer. A missing client, an older client, or a MariaDB binary named `mysqldump` is
+  refused with what to install.
+- **MySQL 8.4 and the Docker image:** the image is Alpine-based and cannot run Oracle's
+  client, so `mozia:backup` refuses on MySQL 8.4 inside the image and says what to install.
+  Run the backup and restore on the host, or in a sidecar container from the official
+  `mysql:8.4.x` image. Host and VM installations (glibc) use `MOZIA_MYSQL_BIN_DIR` or `PATH`.
+- Credentials go to the client in a temporary option file (mode 0600, removed afterwards),
+  never on the command line. TLS follows the application's own connection: with
+  `MYSQL_ATTR_SSL_CA` set, the client gets that CA; otherwise MariaDB's client is told not to
+  require TLS, and Oracle's client keeps its default.
+- **`mozia:deployment-check`** has a `backup_tool` line on every engine: OK with the client
+  and its version, or WARN with the reason `mozia:backup` would refuse. It is never FAIL. On
+  PostgreSQL it also warns when `pg_dump` is older than the server's major version.
+
+**Maintenance mode only.** On MySQL and MariaDB, back up with the application down
+(`php artisan down`, as above). `--online` is refused: the dump takes its own InnoDB snapshot,
+which the file list cannot share, so an online backup could fail its own check at restore
+time. `--online` remains available on PostgreSQL only.
+
+**Verify.** `mozia:backup-verify` checks the dump's header and its `-- Dump completed`
+trailer on MySQL and MariaDB, so a truncated dump is refused even if its checksums were
+recomputed.
+
+**Restore.**
+
+- **Same engine only.** A backup restores only into the engine it came from. A manifest
+  written before 1.2.0 has no engine and counts as PostgreSQL.
+- **Not into an older server.** On MySQL and MariaDB, `mozia:restore` refuses a target
+  server of an older series than the source.
+- **Empty target**, as on PostgreSQL. Nothing is ever dropped.
+- **Not atomic.** MySQL and MariaDB commit DDL as they go, so a failed or interrupted restore
+  can leave a partly restored database. `mozia:restore` then refuses that target
+  ("recreate the target"): drop and recreate the database yourself, empty, and run the
+  restore again.
 
 ## Rehearsal evidence
 

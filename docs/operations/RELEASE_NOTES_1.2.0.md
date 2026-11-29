@@ -81,8 +81,8 @@ API reports them.
 
 ### Backups on MySQL 8.4
 
-The Docker image cannot run the official MySQL 8.4 client, so `mozia:backup` inside the image
-refuses on MySQL 8.4 and names this procedure:
+The Docker image is Alpine-based and cannot run Oracle's MySQL 8.4 client, so `mozia:backup`
+inside the image refuses on MySQL 8.4 and says what to install:
 
 - **Docker deployments:** back up and restore from the host, or from a sidecar container
   running the official `mysql:8.4.x` image, with its `mysqldump` and `mysql` clients.
@@ -90,8 +90,22 @@ refuses on MySQL 8.4 and names this procedure:
   Oracle `mysqldump` and `mysql` clients, or put them on `PATH`. Core refuses a missing or
   unrunnable client, and a MariaDB client, with the sidecar procedure.
 
-MariaDB backs up with `mariadb-dump` from a MariaDB 11.4 or later client
-(`MOZIA_MARIADB_BIN_DIR`, or the client the image ships). PostgreSQL is unchanged.
+MariaDB backs up with `mariadb-dump` of the server's series or newer
+(`MOZIA_MARIADB_BIN_DIR`, or `PATH`). PostgreSQL is unchanged.
+
+### Backup and restore on MySQL and MariaDB
+
+Details: [BACKUP_RESTORE.md](BACKUP_RESTORE.md#mysql-and-mariadb-core-120-not-qualified).
+
+- **Maintenance mode only:** `mozia:backup --online` is refused on MySQL and MariaDB.
+- **Not atomic:** a failed or interrupted restore can leave partial data. Drop and recreate
+  the target database, empty, and restore again; `mozia:restore` never drops anything.
+- **Same engine only, and not into an older server series.** Manifests from before 1.2.0
+  count as PostgreSQL.
+- **`mozia:backup-verify`** refuses a truncated MySQL or MariaDB dump.
+- **`mozia:deployment-check`** gains a `backup_tool` line on every engine, PostgreSQL
+  included: OK with the client and version, or WARN with the reason a backup would be
+  refused; never FAIL. On PostgreSQL it warns when `pg_dump` is older than the server.
 
 ## Behaviour changes on PostgreSQL
 
@@ -175,6 +189,17 @@ When ordering by a field, numbers come first in numeric order, then strings and 
 byte order, then objects, lists, JSON `null` and missing values, by id. Objects and lists no
 longer sort among strings by their text. Cursors follow the same order.
 
+Cursor fixes that change PostgreSQL results:
+
+- **Boolean cursor values.** A page ending on a boolean now carries `'true'`/`'false'` as
+  its cursor value, as the sort key holds it. It carried `"1"`/`""`, which repeated or skipped
+  rows at page edges.
+- **Pages ending on an object or list.** The cursor value is now null (the missing group).
+  The next page used to be refused with `422 CURSOR_INVALID`.
+- **NUL in a query.** A NUL character in a `where` value answers `422` under `errors.where`,
+  and a cursor value containing NUL is refused as `CURSOR_INVALID`, before any SQL runs.
+  PostgreSQL answered `500`.
+
 **Migration advice:** sort case-insensitively in the client if you need it, or store a
 lowercased copy of the field to sort on. Credentials and identities (emails, keys) are not
 affected: they keep exact comparison.
@@ -221,11 +246,17 @@ example `"k0"`) when you need an object.
 
 ### A NUL character is refused with `422` (PGC-10)
 
-A NUL character (U+0000) in record data or an ACL, a value or a key at any depth, answers
-`422 VALIDATION_ERROR` naming the field, where PostgreSQL answered `500`. The same applies to
-every other validated text input (names, emails, signup and login fields, the search term,
-the analytics `payload`, `device_info`). The value is never echoed. A literal six-character
-`\u0000` text is stored as sent.
+A NUL character (U+0000) answers `422` where PostgreSQL answered `500`, on every engine. The
+value is never echoed. A literal six-character `\u0000` text is stored as sent.
+
+| Input | 1.2.0 answer |
+|---|---|
+| Record `data`, a value or key at any depth, or a field name | `422 VALIDATION_ERROR` on `data.<field>` (or `data` for a field name) |
+| Record ACL, a key or value at any depth (`field_access` included) | `422 VALIDATION_ERROR` naming the location |
+| A `where` value | `422` under `errors.where` |
+| A cursor value | `422 CURSOR_INVALID` |
+| Every other validated text input: names, emails, signup and login fields, the search term | `422 VALIDATION_ERROR` on that field |
+| The analytics `payload`, and `device_info` on signup, login and session creation | `422 VALIDATION_ERROR`, at any depth |
 
 ### Planned, not yet implemented in this draft (PGC-11, PGC-12)
 
