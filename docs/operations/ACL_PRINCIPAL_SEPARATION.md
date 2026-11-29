@@ -125,6 +125,10 @@ Nothing is rewritten automatically. The whole problem is that a bare number does
 say which principal it meant, so only you can say what each entry was for — a script
 would have to guess, and guessing is what produced the vulnerability.
 
+Each query below has a PostgreSQL block and a MySQL 8.4 / MariaDB block (the second fence
+in each step). Run the one for your engine. They select the same records, except where a
+step notes a shape on which the PostgreSQL query fails instead.
+
 ### 1. Audit
 
 Lists every record whose ACL still uses the ambiguous key. Read-only.
@@ -142,6 +146,30 @@ WHERE r.acl IS NOT NULL
     OR jsonb_typeof(r.acl -> 'write' -> 'users') = 'array'
     OR r.acl -> 'field_access' -> 'hidden_fields'   ? 'users'
     OR r.acl -> 'field_access' -> 'readonly_fields' ? 'users'
+  )
+ORDER BY r.app_id, r.id;
+```
+
+MySQL 8.4 and MariaDB. PostgreSQL's `?` also matches a `hidden_fields` or
+`readonly_fields` that is a list holding the string `"users"`, or that string itself;
+`JSON_CONTAINS` keeps those rows too (it also looks into nested lists, which PostgreSQL
+does not):
+
+```sql mysql
+SELECT r.id,
+       r.app_id,
+       r.collection_id,
+       r.created_by,
+       r.acl
+FROM records r
+WHERE r.acl IS NOT NULL
+  AND (
+       JSON_TYPE(JSON_EXTRACT(r.acl, '$."read"."users"'))  = 'ARRAY'
+    OR JSON_TYPE(JSON_EXTRACT(r.acl, '$."write"."users"')) = 'ARRAY'
+    OR JSON_CONTAINS_PATH(r.acl, 'one', '$."field_access"."hidden_fields"."users"')
+    OR JSON_CONTAINS_PATH(r.acl, 'one', '$."field_access"."readonly_fields"."users"')
+    OR JSON_CONTAINS(JSON_EXTRACT(r.acl, '$."field_access"."hidden_fields"'), '"users"')
+    OR JSON_CONTAINS(JSON_EXTRACT(r.acl, '$."field_access"."readonly_fields"'), '"users"')
   )
 ORDER BY r.app_id, r.id;
 ```
@@ -176,6 +204,35 @@ WHERE r.acl IS NOT NULL
     ) AS entry
     JOIN app_user au ON au.app_id = r.app_id
     WHERE au.user_id = (entry.val)::text::bigint
+  );
+```
+
+MySQL 8.4 and MariaDB. `JSON_MERGE_PRESERVE` wraps a non-list value the way PostgreSQL's
+`||` does. Only integer entries are compared. Where PostgreSQL stops with an error -- an
+entry such as `5.0`, or both `users` entries being objects -- this query skips the entry:
+
+```sql mysql
+SELECT r.id, r.app_id, r.created_by, r.acl
+FROM records r
+WHERE r.acl IS NOT NULL
+  AND EXISTS (
+    SELECT 1
+    FROM JSON_TABLE(
+           JSON_MERGE_PRESERVE(
+             COALESCE(JSON_EXTRACT(r.acl, '$."read"."users"'),  JSON_ARRAY()),
+             COALESCE(JSON_EXTRACT(r.acl, '$."write"."users"'), JSON_ARRAY())
+           ),
+           '$[*]' COLUMNS (i FOR ORDINALITY)
+         ) AS entry
+    JOIN app_user au ON au.app_id = r.app_id
+    WHERE JSON_TYPE(JSON_EXTRACT(JSON_MERGE_PRESERVE(
+              COALESCE(JSON_EXTRACT(r.acl, '$."read"."users"'),  JSON_ARRAY()),
+              COALESCE(JSON_EXTRACT(r.acl, '$."write"."users"'), JSON_ARRAY())
+            ), CONCAT('$[', entry.i - 1, ']'))) IN ('INTEGER', 'UNSIGNED INTEGER')
+      AND CAST(JSON_EXTRACT(JSON_MERGE_PRESERVE(
+              COALESCE(JSON_EXTRACT(r.acl, '$."read"."users"'),  JSON_ARRAY()),
+              COALESCE(JSON_EXTRACT(r.acl, '$."write"."users"'), JSON_ARRAY())
+            ), CONCAT('$[', entry.i - 1, ']')) AS CHAR) = CAST(au.user_id AS CHAR)
   );
 ```
 
@@ -223,6 +280,41 @@ WHERE r.acl IS NOT NULL
   );
 ```
 
+MySQL 8.4 and MariaDB. `JSON_KEYS` gives no keys for a `users` entry that is not an
+object, where PostgreSQL's `jsonb_object_keys` stops with an error:
+
+```sql mysql
+SELECT r.id, r.app_id, r.created_by,
+       JSON_EXTRACT(r.acl, '$."field_access"') AS field_access
+FROM records r
+WHERE r.acl IS NOT NULL
+  AND (
+       JSON_CONTAINS_PATH(r.acl, 'one', '$."field_access"."hidden_fields"."users"')
+    OR JSON_CONTAINS_PATH(r.acl, 'one', '$."field_access"."readonly_fields"."users"')
+    OR JSON_CONTAINS(JSON_EXTRACT(r.acl, '$."field_access"."hidden_fields"'), '"users"')
+    OR JSON_CONTAINS(JSON_EXTRACT(r.acl, '$."field_access"."readonly_fields"'), '"users"')
+  )
+  AND EXISTS (
+    SELECT 1
+    FROM JSON_TABLE(
+           JSON_MERGE_PRESERVE(
+             COALESCE(JSON_KEYS(r.acl, '$."field_access"."hidden_fields"."users"'),   JSON_ARRAY()),
+             COALESCE(JSON_KEYS(r.acl, '$."field_access"."readonly_fields"."users"'), JSON_ARRAY())
+           ),
+           '$[*]' COLUMNS (i FOR ORDINALITY)
+         ) AS entry
+    JOIN app_user au ON au.app_id = r.app_id
+    WHERE JSON_UNQUOTE(JSON_EXTRACT(JSON_MERGE_PRESERVE(
+              COALESCE(JSON_KEYS(r.acl, '$."field_access"."hidden_fields"."users"'),   JSON_ARRAY()),
+              COALESCE(JSON_KEYS(r.acl, '$."field_access"."readonly_fields"."users"'), JSON_ARRAY())
+            ), CONCAT('$[', entry.i - 1, ']'))) REGEXP '^[0-9]+$'
+      AND au.user_id = CAST(JSON_UNQUOTE(JSON_EXTRACT(JSON_MERGE_PRESERVE(
+              COALESCE(JSON_KEYS(r.acl, '$."field_access"."hidden_fields"."users"'),   JSON_ARRAY()),
+              COALESCE(JSON_KEYS(r.acl, '$."field_access"."readonly_fields"."users"'), JSON_ARRAY())
+            ), CONCAT('$[', entry.i - 1, ']'))) AS UNSIGNED)
+  );
+```
+
 ### 3. Rewrite, per record, by hand
 
 Move each reviewed entry to the key for the principal you meant. Take a backup of
@@ -240,8 +332,22 @@ WHERE id = :record_id
   AND jsonb_typeof(acl -> 'read' -> 'users') = 'array';
 ```
 
+MySQL 8.4 and MariaDB (type the record id in place of `:record_id`):
+
+```sql mysql
+-- One record, one decision. Repeat per reviewed id; never run this unfiltered.
+UPDATE records
+SET acl = JSON_SET(
+      JSON_REMOVE(acl, '$."read"."users"'),
+      '$."read"."app_users"',       -- or '$."read"."dashboard_users"'
+      JSON_EXTRACT(acl, '$."read"."users"')
+    )
+WHERE id = :record_id
+  AND JSON_TYPE(JSON_EXTRACT(acl, '$."read"."users"')) = 'ARRAY';
+```
+
 Entries you cannot account for should be **deleted rather than guessed** (`acl #-
-'{read,users}'`). They grant nobody either way; removing them makes that explicit and
+'{read,users}'`, or `JSON_REMOVE(acl, '$."read"."users"')` on MySQL and MariaDB). They grant nobody either way; removing them makes that explicit and
 keeps the audit query clean.
 
 ### 4. Verify
@@ -352,6 +458,17 @@ FROM records r
 WHERE r.created_by IS NOT NULL
   AND r.deleted_at IS NULL
   AND COALESCE(jsonb_typeof(r.acl -> 'read'), 'null') = 'null'
+ORDER BY r.app_id, r.id;
+```
+
+MySQL 8.4 and MariaDB:
+
+```sql mysql
+SELECT r.id, r.app_id, r.collection_id, r.created_by, r.acl
+FROM records r
+WHERE r.created_by IS NOT NULL
+  AND r.deleted_at IS NULL
+  AND COALESCE(JSON_TYPE(JSON_EXTRACT(r.acl, '$."read"')), 'NULL') = 'NULL'
 ORDER BY r.app_id, r.id;
 ```
 
