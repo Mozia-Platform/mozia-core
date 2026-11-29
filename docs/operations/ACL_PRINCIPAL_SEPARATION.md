@@ -219,7 +219,9 @@ WHERE r.acl IS NOT NULL
   );
 ```
 
-MySQL 8.4 and MariaDB. `JSON_MERGE_PRESERVE` wraps a non-list value the way PostgreSQL's
+MySQL 8.4 and MariaDB. The join over the ACL is asked as a count (`(SELECT COUNT(*) …) > 0`)
+rather than `EXISTS`: MySQL 8.4 dropped every row when that `EXISTS` stood alone in the
+`WHERE` clause. `JSON_MERGE_PRESERVE` wraps a non-list value the way PostgreSQL's
 `||` does. Only integer entries are compared. Where PostgreSQL stops with an error -- an
 entry such as `5.0`, or both `users` entries being objects -- this query skips the entry:
 
@@ -227,8 +229,8 @@ entry such as `5.0`, or both `users` entries being objects -- this query skips t
 SELECT r.id, r.app_id, r.created_by, r.acl
 FROM records r
 WHERE r.acl IS NOT NULL
-  AND EXISTS (
-    SELECT 1
+  AND (
+    SELECT COUNT(*)
     FROM JSON_TABLE(
            JSON_MERGE_PRESERVE(
              COALESCE(JSON_EXTRACT(r.acl, '$."read"."users"'),  JSON_ARRAY()),
@@ -245,7 +247,7 @@ WHERE r.acl IS NOT NULL
               COALESCE(JSON_EXTRACT(r.acl, '$."read"."users"'),  JSON_ARRAY()),
               COALESCE(JSON_EXTRACT(r.acl, '$."write"."users"'), JSON_ARRAY())
             ), CONCAT('$[', entry.i - 1, ']')) AS CHAR) = CAST(au.user_id AS CHAR)
-  );
+  ) > 0;
 ```
 
 ### 2b. Field entries are not urgent, and are migrated for precision
@@ -314,8 +316,8 @@ WHERE r.acl IS NOT NULL
           FROM JSON_TABLE(JSON_EXTRACT(r.acl, '$."field_access"."readonly_fields"'), '$[*]' COLUMNS (i FOR ORDINALITY)) AS e
           WHERE CAST(JSON_UNQUOTE(JSON_EXTRACT(r.acl, CONCAT('$."field_access"."readonly_fields"[', e.i - 1, ']'))) AS BINARY) = 'users'))
   )
-  AND EXISTS (
-    SELECT 1
+  AND (
+    SELECT COUNT(*)
     FROM JSON_TABLE(
            JSON_MERGE_PRESERVE(
              COALESCE(JSON_KEYS(r.acl, '$."field_access"."hidden_fields"."users"'),   JSON_ARRAY()),
@@ -332,7 +334,7 @@ WHERE r.acl IS NOT NULL
               COALESCE(JSON_KEYS(r.acl, '$."field_access"."hidden_fields"."users"'),   JSON_ARRAY()),
               COALESCE(JSON_KEYS(r.acl, '$."field_access"."readonly_fields"."users"'), JSON_ARRAY())
             ), CONCAT('$[', entry.i - 1, ']'))) AS UNSIGNED)
-  );
+  ) > 0;
 ```
 
 ### 3. Rewrite, per record, by hand
