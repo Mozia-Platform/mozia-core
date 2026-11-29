@@ -38,6 +38,12 @@ export type CollectionField = {
     indexed?: boolean;
     target_collection?: string | null;
     mode?: 'one' | 'many' | null;
+    /**
+     * A delete rule stored before Core 1.1.2 (restrict, nullify or
+     * cascade). Read-only: it can be kept unchanged or removed, never
+     * set. Every stored value is enforced as restrict.
+     */
+    readonly on_delete?: string | null;
 };
 
 export type MoziaRecord = {

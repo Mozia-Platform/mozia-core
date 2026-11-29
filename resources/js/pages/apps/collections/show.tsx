@@ -3,7 +3,12 @@ import { Check, Pencil, Plus, Trash2 } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 import AppLayout from '@/layouts/app-layout';
 import { collectionsApi } from '@/services/api';
-import type { BreadcrumbItem, Collection, MoziaApp } from '@/types';
+import type {
+    BreadcrumbItem,
+    Collection,
+    CollectionField,
+    MoziaApp,
+} from '@/types';
 import { Badge } from '@/ui/badge';
 import { Button } from '@/ui/button';
 import { Checkbox } from '@/ui/checkbox';
@@ -19,6 +24,7 @@ type SchemaField = {
     indexed: boolean;
     target_collection?: string | null;
     mode?: 'one' | 'many' | null;
+    on_delete?: string | null;
 };
 
 export default function CollectionShow({
@@ -42,6 +48,7 @@ export default function CollectionShow({
             indexed: f.indexed ?? false,
             target_collection: f.target_collection ?? null,
             mode: f.mode ?? null,
+            on_delete: storedDeleteRule(f),
         })),
     );
 
@@ -76,6 +83,12 @@ export default function CollectionShow({
     ) {
         setFields((prev) =>
             prev.map((f, i) => (i === index ? { ...f, [key]: value } : f)),
+        );
+    }
+
+    function removeDeleteRule(index: number) {
+        setFields((prev) =>
+            prev.map((f, i) => (i === index ? { ...f, on_delete: null } : f)),
         );
     }
 
@@ -152,6 +165,9 @@ export default function CollectionShow({
                             Edit schema
                         </Button>
                     </div>
+                    <LegacyDeleteRules
+                        fields={collectionData.schema?.fields ?? []}
+                    />
                     {collectionData.schema?.fields &&
                     collectionData.schema.fields.length > 0 ? (
                         <div className="overflow-x-auto rounded-xl border bg-card">
@@ -381,6 +397,13 @@ export default function CollectionShow({
                                                     or an array of related IDs.
                                                 </p>
                                             </div>
+                                            {field.on_delete ? (
+                                                <LegacyDeleteRuleField
+                                                    rule={field.on_delete}
+                                                    index={i}
+                                                    onRemove={removeDeleteRule}
+                                                />
+                                            ) : null}
                                         </>
                                     )}
                                     <div className="flex items-center gap-3 pb-1">
@@ -459,6 +482,89 @@ function YesNo({ value }: { value: boolean }) {
         </span>
     ) : (
         <span className="text-muted-foreground">No</span>
+    );
+}
+
+/**
+ * The delete rule a relation field stored before Core 1.1.2, if any. Core
+ * 1.1.2 accepts no new rule; a stored one is enforced as restrict until it is
+ * removed.
+ */
+function storedDeleteRule(field: CollectionField): string | null {
+    if (field.type !== 'relation' || !field.on_delete) {
+        return null;
+    }
+
+    return field.on_delete;
+}
+
+function hasStoredDeleteRule(field: CollectionField): boolean {
+    return storedDeleteRule(field) !== null;
+}
+
+function LegacyDeleteRules({ fields }: { fields: CollectionField[] }) {
+    const rules = fields.filter(hasStoredDeleteRule);
+
+    if (rules.length === 0) {
+        return null;
+    }
+
+    return (
+        <div className="space-y-2 rounded-xl border bg-card p-4">
+            <p className="text-sm font-semibold">Legacy delete rules</p>
+            <p className="text-sm text-muted-foreground">
+                Saved before Core 1.1.2. Each rule is enforced as restrict,
+                whatever its value: a record that live records still reference
+                through the field cannot be deleted, and nullify and cascade are
+                never performed. To keep the protection, leave the rule as it
+                is. To remove it, edit the schema and choose Remove rule; to
+                rename the field or change its type or target, remove the rule
+                first.
+            </p>
+            <div className="flex flex-wrap gap-2">
+                {rules.map((field) => (
+                    <Badge
+                        key={field.name}
+                        variant="warning"
+                        className="font-mono font-medium"
+                    >
+                        {field.name}: {field.on_delete}
+                    </Badge>
+                ))}
+            </div>
+        </div>
+    );
+}
+
+function LegacyDeleteRuleField({
+    rule,
+    index,
+    onRemove,
+}: {
+    rule: string;
+    index: number;
+    onRemove: (index: number) => void;
+}) {
+    return (
+        <div className="w-28 space-y-2">
+            <div className="space-y-1">
+                <Label className="text-xs">Delete rule</Label>
+                <Badge variant="warning" className="font-mono font-medium">
+                    {rule}
+                </Badge>
+            </div>
+            <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => onRemove(index)}
+            >
+                Remove rule
+            </Button>
+            <p className="text-xs text-muted-foreground">
+                Enforced as restrict.
+            </p>
+        </div>
     );
 }
 
