@@ -60,7 +60,9 @@ esac
 case "$DBADMINPASS" in *[\"\\]*) echo "refusing: a MOZQ_DB_PASSWORD with \" or \\ cannot be written to an option file" >&2; exit 2 ;; esac
 ( umask 077; printf '[client]\nhost=%s\nport=%s\nuser=%s\npassword="%s"\n%s\n' "$DBHOST" "$DBPORT" "$DBADMIN" "$DBADMINPASS" "$TLS" > "$W/client.cnf" )
 log "${DB_LABEL} server $(server_version); gate client $("$CLIENT" --version 2>&1 | head -1); mozia:backup chooses its own client (recorded in the manifest)"
-LABEL="json_unquote(json_extract(data, '\$.label'))"
+# Form B (contract 4.12): JSON-function text is utf8mb4_bin, the client session the server
+# default collation, so a comparison with a literal needs the binary form.
+LABEL="CAST(json_unquote(json_extract(data, '\$.label')) AS BINARY)"
 # shellcheck disable=SC2086 # the flag list splits into its words
 hardened() { "$CLIENT" --defaults-extra-file="$W/client.cnf" $SAFETY --default-character-set=utf8mb4 --batch --skip-column-names "$@" $SRC; }
 section "A0. Restore client hardening (${DB_LABEL})"

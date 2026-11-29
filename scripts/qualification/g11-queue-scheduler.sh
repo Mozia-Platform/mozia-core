@@ -30,7 +30,9 @@ if [ "$MOZQ_DB_ENGINE" = pgsql ]; then
     LABEL="data->>'label'" WEEK_AGO="now() - interval '7 days'"
     old_logs() { echo "select $APP,'GET','api/x',200,3,now()-make_interval(days=>g)+interval '12 hours' from generate_series(1,20) g"; }
 else
-    LABEL="json_unquote(json_extract(data, '\$.label'))" WEEK_AGO="now() - interval 7 day"
+    # Form B (contract 4.12): JSON-function text is utf8mb4_bin, the client session the server
+    # default collation, so a comparison with a literal needs the binary form.
+    LABEL="CAST(json_unquote(json_extract(data, '\$.label')) AS BINARY)" WEEK_AGO="now() - interval 7 day"
     old_logs() { local g sep="values "; for g in $(seq 1 20); do printf "%s(%s,'GET','api/x',200,3,now() - interval %s day + interval 12 hour)" "$sep" "$APP" "$g"; sep=","; done; }
 fi
 
