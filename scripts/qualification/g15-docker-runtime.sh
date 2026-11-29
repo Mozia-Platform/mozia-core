@@ -232,13 +232,14 @@ app php artisan up >/dev/null 2>&1
 sidecar() { docker run --rm -i --network "$NET" --user "$(id -u):$(id -g)" -v "$W/sidecar-client.env:/etc/mozia-client.cnf:ro" -v "$SHARE:/backups" "$DB_IMAGE" "$@"; }
 sidecar_dump() { sidecar mysqldump --defaults-extra-file=/etc/mozia-client.cnf --single-transaction --routines --triggers --hex-blob \
     --default-character-set=utf8mb4 --no-tablespaces --skip-add-drop-table --set-gtid-purged=OFF --result-file="/backups/$1" mozq_app; }
-# A dump finished before the window began is refused, and nothing is written.
+# A dump made before the window began does not hold the window's token (written by `down`):
+# refused, and nothing is written.
 expect_cmd "sidecar dump before maintenance mode" 0 sidecar_dump early.sql
 sleep 2
 app php artisan down >/dev/null 2>&1
 app php artisan mozia:backup /tmp/mozq-early --database-dump=/backups/early.sql > "$W/early.log" 2>&1
 expect "--database-dump of a dump from before the window: exit / reason / backup directories" \
-    "$([ $? != 0 ] && echo refused) $(grep -c 'before this maintenance window began' "$W/early.log") $(app sh -c 'ls -d /tmp/mozq-early/mozia-backup-* 2>/dev/null | wc -l' | tr -d ' ')" "refused 1 0"
+    "$([ $? != 0 ] && echo refused) $(grep -c 'was not made inside this maintenance window' "$W/early.log") $(app sh -c 'ls -d /tmp/mozq-early/mozia-backup-* 2>/dev/null | wc -l' | tr -d ' ')" "refused 1 0"
 expect_cmd "sidecar dump during maintenance mode" 0 sidecar_dump mozia-db.sql
 expect_cmd "mozia:backup --database-dump (sidecar dump, maintenance mode)" 0 app php artisan mozia:backup /tmp/mozq-backup --database-dump=/backups/mozia-db.sql
 app php artisan up >/dev/null 2>&1
