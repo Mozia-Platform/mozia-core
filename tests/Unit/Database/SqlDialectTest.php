@@ -155,15 +155,16 @@ test('MySQL-family JSON expressions are unchanged apart from the P2 path quoting
 
     $equals = $json->stringEquals('X', 'v');
 
-    expect($equals->sql)->toBe('(X IS NOT NULL AND X = ? AND CHAR_LENGTH(X) = CHAR_LENGTH(?))')
-        ->and($equals->bindings)->toBe(['v', 'v'])
+    // F-DB4-1: byte equality, one binding (SqlDialectJsonTest).
+    expect($equals->sql)->toBe('(X IS NOT NULL AND CAST(X AS BINARY) = CAST(? AS BINARY))')
+        ->and($equals->bindings)->toBe(['v'])
         ->and((new MySqlFamilyRegexSql)->matches('E'))->toBe('E REGEXP ?');
 });
 
 test('RecordQueryBuilder asks the dialect of the records connection', function (string $driver, string $string, string $missing) {
     expect(recordQuerySql($driver, 'jsonStringExpression', 'a'))->toBe($string)
         ->and(recordQuerySql($driver, 'jsonKeyMissingCheck', 'a'))->toBe($missing)
-        ->and(recordQuerySql($driver, 'typedEqualityPredicate', 'a', 'v')[1])->toBe($driver === 'pgsql' ? ['v'] : ['v', 'v']);
+        ->and(recordQuerySql($driver, 'typedEqualityPredicate', 'a', 'v')[1])->toBe(['v']);
 })->with([
     'PostgreSQL' => ['pgsql', "(CASE WHEN jsonb_typeof(data->'a') = 'string' THEN data->>'a' END)", "(data->'a' IS NULL)"],
     'MySQL' => ['mysql', "(CASE WHEN JSON_TYPE(json_extract(data, '\$.\"a\"')) = 'STRING' THEN JSON_UNQUOTE(json_extract(data, '\$.\"a\"')) END)", "(json_extract(data, '\$.\"a\"') IS NULL)"],

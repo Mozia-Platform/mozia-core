@@ -615,8 +615,8 @@ class RecordQueryBuilder
         }
 
         if (is_string($value)) {
-            // FIX-QUERY-C5: on the MySQL family the dialect adds a length guard, because the
-            // collation behind MariaDB's comparison is PAD SPACE.
+            // FIX-QUERY-C5 / F-DB4-1: exact equality on every engine; on the MySQL family
+            // the dialect compares bytes, so no collation (PAD SPACE, `_ci`) takes part.
             $equals = $this->dialect()->json()->stringEquals($this->jsonStringExpression($field), $value);
 
             return [$equals->sql, $equals->bindings];

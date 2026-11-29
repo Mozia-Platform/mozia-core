@@ -118,14 +118,20 @@ class MySqlFamilyJsonSql implements JsonSql
     }
 
     /**
-     * FIX-QUERY-C5: the length guard, because the collation behind MariaDB's comparison is
-     * PAD SPACE and would equate "John" with "John ".
+     * F-DB4-1: byte equality, as PostgreSQL's deterministic collation gives: case, accents
+     * and trailing spaces all significant, the same on MySQL and MariaDB.
+     *
+     * The comparison used to follow the collation of the JSON_UNQUOTE() result, which on
+     * MariaDB is the connection's: PAD SPACE (FIX-QUERY-C5 added a CHAR_LENGTH guard for
+     * "John" against "John "), and case- and accent-insensitive under a `_ci` default.
+     * Binary operands on both sides take the collation out of it, as the D4 ordering does,
+     * and need no guard. One binding.
      */
     public function stringEquals(string $stringExpr, string $value): SqlFragment
     {
         return new SqlFragment(
-            "({$stringExpr} IS NOT NULL AND {$stringExpr} = ? AND CHAR_LENGTH({$stringExpr}) = CHAR_LENGTH(?))",
-            [$value, $value],
+            "({$stringExpr} IS NOT NULL AND CAST({$stringExpr} AS BINARY) = CAST(? AS BINARY))",
+            [$value],
         );
     }
 
