@@ -65,8 +65,10 @@ case "${db_connection:-pgsql}" in
     mysql | mariadb)
         db_service="$(read_env DB_HOST)"
         case "$db_service" in
-            mysql) dump_bin=mysqldump client_bin=mysql env_prefix=MYSQL collation=utf8mb4_0900_bin dump_extra=--set-gtid-purged=OFF ;;
-            mariadb | mariadb1011) dump_bin=mariadb-dump client_bin=mariadb env_prefix=MARIADB collation=utf8mb4_nopad_bin dump_extra= ;;
+            # restore_safety: the restore client runs no client command from the dump (\u, \!),
+            # as mozia:restore's does (MySqlDumpTool / MariaDbDumpTool::RESTORE_SAFETY).
+            mysql) dump_bin=mysqldump client_bin=mysql env_prefix=MYSQL collation=utf8mb4_0900_bin dump_extra=--set-gtid-purged=OFF restore_safety="--binary-mode --system-command=OFF" ;;
+            mariadb | mariadb1011) dump_bin=mariadb-dump client_bin=mariadb env_prefix=MARIADB collation=utf8mb4_nopad_bin dump_extra= restore_safety="--binary-mode --sandbox" ;;
             *) fail "DB_HOST must name the mysql, mariadb or mariadb1011 service, got '$db_service'" ;;
         esac
         export COMPOSE_PROFILES="${COMPOSE_PROFILES:+$COMPOSE_PROFILES,}$db_service"
@@ -165,7 +167,7 @@ EOF
         else
             log "Restoring ${db_service} database"
             db_exec "$client_bin" "-e \"DROP DATABASE IF EXISTS \\\`\$${env_prefix}_DATABASE\\\`; CREATE DATABASE \\\`\$${env_prefix}_DATABASE\\\` CHARACTER SET utf8mb4 COLLATE ${collation}\""
-            gunzip -c "$database_file" | db_exec "$client_bin" "--default-character-set=utf8mb4 \"\$${env_prefix}_DATABASE\""
+            gunzip -c "$database_file" | db_exec "$client_bin" "$restore_safety --default-character-set=utf8mb4 \"\$${env_prefix}_DATABASE\""
         fi
 
         log "Restoring MinIO object storage"

@@ -248,10 +248,15 @@ expect_cmd "mozia:backup-verify" 0 app php artisan mozia:backup-verify "$B"
 expect "manifest records the external dump and the rows it holds" "$(app php -r '$m=json_decode(file_get_contents($argv[1]."/manifest.json"),true); echo $m["database"]["dump"]," ",$m["database"]["client"]," ",$m["database"]["tables"]["records"] ?? "none";' "$B")" "external mysqldump $(sql mozq_app 'select count(*) from records')"
 rootsql "create database mozq_restore character set utf8mb4 collate utf8mb4_0900_bin; grant all on mozq_restore.* to 'mozia'@'%'" >/dev/null
 # The documented sidecar restore, into the empty database (the dump has no USE and no DROP).
-# The same client settings as mozia:restore: utf8mb4, and Laravel's strict SQL mode (never
-# NO_BACKSLASH_ESCAPES), the settings the dump inspection lexed the dump under (QA2-DB12-12).
-app cat "$B/database.dump" | sidecar mysql --defaults-extra-file=/etc/mozia-client.cnf --default-character-set=utf8mb4 \
-    "--init-command=SET SESSION sql_mode='ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'" \
+# The same client settings as mozia:restore: utf8mb4 (also SET NAMES, for a server that
+# ignores the handshake), and Laravel's strict SQL mode. The init command must equal
+# App\Support\Backup\Tools\MySqlFamilyDumpTool::RESTORE_INIT_COMMAND (built from
+# RESTORE_SQL_MODE); SqlDialectBackupToolsTest checks this line against it. These are the
+# settings the dump inspection lexed the dump under, never NO_BACKSLASH_ESCAPES (QA2-DB12-12).
+# --binary-mode --system-command=OFF (MySqlDumpTool::RESTORE_SAFETY): the client runs no
+# client command from the dump, no \u and no \! (QA2-DB12-14).
+app cat "$B/database.dump" | sidecar mysql --defaults-extra-file=/etc/mozia-client.cnf --binary-mode --system-command=OFF --default-character-set=utf8mb4 \
+    "--init-command=SET NAMES utf8mb4, SESSION sql_mode='ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'" \
     mozq_restore 2>> "$W/commands.log"
 expect "sidecar restore of database.dump" "$?" "0"
 docker run -d --name $P-app2 --network "$NET" --env-file "$W/app2.env" "$IMAGE" >/dev/null
