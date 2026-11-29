@@ -1,9 +1,12 @@
-# Mozia Core 1.1.2 release notes (DRAFT)
+# Mozia Core 1.1.2 release notes
 
-> **DRAFT.** Not released and not yet qualified. These notes describe the final 1.1.2
-> candidate: the first candidate and the second round of security fixes on top of it.
-
-<!-- QUALIFICATION SUMMARY: pending. Nothing below has been qualified on the final 1.1.2 candidate. Replace this comment, in the style of the 1.1.1 notes, with the results and pipeline ids once they exist: the backend suite (PHP 8.2 and 8.4 with PostgreSQL 16), the extended release gates, the Mozia Examples security suite, and the automated test of the legacy ACL audit SQL in UPGRADES.md and ACL_PRINCIPAL_SEPARATION.md (#48). Record no result that has not run. -->
+1.1.2 was released on 2026-11-29 from commit `e514efc`, the exact commit qualified as
+`rc/core-1.1.2-rc3`. It was qualified on CircleCI:
+- the backend suite on PHP 8.2 and 8.4 with PostgreSQL 16, including the automated test of the
+  legacy ACL audit SQL (#48);
+- the extended release gates: production install, data gates, end-to-end, integration, realtime
+  gateway and Docker runtime;
+- the Mozia Examples security suite, with SEC-ORACLE-03 now secure.
 
 **Before you upgrade, read these:**
 
@@ -48,7 +51,7 @@ In merge order:
 | #51 | App-user identity privacy: relations to app users, `?include=`, file-upload ACLs, login timing |
 | #52 | A write returns the record only to a caller that may read it; otherwise a receipt |
 | #53 | Record writes re-check relation targets and the writer's own permission under row locks, with retries; updates merge onto the committed record; the record-data shape boundary pinned by tests. Includes #51 and #52 |
-| this PR | Documentation: these notes, and the documents they link to, for the final 1.1.2 |
+| #54, #55 | Documentation: these notes, and the documents they link to, for the final 1.1.2 |
 
 **Not included: #42.** It would have let existing `rest_api_key`, `write` and `admin` keys
 read every record of their app without any action by their owners. Keys keep the 1.1.1
