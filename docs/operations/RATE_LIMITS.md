@@ -173,8 +173,15 @@ the table above. The setting:
 
 `GET /api/apps/{app}/rate-limit/config` reports `requests_per_minute` as the limit actually
 enforced for the app's principals, whether or not the plugin is enabled. Up to 1.1.1 the
-setting was stored and reported but enforced nowhere. Reading it costs one indexed query per
-authenticated SDK request.
+setting was stored and reported but enforced nowhere.
+
+Cost and freshness: the setting is read once per authenticated SDK request, by a single
+query on `app_plugins` for `(app_id, plugin_id)`. That pair has a unique index since the
+table was created, so the lookup is one index probe on every supported database; no
+migration is needed. The app id is the authenticated principal's app, which the auth
+middleware has already matched to the route's app (a key or session of another app never
+gets this far), so one app's setting never applies to another's requests. Nothing is
+cached: a change or a disabled plugin applies from the next request.
 
 ## Dashboard password routes
 
