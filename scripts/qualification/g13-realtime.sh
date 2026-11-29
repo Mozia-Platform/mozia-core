@@ -12,8 +12,10 @@
 #
 # Rolled-back writes and the single queue hop are pinned by RealtimeQueueSafetyTest in the
 # backend suite (G4), not re-run here.
+#
+# MOZQ_DB_ENGINE=pgsql (default) | mysql | mariadb selects the database (see lib.sh).
 
-MOZQ_GATE=G13
+MOZQ_GATE=G13 MOZQ_ENGINES="pgsql mysql mariadb"
 source "$(dirname "$0")/lib.sh"
 
 DB=mozq_rt HTTP=${MOZQ_HTTP_PORT:-18768} WS=${MOZQ_WS_PORT:-18081}
@@ -28,10 +30,10 @@ run() { env_run $DB "$W/st" "$W/key" env "${RT_ENV[@]}" "$@"; }
 stop_serve() { stop_serve_port $HTTP; }
 stop_worker() { pkill -f "queue:work database --name=mozq-g13" 2>/dev/null; sleep 1; }
 stop_all() { stop_serve; stop_worker; pkill -f "reverb:start --host=127.0.0.1 --port=$WS" 2>/dev/null; }
-trap 'stop_all; dropdbs $DB; rm -rf "$W"/st "$W"/fixture.json "$W"/last.json "$W"/key' EXIT
+trap 'stop_all; dropdbs $DB; rm -rf "$W"/st "$W"/fixture.json "$W"/last.json "$W"/key "$W"/revoke.php' EXIT
 serve() { stop_serve; (run "$@" php artisan serve --host=127.0.0.1 --port=$HTTP --no-reload >> "$W/serve.log" 2>&1 &); wait_http "$BASE/up"; }
 worker() { stop_worker; (run "$@" php artisan queue:work database --name=mozq-g13 --queue=realtime --sleep=1 --tries=1 >> "$W/worker.log" 2>&1 &); }
-rt_jobs() { psqlq $DB "select count(*) from jobs where queue='realtime'"; }
+rt_jobs() { dbq $DB "select count(*) from jobs where queue='realtime'"; }
 rt_state() { run "$@" php artisan mozia:deployment-check --json 2>/dev/null | php -r '$c=json_decode(stream_get_contents(STDIN),true); echo array_column($c,"state","capability")["realtime"]??"?";'; }
 logcount() { cat "$W"/st/logs/*.log 2>/dev/null | grep -c "$1"; }
 port_free $HTTP; port_free $WS
@@ -48,13 +50,26 @@ wait_port $WS
 serve BROADCAST_CONNECTION=reverb; worker BROADCAST_CONNECTION=reverb
 expect "deployment-check realtime" "$(rt_state BROADCAST_CONNECTION=reverb)" "OK"
 ANN_HASH=$(cd "$REPO" && php -r 'require "vendor/autoload.php"; require "bootstrap/app.php"; echo Modules\Apps\app\Models\AppSession::hashToken($argv[1]);' "$(json_get "$F" tokens ann)")
+if [ "$MOZQ_DB_ENGINE" = pgsql ]; then
 BASE=$BASE WS_PORT=$WS REVERB_KEY=mozqkey PUSHER_JS="$REPO/node_modules/pusher-js" EVENTS_OUT="$W/events.json" \
     REVOKE_CMD="$PGB/psql -d $DB -qAtc \"delete from app_sessions where token_hash='$ANN_HASH'\"" \
     node "$QDIR/g13-realtime-acceptance.cjs" "$F" | tee -a "$RESULTS/G13.txt"
+else
+# The revocation, through PDO with the gate's connection settings (exported by lib.sh); the
+# DSN and the token hash reach it through the environment, so nothing is quoted into a shell.
+cat > "$W/revoke.php" <<'PHP'
+<?php
+$pdo = new PDO(getenv('MOZQ_REVOKE_DSN'), getenv('MOZQ_DB_USER'), getenv('MOZQ_DB_PASSWORD'), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+$pdo->prepare('delete from app_sessions where token_hash = ?')->execute([getenv('MOZQ_REVOKE_HASH')]);
+PHP
+BASE=$BASE WS_PORT=$WS REVERB_KEY=mozqkey PUSHER_JS="$REPO/node_modules/pusher-js" EVENTS_OUT="$W/events.json" \
+    MOZQ_REVOKE_DSN="$(pdo_dsn $DB)" MOZQ_REVOKE_HASH="$ANN_HASH" REVOKE_CMD="php $W/revoke.php" \
+    node "$QDIR/g13-realtime-acceptance.cjs" "$F" | tee -a "$RESULTS/G13.txt"
+fi
 expect "two-client acceptance (19 checks) exit" "${PIPESTATUS[0]}" "0"
 for _ in $(seq 1 30); do [ "$(rt_jobs)" = 0 ] && break; sleep 1; done
 expect "realtime queue drained" "$(rt_jobs)" "0"
-expect "failed_jobs" "$(psqlq $DB 'select count(*) from failed_jobs')" "0"
+expect "failed_jobs" "$(dbq $DB 'select count(*) from failed_jobs')" "0"
 
 code() { curl -s -o "$W/last.json" -w '%{http_code}' -H 'Accept: application/json' -H 'Content-Type: application/json' "$@"; }
 crud() {
@@ -81,7 +96,7 @@ w0=$(logcount 'Realtime transport unreachable')
 expect "create/update/delete" "$(crud reverb-down)" "201 200 200"
 for _ in $(seq 1 45); do [ "$(rt_jobs)" = 0 ] && break; sleep 1; done
 expect "realtime queue drained" "$(rt_jobs)" "0"
-expect "failed_jobs" "$(psqlq $DB 'select count(*) from failed_jobs')" "0"
+expect "failed_jobs" "$(dbq $DB 'select count(*) from failed_jobs')" "0"
 expect "'transport unreachable' logged" "$([ "$(logcount 'Realtime transport unreachable')" -gt "$w0" ] && echo yes)" "yes"
 
 section "D. Realtime queue refuses the job (Redis unreachable)"
@@ -89,7 +104,7 @@ stop_worker; serve BROADCAST_CONNECTION=reverb REALTIME_QUEUE_CONNECTION=redis
 n0=$(logcount 'Realtime event not queued')
 expect "create/update/delete" "$(crud queue-down)" "201 200 200"
 expect "'event not queued' warnings, one per write" "$(( $(logcount 'Realtime event not queued') - n0 ))" "3"
-expect "failed_jobs" "$(psqlq $DB 'select count(*) from failed_jobs')" "0"
+expect "failed_jobs" "$(dbq $DB 'select count(*) from failed_jobs')" "0"
 
 section "Isolation"
 expect "files written under the repository's storage/" "$(find "$REPO/storage" -type f -newer "$W/t0" ! -name laravel.log 2>/dev/null | wc -l | tr -d ' ')" "0"
