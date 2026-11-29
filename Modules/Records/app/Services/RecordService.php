@@ -230,7 +230,7 @@ class RecordService
             CloudHook::EVENT_AFTER_SAVE,
         ]);
 
-        $record = DB::transaction(function () use ($app, $collection, $input, $context, $acl, $createdBy, $principal): Record {
+        $record = DB::transaction(function () use ($app, $collection, $input, $context, $acl, $createdBy, $principal, $nameableAppUserIds): Record {
             // Inside the transaction, before the insert. The quota used to be asked by
             // middleware and answered from a cached count, which left a window the width
             // of a request: eight concurrent creates each read a total that did not yet
@@ -252,7 +252,8 @@ class RecordService
             // access was revoked since the first check (F6), or a target of a field with
             // a stored delete rule that was deleted since validation, is refused exactly
             // like a missing one. A revoke or delete that comes later waits for this write.
-            $this->relationLocks->lockForWrite($app, $collection, $input['data'], $input['data'], null, $principal);
+            // R4's nameable app users go with it, so that refusal answers as the guard's.
+            $this->relationLocks->lockForWrite($app, $collection, $input['data'], $input['data'], null, $principal, $nameableAppUserIds);
 
             $data = $this->hookExecutor->execute(
                 $app, $collection, CloudHook::EVENT_BEFORE_SAVE, $input['data'], $context,
@@ -378,7 +379,7 @@ class RecordService
             $this->assertNoActiveHooks($hookApp, $hookCollection, $saveEvents);
         }
 
-        $record = DB::transaction(function () use ($record, $input, $updateData, $writtenData, $effectiveCollection, $app, $principal, $hookApp, $hookCollection, $saveEvents, $snapshot, &$previousRecordSnapshot): Record {
+        $record = DB::transaction(function () use ($record, $input, $updateData, $writtenData, $effectiveCollection, $app, $principal, $nameableAppUserIds, $hookApp, $hookCollection, $saveEvents, $snapshot, &$previousRecordSnapshot): Record {
             // Re-checked inside the transaction, before the write, so a hook activated after the
             // pre-flight check neither persists a row nor leaves the caller's model mutated.
             if ($hookApp && $hookCollection) {
@@ -388,7 +389,9 @@ class RecordService
             // A.6 / A2: as on create, for the relation fields this update writes, and the
             // record itself FOR UPDATE at its place in the same id order -- whether or not
             // it carries relations, so an ACL change of a relation target holds its row
-            // against the writers that check it.
+            // against the writers that check it. R4's nameable app users are worked out
+            // again on the locked row, against the ACL the record will carry: the one
+            // sent, or the stored one as locked.
             $locked = $this->relationLocks->lockForWrite(
                 $app ?? $hookApp,
                 $effectiveCollection ?? $hookCollection,
@@ -396,6 +399,8 @@ class RecordService
                 $input['data'] ?? [],
                 $record,
                 $principal,
+                $nameableAppUserIds,
+                array_intersect_key($input, ['acl' => true]),
             );
 
             // The update starts from the row as committed, not from the copy loaded before

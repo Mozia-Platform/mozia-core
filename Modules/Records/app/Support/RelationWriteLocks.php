@@ -37,6 +37,12 @@ use Modules\Records\app\Services\RecordAuthorizationService;
  * supported engine (PostgreSQL READ COMMITTED; InnoDB locking reads are current reads
  * under REPEATABLE READ too), so the re-check never runs on a stale snapshot.
  *
+ * Relations to `app_users` lock nothing: an app user has no readability. For an app-user
+ * caller R4 (RelationAccessGuard::nameableAppUserIds()) decides which app users they may
+ * name; on update that list is worked out again from the locked row, and every refusal
+ * here passes it to the validator, so an answer never depends on whether an app user
+ * exists.
+ *
  * Lock order. Every transaction that holds more than one of these row locks takes them
  * in one order, so none waits for a lock held by a transaction that waits for it:
  * 1. records, ascending id: targets FOR SHARE and, on update, the written record
@@ -68,6 +74,12 @@ class RelationWriteLocks
      * @param  array<string, mixed>  $written  the fields this write stores (on update,
      *                                         after read-only fields are stripped)
      * @param  array<string, mixed>  $requested  the request's data, as validated
+     * @param  array<int, int>  $nameableAppUserIds  R4: the app users the caller may name,
+     *                                               from RelationAccessGuard::nameableAppUserIds();
+     *                                               empty when R4 does not apply
+     * @param  array{acl?: array<string, mixed>|null}  $sentAcl  on update, `['acl' => …]` when
+     *                                                           the request replaces the ACL,
+     *                                                           `[]` when the stored one stays
      * @return Record|null the record being written, as locked; null on create, or
      *                     when it no longer exists
      *
@@ -80,6 +92,8 @@ class RelationWriteLocks
         array $requested,
         ?Record $writing,
         ?PrincipalDTO $principal,
+        array $nameableAppUserIds = [],
+        array $sentAcl = [],
     ): ?Record {
         $readable = $app !== null && $this->relationGuard->appliesTo($principal);
         $plan = $collection !== null ? $this->plan($collection, $written, $readable) : ['ruled' => [], 'readable' => []];
@@ -95,11 +109,69 @@ class RelationWriteLocks
             $vanished += $gone;
         }
 
+        if ($readable && $nameableAppUserIds !== []) {
+            [$nameableAppUserIds, $unnamed] = $this->unnamedAppUsers($app, $collection, $principal, $requested, $self, $nameableAppUserIds, $sentAcl);
+            $unreadable += $unnamed;
+        }
+
         if ($vanished !== [] || $unreadable !== []) {
-            $this->relationGuard->refuseAsMissing($requested, $collection, $unreadable, $vanished, $writing !== null);
+            $this->relationGuard->refuseAsMissing($requested, $collection, $unreadable, $vanished, $writing !== null, $nameableAppUserIds);
         }
 
         return $self;
+    }
+
+    /**
+     * R4 on the locked row: the app users the caller may name, and the `app_users` ids of
+     * $requested outside that list, by field.
+     *
+     * On update the list depends on the row being written -- its ACL when the request
+     * keeps it, the ids already stored on it, and whether the caller may read it -- and
+     * the request computed it from the copy it loaded before the transaction. The write
+     * merges onto the locked row, so the list is computed again from that row: an app
+     * user a concurrent update took off the ACL or off the record is no longer nameable,
+     * and is refused exactly like a missing app user (RelationAccessGuard::guardUpdate()
+     * answers the same request that way once the change has committed). On create the
+     * list reads no row (the caller and the ACL sent), so the request's list stands.
+     *
+     * The ids checked are those of $requested, the payload the validator answers for, so
+     * every `app_users` id it sees is either nameable (not looked up) or swapped for an
+     * id that cannot exist: the answer never depends on whether an app user exists.
+     *
+     * @param  array<string, mixed>  $requested
+     * @param  array<int, int>  $nameable
+     * @param  array{acl?: array<string, mixed>|null}  $sentAcl
+     * @return array{0: array<int, int>, 1: array<string, array{target: string, ids: array<int, int>}>}
+     */
+    protected function unnamedAppUsers(App $app, Collection $collection, PrincipalDTO $principal, array $requested, ?Record $self, array $nameable, array $sentAcl): array
+    {
+        $named = $this->relationGuard->appUserRelationIds($requested, $collection);
+
+        if ($named === []) {
+            return [$nameable, []];
+        }
+
+        if ($self !== null) {
+            $nameable = $this->relationGuard->nameableAppUserIds(
+                $app,
+                $collection,
+                $principal,
+                array_key_exists('acl', $sentAcl) ? $sentAcl['acl'] : $self->acl,
+                $self,
+            );
+        }
+
+        $unnamed = [];
+
+        foreach ($named as $name => $ids) {
+            $outside = array_values(array_diff($ids, $nameable));
+
+            if ($outside !== []) {
+                $unnamed[$name] = ['target' => 'app_users', 'ids' => $outside];
+            }
+        }
+
+        return [$nameable, $unnamed];
     }
 
     /**

@@ -81,6 +81,7 @@ function a6Fixture(): array
             ['name' => 'conv_ref', 'type' => 'relation', 'target_collection' => 'conversations', 'mode' => 'one'],
             ['name' => 'conv_refs', 'type' => 'relation', 'target_collection' => 'conversations', 'mode' => 'many'],
             ['name' => 'count', 'type' => 'integer'],
+            ['name' => 'assignee', 'type' => 'relation', 'target_collection' => 'app_users', 'mode' => 'one'],
         ]],
     ]);
 
@@ -492,3 +493,88 @@ test('a stale update cannot write back a reference that a restricted delete has 
     // reference to a record whose delete the rule should have refused.
     expect($order->fresh()->data)->toEqual(['title' => 'renamed', 'customer' => $new->id]);
 });
+
+/*
+|--------------------------------------------------------------------------
+| R4 (A.4) under the re-check: which app users the caller may name
+|--------------------------------------------------------------------------
+|
+| R4 lets an app user name, without an existence check, themselves, the app users the
+| record's ACL grants and the ids already on a record they can read; any other app user is
+| refused exactly like a missing one. A refusal from the locked re-check must ask the
+| validator with that same list, and on update the list must come from the row as locked.
+*/
+
+test('a refusal under the lock does not look up an app user the caller may name', function (string $method): void {
+    $f = a6Fixture();
+    $ghost = (int) AppUser::query()->max('id') + 1000;
+    $url = $method === 'POST' ? a6Url($f['app'], $f['probes']) : a6Url($f['app'], $f['probes'], $f['probe']);
+
+    // Carol assigns an app user her own ACL grants, which R4 accepts unchecked: $ghost
+    // does not exist, Alice does. Only the conversation is refused.
+    $write = fn (int $assignee, int $conversation) => $this->json($method, $url, [
+        'data' => ['conv_ref' => $conversation, 'assignee' => $assignee],
+        'acl' => [
+            'read' => ['app_users' => [$f['carol']->id, $assignee]],
+            'write' => ['app_users' => [$f['carol']->id]],
+        ],
+    ], $f['headers']);
+
+    a6DuringWrite(a6RevokeCarol($f, $f['shared']));
+    $racedGhost = $write($ghost, $f['shared']->id);
+
+    a6DuringWrite(a6RevokeCarol($f, $f['later']));
+    $racedAlice = $write($f['alice']->id, $f['later']->id);
+
+    a6DuringWrite(null);
+    $missing = $write($ghost, $f['missing']);
+
+    $missing->assertStatus(422)
+        ->assertJsonPath('errors', ['data.conv_ref' => ['The conv_ref relation references missing records in conversations.']]);
+
+    // Without the list the re-check's validator looked $ghost up, and added an
+    // `assignee` error that Alice did not get: whether $ghost exists, read off a race.
+    expect($racedGhost->getContent())->toBe($missing->getContent())
+        ->and($racedAlice->getContent())->toBe($missing->getContent())
+        ->and(Record::query()->where('collection_id', $f['probes']->id)->count())->toBe(1)
+        ->and($f['probe']->fresh()->data)->toBe(['label' => 'mine']);
+})->with('a6 writes');
+
+/** What a concurrent ACL change of Carol's probe commits: these readers, Carol writes. */
+function a6ProbeReaders(array $f, array $readers): Closure
+{
+    return fn () => DB::table('records')->where('id', $f['probe']->id)->update([
+        'acl' => json_encode(['read' => ['app_users' => $readers], 'write' => ['app_users' => [$f['carol']->id]]]),
+    ]);
+}
+
+test('an update naming an app user a concurrent change took off the ACL is refused exactly like a missing one', function (string $method): void {
+    $f = a6Fixture();
+    $ghost = (int) AppUser::query()->max('id') + 1000;
+
+    // Alice is a reader of the probe when the request loads it, and is taken off before
+    // the write locks it. The update sends no ACL, so the one it carries is the locked one.
+    a6ProbeReaders($f, [$f['carol']->id, $f['alice']->id])();
+    a6DuringWrite(a6ProbeReaders($f, [$f['carol']->id]));
+    $raced = a6Write($f, $method, ['label' => 'probe', 'assignee' => $f['alice']->id]);
+
+    a6DuringWrite(null);
+    $missing = a6Write($f, $method, ['label' => 'probe', 'assignee' => $ghost]);
+
+    $missing->assertStatus(422)
+        ->assertJsonPath('errors', ['data.assignee' => ['The assignee relation references missing app users.']]);
+    expect($raced->getContent())->toBe($missing->getContent())
+        ->and($f['probe']->fresh()->data)->toBe(['label' => 'mine']);
+})->with(['PUT', 'PATCH']);
+
+test('an update naming an app user the locked row still grants is written', function (string $method): void {
+    $f = a6Fixture();
+
+    // The concurrent change rewrites the ACL and keeps Alice a reader.
+    a6ProbeReaders($f, [$f['carol']->id, $f['alice']->id])();
+    a6DuringWrite(a6ProbeReaders($f, [$f['alice']->id, $f['carol']->id]));
+
+    a6Write($f, $method, ['label' => 'probe', 'assignee' => $f['alice']->id])->assertOk();
+
+    expect($f['probe']->fresh()->data)->toEqual(['label' => 'probe', 'assignee' => $f['alice']->id]);
+})->with(['PUT', 'PATCH']);
