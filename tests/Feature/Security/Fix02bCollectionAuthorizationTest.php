@@ -872,6 +872,22 @@ test('search does not confirm a collection id belonging to another app', functio
 |--------------------------------------------------------------------------
 */
 
+/**
+ * The stored permissions map, keys sorted. MySQL's JSON type normalises key order (shorter
+ * keys first), so `read` comes back before `create` there; the order carries no meaning,
+ * the values and their types do, and toBe() still checks those strictly (true is not '1').
+ */
+function fix02bStoredPermissions(Collection $collection): mixed
+{
+    $permissions = $collection->fresh()->app_user_permissions;
+
+    if (is_array($permissions)) {
+        ksort($permissions);
+    }
+
+    return $permissions;
+}
+
 test('a truthy string permission is stored as a real boolean and actually grants', function (): void {
     $app = App::factory()->create();
     $collection = fix02bCollection($app, null, 'notes');
@@ -882,7 +898,7 @@ test('a truthy string permission is stored as a real boolean and actually grants
         'app_user_permissions' => ['create' => '1', 'read' => 'true'],
     ], ['X-Mozia-App-Key' => $key->rawKey])->assertOk();
 
-    expect($collection->fresh()->app_user_permissions)->toBe(['create' => true, 'read' => true]);
+    expect(fix02bStoredPermissions($collection))->toBe(['create' => true, 'read' => true]);
 
     $this->postJson(fix02bUrl($app, $collection), ['data' => ['title' => 'one']], fix02bSession($app, $user))
         ->assertCreated();
@@ -898,7 +914,7 @@ test('a falsy string permission is stored as false and grants nothing', function
         'app_user_permissions' => ['create' => '0', 'read' => 'false'],
     ], ['X-Mozia-App-Key' => $key->rawKey])->assertOk();
 
-    expect($collection->fresh()->app_user_permissions)->toBe(['create' => false, 'read' => false]);
+    expect(fix02bStoredPermissions($collection))->toBe(['create' => false, 'read' => false]);
 
     $this->postJson(fix02bUrl($app, $collection), ['data' => ['title' => 'one']], fix02bSession($app, $user))
         ->assertNotFound();
