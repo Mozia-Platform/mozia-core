@@ -210,15 +210,28 @@ for policies Core does not enforce itself. What 1.1.2 changed is in
   stale base, for `data` and for the whole ACL). There is no batch API, no multi-record
   transaction, no atomic increment and no unique constraint on `data` fields. One request
   that changes `data` and `acl` of one record is applied atomically.
-- **Relations are not enforced on delete.** Deleting a record never blocks the delete,
-  deletes or clears the records that point to it: their relation ids are left dangling, and
-  `?include=` resolves them to `null`. Up to 1.1.1, `on_delete` (`restrict`, `nullify`,
-  `cascade`) was accepted, stored and offered in the Dashboard without effect. Since 1.1.2
-  any non-null `on_delete`, on any field, is refused with `422`, the Dashboard no longer
-  offers it, and a value stored earlier is kept in the database but not returned. Two places
-  still show stored values: the schema history (`GET …/collections/{id}/migrations`) returns
-  past schemas as recorded, and a schema rollback can restore a schema that holds
-  `on_delete`, which is then stored and hidden on read like any other stored value.
+- **Relations are never cascaded or cleared on delete.** Core has no cascade or nullify
+  engine. Deleting a record never deletes or clears the records that point to it; without
+  a stored delete rule their relation ids are left dangling, and `?include=` resolves them
+  to `null`. Up to 1.1.1, `on_delete` (`restrict`, `nullify`, `cascade`) was accepted and
+  stored without effect, and the Dashboard saved `restrict` on every relation it created.
+  Since 1.1.2:
+  - a new or changed non-null `on_delete` is refused with `422`; a stored value sent back
+    unchanged on the same relation field is accepted, and `null` or no key removes it;
+  - every stored rule, whatever its value, is **enforced as restrict**: deleting a record
+    that a live record references through that field answers
+    `409 RELATION_DELETE_RESTRICTED`, and a collection delete is refused the same way while
+    another collection's live records reference its live records. `nullify` and `cascade`
+    are never performed;
+  - soft-deleted referencing records, and a record's references to itself, do not block;
+  - stored rules are returned by the API and shown read-only in the Dashboard.
+
+  Not covered: relations to `app_users` (no API deletes an app user). Renaming a target
+  collection detaches the rules that name it, as it detaches the relations. A schema
+  rollback can restore a rule from the schema history, which is then enforced. The
+  reference check reads the referencing collection's live records without an index, so
+  deletes of a target slow down as that collection grows. See
+  [UPGRADES.md](UPGRADES.md#relation-delete-rules-on_delete).
 - **The relation readability check runs when the request is authorized, not at commit.**
   An app-user write that was authorized before a concurrent change to the target's ACL or
   collection permissions can still commit after that change has returned, leaving a

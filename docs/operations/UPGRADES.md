@@ -79,14 +79,58 @@ Follow the procedure above; `migrate` reports nothing to run. What changes is be
   remediation has been restored since.
 - **No cache action.** Do not run `php artisan cache:clear` for this upgrade. If you cache
   configuration or routes, run `php artisan config:cache` and `php artisan route:cache`
-  again after deploying, as for any code change: the search route's rate limits and the
-  Dashboard password-route throttles are attached to routes, and a route cache built from
-  1.1.1 does not have them.
+  again after deploying, as for any code change: the rate limits of the search route and
+  the analytics export, and the Dashboard password-route throttles, are attached to
+  routes, and a route cache built from 1.1.1 does not have them.
+- **Review relation delete rules before upgrading** (below). Many apps have them, and
+  deletes that succeeded on 1.1.1 can now answer `409`.
+- **Analytics export needs `analytics.read`.** Members of a custom role without the
+  `analytics.read` permission can no longer export; grant it to the roles that need the
+  export. App-user sessions are refused. The owner and the system roles keep access.
 - **Keys read what they read in 1.1.1.** A non-master key still reads only records with no
   `read` grant, so a backend that reads records created by app users still needs the
   master key ([APP_KEYS.md](../APP_KEYS.md)).
-- **Stored `on_delete` values** stay in the database, are no longer returned, and are
-  dropped the next time the collection's schema is saved. Nothing is rewritten on upgrade.
+
+### Relation delete rules (`on_delete`)
+
+**Most apps are affected.** Up to 1.1.1 a relation field could store `on_delete`
+(`restrict`, `nullify` or `cascade`), nothing enforced it, and the Dashboard saved
+`restrict` on every relation it created. In 1.1.2 **every stored rule is enforced as
+restrict**, whatever its value: deleting a record that a live record still references
+through a ruled field answers `409 RELATION_DELETE_RESTRICTED`, and deleting a collection is
+refused the same way while live records of another collection reference its live records.
+`nullify` and `cascade` are never performed: nothing is cleared or deleted for you. The
+`409` message names no collection, field or record, so find the rule in your schemas. The
+upgrade itself rewrites nothing.
+
+1. **Find the rules.** `GET /api/apps/{app}/collections` (or `…/collections/{id}`) returns
+   each relation field with its stored `on_delete`. The Dashboard collection page lists
+   them under "Legacy delete rules".
+2. **Decide per rule** with the app's owner whether deleting a referenced record should be
+   refused. Clients that delete a parent before its children now get `409` until they
+   change the order, clear the references, or the rule is removed.
+3. **To keep a rule,** do nothing. A schema read back from the API and saved unchanged
+   keeps it. While the rule is present you cannot change its value, point the field at
+   another collection, rename the field or change its type (`422`); remove the rule first.
+   New rules cannot be added.
+4. **To remove a rule,** save the collection schema with that field's `on_delete` set to
+   `null` or left out (`PUT /api/apps/{app}/collections/{id}`), or choose **Remove rule** in
+   the Dashboard schema editor and save. Removing a rule removes the protection: later
+   deletes leave the referencing ids in place, as for every relation without a rule.
+5. **To delete one protected record,** update or delete the live records that reference it
+   first, or remove the rule.
+
+Soft-deleted referencing records and a record's references to itself do not block a
+delete. Relations to `app_users` are not enforced. Renaming the target collection detaches
+the rules that name it; a schema rollback (`…/migrations/rollback`) can restore a rule from
+history, and it is then enforced.
+
+**Performance.** A delete of a record that a rule targets locks that record and checks the
+referencing collection's live records; the check cannot use an index, so deleting an
+unreferenced target reads the whole referencing collection. A collection delete locks
+every live record of the collection before it checks the referencing collections. A write that sets a ruled field locks the target
+records it names until it commits. On large referencing collections, remove the rules you
+do not need.
 
 ## Upgrading to 1.1.1
 
