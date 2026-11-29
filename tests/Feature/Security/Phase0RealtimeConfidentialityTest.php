@@ -446,8 +446,10 @@ it('reuses credential revalidation within one secure fanout job', function (): v
 
     handleRealtimeSecurityJob($app, $collection, $record);
 
+    // The table name as each grammar quotes it: "app_keys" on PostgreSQL, `app_keys` on
+    // MySQL and MariaDB (the double-quoted match found nothing there: 0 for 1).
     $credentialQueries = collect(DB::getQueryLog())
-        ->filter(fn (array $query): bool => str_contains($query['query'], '"app_keys"'));
+        ->filter(fn (array $query): bool => preg_match('/(["`])app_keys\1/', $query['query']) === 1);
 
     expect(capturedRealtimeEvents())->toHaveCount(50)
         ->and($credentialQueries)->toHaveCount(1);
