@@ -20,8 +20,9 @@ use Tests\TestCase;
  * the escaped-storage path is really exercised (QA2-CI-1). Raw UTF-8 storage (another
  * client, or a future JSON_UNESCAPED_UNICODE write) is covered by separate cases.
  *
- * Ruling Q1: if this fails on an engine together with PRB-15, M3 is escalated. The D1
- * rules UCA might bend (canonical equivalence, width, ignorables) are a separate test.
+ * Ruling Q1: if this fails on an engine together with PRB-15, M3 is escalated. Canonical
+ * equivalence, width and default-ignorables are engine-dependent on the MySQL family
+ * (contract 4.4 items 2, 3, 7): a separate test records them without asserting the match.
  */
 uses(TestCase::class)->group('probes');
 
@@ -182,31 +183,38 @@ it('PRB-14 M1 matches top-level key names (LIKE under the as_ci collation), esca
         ->and(array_filter($observed, fn ($row) => $row['matched'] !== $row['expected']))->toBe([]);
 })->with(ProbeTargets::MYSQL_FAMILY)->group('PRB-14');
 
-it('PRB-14 M1 against the D1 rules UCA may bend', function (string $engine): void {
+/*
+ * Contract 4.4 items 2, 3 and 7 make no-normalisation, width-sensitivity and literal
+ * default-ignorables PostgreSQL guarantees; on the MySQL family they are engine-dependent,
+ * like the item-5 exclusions (QA2-CI-8). Every case here is therefore recorded, not asserted
+ * for its match result: the observed result goes to the report. What is asserted is what the
+ * contract asks of engine-dependent cases on every engine -- the query runs without error --
+ * and that the storage is Core-written (escaped).
+ */
+it('PRB-14 M1 on the engine-dependent D1 cases: recorded, runs without error', function (string $engine): void {
     $combining = mb_chr(0x0301, 'UTF-8');
     $softHyphen = mb_chr(0x00AD, 'UTF-8');
     $zwj = mb_chr(0x200D, 'UTF-8');
 
+    // The "expected" column is the PostgreSQL behaviour, kept for comparison in the report.
     $cases = [
-        // D1 rule 2: no normalisation.
+        // Contract 4.4 item 2: no normalisation (pg only).
         'precomposed_vs_decomposed' => [['f' => 'café'], 'cafe'.$combining, false, 'core'],
         'decomposed_vs_precomposed' => [['f' => 'cafe'.$combining], 'café', false, 'core'],
-        // D1 rule 3: width-sensitive.
+        // Item 3: width-sensitive (pg only).
         'fullwidth_vs_ascii' => [['f' => 'ＡＢＣ'], 'abc', false, 'core'],
-        // D1 rule 3: default-ignorable code points are literal.
+        // Item 7: default-ignorable code points are literal (pg only).
         'soft_hyphen' => [['f' => 'ab'.$softHyphen.'cd'], 'abcd', false, 'core'],
         'zero_width_joiner' => [['f' => 'ab'.$zwj.'cd'], 'abcd', false, 'core'],
-        // D1 rule 5 exclusions: recorded only (engine-dependent by definition).
+        // Item 5 exclusions: engine-dependent by definition.
         'sharp_s_vs_ss' => [['f' => 'straße'], 'strasse', false, 'core'],
         'dotless_i' => [['f' => 'ılık'], 'ilik', false, 'core'],
     ];
 
     $observed = prb14Run($engine, $cases);
 
-    ProbeReport::observe('PRB-14', $engine, 'd1_rules', $observed);
-
-    $asserted = array_diff_key($observed, ['sharp_s_vs_ss' => true, 'dotless_i' => true]);
+    ProbeReport::observe('PRB-14', $engine, 'd1_engine_dependent', $observed);
 
     expect(prb14EscapeDefects($engine, $observed, $cases))->toBe([])
-        ->and(array_filter($asserted, fn ($row) => $row['matched'] !== $row['expected']))->toBe([]);
+        ->and(array_keys(array_filter($observed, fn ($row) => ! is_bool($row['matched']))))->toBe([], 'these queries must run without error');
 })->with(ProbeTargets::MYSQL_FAMILY)->group('PRB-14');
