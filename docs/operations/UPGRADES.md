@@ -251,7 +251,9 @@ collection list.
    FROM records r
    JOIN acl_audit_backup_111 b ON b.id = r.id AND b.collection_id = r.collection_id;
    ```
-3. **Apply**, in one transaction:
+3. **Apply**, in one transaction: run `BEGIN;`, then the statement below, check that the
+   number of rows it reports updated matches the dry run, then `COMMIT;` (or `ROLLBACK;` if
+   it does not):
    ```sql
    UPDATE records r
    SET acl = jsonb_set(CASE WHEN jsonb_typeof(r.acl) = 'object' THEN r.acl ELSE '{}'::jsonb END,
@@ -282,7 +284,8 @@ collection list.
    FROM acl_audit_backup_111 b
    WHERE b.id = r.id AND b.collection_id = r.collection_id;
    ```
-   Keep `acl_audit_backup_111` until the owner signs off, then drop it.
+   Keep `acl_audit_backup_111` until the owner has verified the result and signed off, then
+   drop it with `DROP TABLE acl_audit_backup_111;`.
 
 Rolling back to 1.1.0 needs no database step: no schema changed. Let the realtime queue
 drain first, since its jobs were queued by 1.1.1 code. Rate-limit buckets and realtime
