@@ -189,8 +189,12 @@ RE;
             return true;
         }
 
-        // A whole-line comment: "--" then a space, a control character, or the end (as MySQL).
-        if (preg_match('/^--(?:[\x00-\x20\x7F]|$)/', $line) === 1) {
+        // A whole-line comment only where the server and the mysql client agree it is one:
+        // "--" then a space, tab, vertical tab, form feed or the end (QA2-DB12-14). After any
+        // other control character the server sees a comment but the client's line splitter
+        // does not, and would run client commands in it (\u, \!); such a line falls through
+        // to the lexer, which refuses it.
+        if (preg_match('/^--(?:[ \t\x0B\x0C]|$)/', $line) === 1) {
             if (preg_match('/^-- Dumping data for table `((?:[^`]|``)+)`/', $line, $m) === 1) {
                 $dataTables[] = str_replace('``', '`', $m[1]);
             } elseif (str_starts_with($line, '-- WHERE:')) {

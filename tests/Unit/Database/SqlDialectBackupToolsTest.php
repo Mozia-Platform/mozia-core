@@ -82,16 +82,17 @@ function btBinaries(array $tools, string $version): string
 }
 
 /**
- * Stub client binaries, each printing its own --version line.
+ * Stub client binaries, each printing its own --version line, and for --help a list of the
+ * restore-safety options (all of them unless $help says otherwise).
  *
  * @param  array<string, string>  $versions  tool => version line
  */
-function btBinaryVersions(array $versions): string
+function btBinaryVersions(array $versions, string $help = '  --binary-mode  --system-command  --sandbox'): string
 {
     $dir = btDir();
 
     foreach ($versions as $tool => $version) {
-        file_put_contents("{$dir}/{$tool}", "#!/bin/sh\necho '{$version}'\n");
+        file_put_contents("{$dir}/{$tool}", "#!/bin/sh\nif [ \"\$1\" = --help ]; then echo '{$help}'; else echo '{$version}'; fi\n");
         chmod("{$dir}/{$tool}", 0755);
     }
 
@@ -154,7 +155,9 @@ test('the MySQL-family dump and restore commands', function (): void {
         ->and($mariadb->dumpCommand('/usr/bin/mariadb-dump', '/tmp/opts', '/b/database.dump'))
         ->toBe(['/usr/bin/mariadb-dump', '--defaults-extra-file=/tmp/opts', ...$common, '--result-file=/b/database.dump', 'mozia_prod'])
         ->and($mariadb->restoreCommand('/usr/bin/mariadb', '/tmp/opts'))
-        ->toBe(['/usr/bin/mariadb', '--defaults-extra-file=/tmp/opts', '--default-character-set=utf8mb4', "--init-command=SET NAMES utf8mb4, SESSION sql_mode='ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'", 'mozia_prod'])
+        ->toBe(['/usr/bin/mariadb', '--defaults-extra-file=/tmp/opts', '--binary-mode', '--sandbox', '--default-character-set=utf8mb4', "--init-command=SET NAMES utf8mb4, SESSION sql_mode='ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'", 'mozia_prod'])
+        ->and($mysql->restoreCommand('/opt/mysql/bin/mysql', '/tmp/opts'))
+        ->toBe(['/opt/mysql/bin/mysql', '--defaults-extra-file=/tmp/opts', '--binary-mode', '--system-command=OFF', '--default-character-set=utf8mb4', '--init-command='.MySqlDumpTool::RESTORE_INIT_COMMAND, 'mozia_prod'])
         ->and($mysql->supportsOnline())->toBeFalse()
         ->and($mysql->restoresAtomically())->toBeFalse();
 });
@@ -623,7 +626,7 @@ test('an executable comment body or a line with a quote, #, backslash, -- or nes
     'a -- comment at the end of a line' => ['LOCK TABLES `apps` WRITE;--'],
 ]);
 
-test('"--" followed by any control character is a comment, as MySQL reads it', function (): void {
+test('"--" is a whole-line comment only where the server and the client agree', function (): void {
     $dir = btDir();
 
     // Mid-line: refused, whichever control character follows.
@@ -633,11 +636,59 @@ test('"--" followed by any control character is a comment, as MySQL reads it', f
         expect(MySqlDumpInspection::of(btLines($dir, $line."\n"))->unexpected)->toBe(mb_strimwidth(trim($line), 0, 80, '...'));
     }
 
-    // At the start of a line: a whole-line comment, which runs nothing.
-    expect(MySqlDumpInspection::of(btLines($dir, "--\x01 not a statement\n--\x7F\n"))->unexpected)->toBeNull();
+    // At the start of a line: a comment only after a space, tab, vertical tab, form feed or
+    // nothing, which the mysql client also reads as a comment.
+    expect(MySqlDumpInspection::of(btLines($dir, "-- a comment\n--\ta comment\n--\x0Ba comment\n--\x0Ca comment\n--\n"))->unexpected)->toBeNull();
 
     // A minus sign before a digit is not a comment.
     expect(MySqlDumpInspection::of(btLines($dir, "INSERT INTO `apps` VALUES (--1,'a');\n"))->unexpected)->toBeNull();
+});
+
+test('"--" then another control character at the start of a line refuses the dump (QA2-DB12-14)', function (string $line): void {
+    // The server reads a comment, but the mysql client's line splitter does not, and would
+    // run the client command in it: \u switches the database, \! runs a shell command.
+    expect(MySqlDumpInspection::of(btLines(btDir(), $line."\n"))->unexpected)->toBe(mb_strimwidth(trim($line), 0, 80, '...'));
+})->with([
+    'a \u (use) after \x01' => ["--\x01 \\u production"],
+    'a \! (system) after \x01' => ["--\x01 \\! touch /tmp/owned"],
+    '\x01 alone' => ["--\x01 not a statement"],
+    '\x7F alone' => ["--\x7F"],
+    '\x1F' => ["--\x1F \\u production"],
+]);
+
+test('the restore client must have every safety option; none is dropped', function (): void {
+    $mysql = fn () => new class(btConnection('mysql')) extends MySqlDumpTool
+    {
+        public function serverVersion(): string
+        {
+            return '8.4.3';
+        }
+    };
+    $mariadb = fn () => new class(btConnection('mariadb')) extends MariaDbDumpTool
+    {
+        public function serverVersion(): string
+        {
+            return '11.4.4-MariaDB';
+        }
+    };
+    $oracle = ['mysqldump' => 'mysqldump  Ver 8.4.2 for Linux (MySQL Community Server - GPL)', 'mysql' => 'mysql  Ver 8.4.2 for Linux (MySQL Community Server - GPL)'];
+    $maria = ['mariadb-dump' => 'mariadb-dump from 11.4.1-MariaDB, client 10.19 for Linux', 'mariadb' => 'mariadb from 11.4.1-MariaDB, client 15.2 for Linux'];
+
+    // A MySQL client before 8.4.3 has no --system-command.
+    config(['mozia.backup.mysql_bin_dir' => btBinaryVersions($oracle, '  --binary-mode  --batch')]);
+    expect(fn () => $mysql()->ensureUsable())->toThrow(BackupToolUnavailable::class, 'has no --system-command option');
+
+    // A MariaDB client before 10.11.8 / 11.4.2 has no --sandbox.
+    config(['mozia.backup.mariadb_bin_dir' => btBinaryVersions($maria, '  --binary-mode  --batch')]);
+    expect(fn () => $mariadb()->ensureUsable())->toThrow(BackupToolUnavailable::class, 'has no --sandbox option');
+
+    // Neither --binary-mode.
+    config(['mozia.backup.mariadb_bin_dir' => btBinaryVersions($maria, '  --sandbox')]);
+    expect(fn () => $mariadb()->ensureUsable())->toThrow(BackupToolUnavailable::class, 'has no --binary-mode option');
+
+    // A similar name is not the option.
+    config(['mozia.backup.mysql_bin_dir' => btBinaryVersions($oracle, '  --binary-mode  --skip-system-command-x')]);
+    expect(fn () => $mysql()->ensureUsable())->toThrow(BackupToolUnavailable::class, 'has no --system-command option');
 });
 
 /*
@@ -652,4 +703,11 @@ test('the G15 sidecar restore starts the client exactly as mozia:restore does', 
         ->and($m[1][0])->toBe(MySqlDumpTool::RESTORE_INIT_COMMAND)
         ->and($m[1][0])->toContain("sql_mode='".MySqlDumpTool::RESTORE_SQL_MODE."'")
         ->and($script)->toContain('--default-character-set=utf8mb4');
+
+    // And with the client's own commands turned off (QA2-DB12-14).
+    expect(preg_match('/sidecar mysql --defaults-extra-file=\S+ ([^\n]*)/', $script, $line))->toBe(1);
+
+    foreach (MySqlDumpTool::RESTORE_SAFETY as $option) {
+        expect($line[1])->toContain($option);
+    }
 });
