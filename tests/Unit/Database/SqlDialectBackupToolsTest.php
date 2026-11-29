@@ -598,7 +598,8 @@ test('a SET that changes how strings lex smuggles nothing past the inspection', 
 test('any other SET refuses the dump', function (string $set): void {
     $inspection = MySqlDumpInspection::of(btLines(btDir(), $set."\n"));
 
-    expect($inspection->unexpected)->toBe($set);
+    // The refusal quotes the line cut to 80 characters.
+    expect($inspection->unexpected)->toBe(mb_strimwidth($set, 0, 80, '...'));
 })->with([
     'SQL_MODE NO_BACKSLASH_ESCAPES' => ["/*!40101 SET SQL_MODE='NO_BACKSLASH_ESCAPES' */;"],
     'SQL_MODE saved, then another mode' => ["/*!40101 SET @OLD_SQL_MODE=@@SQL_MODE, SQL_MODE='ANSI_QUOTES' */;"],
