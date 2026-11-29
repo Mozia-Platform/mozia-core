@@ -1,6 +1,7 @@
 <?php
 
 use Tests\Compatibility\ProbeReport;
+use Tests\Compatibility\ProbeSql;
 use Tests\Compatibility\ProbeTargets;
 use Tests\TestCase;
 
@@ -28,8 +29,8 @@ it('PRB-23 CAST(? AS DECIMAL(65,30)) compares exactly where a string operand doe
         '0.2', '{"n": 5}',
     ]);
 
-    $numeric = "CASE WHEN JSON_TYPE(JSON_EXTRACT(data, '$.\"n\"')) IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL') "
-        ."THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(data, '$.\"n\"')) AS DECIMAL(65,30)) END";
+    // DB-4c's numericValue() (ProbeSql copy, a08f9dd).
+    $numeric = ProbeSql::numericValue('n');
 
     $ids = fn (string $where, string $operand) => array_map('intval', array_column(
         $db->select("SELECT id FROM probe_prb23 WHERE {$where} ORDER BY id", [$operand]), 'id'
@@ -83,7 +84,8 @@ it('PRB-23 CAST(? AS DECIMAL(65,30)) reads the exponent forms PHP floats bind as
     }
 
     $json = "json_extract(data, '$.\"n\"')";
-    $numeric = "(CASE WHEN JSON_TYPE({$json}) IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL') THEN CAST(JSON_UNQUOTE({$json}) AS DECIMAL(65,30)) END)";
+    // DB-4c's numericValue() (ProbeSql copy, a08f9dd).
+    $numeric = ProbeSql::numericValue('n');
 
     $matches = [];
     foreach ($floats as $id => $value) {

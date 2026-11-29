@@ -1,6 +1,7 @@
 <?php
 
 use Tests\Compatibility\ProbeReport;
+use Tests\Compatibility\ProbeSql;
 use Tests\Compatibility\ProbeTargets;
 use Tests\TestCase;
 
@@ -232,27 +233,28 @@ function prb12RunCorpus(Illuminate\Database\Connection $db, string $operator, st
 }
 
 /*
- * DB-5 (26a3cf1) renders one pattern for MySQL ICU and MariaDB PCRE2 and binds it to
- * `<stringValue> REGEXP ?` on both: a `(?-imsx)` prefix pins case sensitivity against a
- * _ci collation and MULTILINE/DOTALL/EXTENDED against MariaDB's default_regex_flags, `.`
- * is `(?s:.)` and `$` is `\z`. pg binds the ARE rendering to `~`. The MySQL-family corpus
- * runs twice: on the stringValue as it is, and with the operand forced to a _ci collation,
- * which only the prefix keeps case-sensitive. The _ci run without the prefix is recorded,
- * to show what the prefix is for.
+ * DB-5 renders one pattern for MySQL ICU and MariaDB PCRE2: a `(?-imsx)` prefix (case
+ * sensitivity, and MULTILINE/DOTALL/EXTENDED against MariaDB's default_regex_flags), `.` as
+ * `(?s:.)`, `$` as `\z`. DB-5b (C1, contract 4.12 form T) binds it through
+ * MySqlFamilyRegexSql::matches() on DB-4c's stringValue(): `CONVERT(<subject> USING utf8mb4)
+ * COLLATE utf8mb4_bin REGEXP ?` -- both ProbeSql copies at a08f9dd; this run is asserted.
+ * pg binds the ARE rendering to `~`. Two runs with the operand forced to a _ci collation
+ * (with and without the prefix) are recorded only: the code's subject always carries an
+ * explicit utf8mb4_bin.
  */
 it('PRB-12 portable patterns match the same subjects on every engine as in PHP', function (string $engine): void {
     $db = ProbeTargets::connect($engine);
-    ProbeTargets::table($db, $engine, 'probe_prb12', 'id INT PRIMARY KEY, doc '.ProbeTargets::jsonType($engine));
+    ProbeTargets::table($db, $engine, 'probe_prb12', 'id INT PRIMARY KEY, data '.ProbeTargets::jsonType($engine));
 
     $subjects = array_values(array_unique(prb12Subjects()));
     foreach ($subjects as $i => $subject) {
         // json_encode with Core's default flags: MariaDB then stores \u escapes verbatim.
-        $db->insert('INSERT INTO probe_prb12 (id, doc) VALUES (?, ?)', [$i + 1, json_encode(['s' => $subject])]);
+        $db->insert('INSERT INTO probe_prb12 (id, data) VALUES (?, ?)', [$i + 1, json_encode(['s' => $subject])]);
     }
 
     $expr = ProbeTargets::isPg($engine)
-        ? "(CASE WHEN jsonb_typeof(doc->'s') = 'string' THEN doc->>'s' END)"
-        : "(CASE WHEN JSON_TYPE(JSON_EXTRACT(doc, '$.\"s\"')) = 'STRING' THEN JSON_UNQUOTE(JSON_EXTRACT(doc, '$.\"s\"')) END)";
+        ? "(CASE WHEN jsonb_typeof(data->'s') = 'string' THEN data->>'s' END)"
+        : ProbeSql::stringValue('s');
 
     $readBack = [];
     foreach ($db->select("SELECT id, {$expr} AS s FROM probe_prb12 ORDER BY id") as $row) {
@@ -266,11 +268,11 @@ it('PRB-12 portable patterns match the same subjects on every engine as in PHP',
     } else {
         $ci = ProbeTargets::isMySql($engine) ? 'utf8mb4_0900_ai_ci' : 'utf8mb4_general_ci';
         $runs = [
-            'db5' => prb12RunCorpus($db, "{$expr} REGEXP ?", 'icu', '(?-imsx)', $readBack, $subjects),
+            'db5' => prb12RunCorpus($db, ProbeSql::regexMatches($expr), 'icu', '(?-imsx)', $readBack, $subjects),
             'db5_ci_operand' => prb12RunCorpus($db, "({$expr} COLLATE {$ci}) REGEXP ?", 'icu', '(?-imsx)', $readBack, $subjects),
             'ci_operand_without_prefix' => prb12RunCorpus($db, "({$expr} COLLATE {$ci}) REGEXP ?", 'icu', '', $readBack, $subjects),
         ];
-        $asserted = ['db5', 'db5_ci_operand'];
+        $asserted = ['db5'];
     }
 
     ProbeReport::observe('PRB-12', $engine, 'corpus_size', ['patterns' => count(prb12Corpus()), 'subjects' => count($subjects)]);

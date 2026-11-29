@@ -152,13 +152,16 @@ it('PRB-13 SLEEP() inside a query fails with the timeout code', function (string
 })->with(ProbeTargets::MYSQL_FAMILY)->group('PRB-13');
 
 /*
- * MariaDB reports every PCRE2 problem as 1139 (ER_REGEXP_ERROR). DB-5's classifier calls a
- * 1139 a timeout when its message mentions a limit (/limit|recursion|stack|depth|heap/i)
- * and an invalid pattern otherwise. This pins both halves: a runaway portable pattern
- * raises 1139 -- an error, not a warning that silently reads as "no match" -- with a
- * limit message, and a malformed pattern raises 1139 without one. Warnings are recorded.
+ * MariaDB reports every PCRE2 problem as 1139 (ER_REGEXP_ERROR). Probe run 173 (C2) found
+ * that a runaway pattern is NOT an error: the match limit gives Warning 1139 "Regex error
+ * 'match limit exceeded'" and the row reads as no match. That is now asserted as the
+ * engine fact DB-5b relies on (contract 4.2, section 8 C2): MySqlFamilyRegexSql::
+ * raiseSuppressedFailure() reads the warnings after every $regex statement and answers 422.
+ * Every runaway case must therefore come back as 0 with a 1139 limit warning -- never a
+ * silent 0 without one -- and a malformed pattern must still be the error 1139 without a
+ * limit message.
  */
-it('PRB-13 MariaDB PCRE2 errors: a limit message for a runaway pattern, none for a malformed one', function (string $engine): void {
+it('PRB-13 MariaDB PCRE2: a runaway pattern warns 1139 with a limit message; a malformed one errors without', function (string $engine): void {
     $db = ProbeTargets::connect($engine);
     $limitMessage = '/limit|recursion|stack|depth|heap/i';
 
@@ -178,12 +181,18 @@ it('PRB-13 MariaDB PCRE2 errors: a limit message for a runaway pattern, none for
 
     // The classifier reads the driver's message (errorInfo[2]) when it has one.
     $text = fn (array $r) => (string) ($r['driver_message'] ?? $r['message'] ?? '');
-    $limitErrors = array_filter($runaway, fn ($r) => ($r['error'] ?? null) === 1139 && preg_match($limitMessage, $text($r)) === 1);
+    $limitWarning = fn (array $r) => array_filter(
+        $r['warnings'],
+        fn (array $w) => (int) ($w['Code'] ?? 0) === 1139 && preg_match($limitMessage, (string) ($w['Message'] ?? '')) === 1,
+    ) !== [];
+
+    // Each runaway case must be the C2 shape: result 0 and a 1139 limit warning.
+    $notC2 = array_keys(array_filter($runaway, fn (array $r) => ! (array_key_exists('ok', $r) && $r['ok'] === 0 && $limitWarning($r))));
 
     ProbeReport::observe('PRB-13', $engine, 'pcre2_runaway', $runaway);
     ProbeReport::observe('PRB-13', $engine, 'pcre2_malformed', $malformed);
 
-    expect($limitErrors)->not->toBe([], 'no runaway pattern raised 1139 with a limit message')
+    expect($notC2)->toBe([], 'a runaway pattern did not answer 0 with Warning 1139 (limit), which DB-5b reads')
         ->and($malformed['error'] ?? null)->toBe(1139)
         ->and(preg_match($limitMessage, $text($malformed)))->toBe(0);
 })->with(['mariadb1011', 'mariadb114'])->group('PRB-13');

@@ -31,7 +31,8 @@ it('PRB-19 JSON_SET over a CASE stores a JSON object', function (string $engine)
         '{"read": {"users": [5]}}',
     ]);
 
-    $documentCase = "CASE WHEN JSON_TYPE(acl) = 'OBJECT' THEN acl ELSE JSON_OBJECT() END";
+    // DB-14b's D10 fence (docs/operations/UPGRADES.md, a08f9dd): form B on the type name.
+    $documentCase = "CASE WHEN CAST(JSON_TYPE(acl) AS BINARY) = 'OBJECT' THEN acl ELSE JSON_OBJECT() END";
     $readObject = "JSON_OBJECT('public', JSON_EXTRACT('true', '$'), 'app_users', JSON_ARRAY(5, 7))";
 
     $updates = [

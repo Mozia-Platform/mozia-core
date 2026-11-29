@@ -52,7 +52,11 @@ it('PRB-25 doubles written by json_encode decode to the same PHP float', functio
         'max_safe_plus' => 9007199254740993.0,
     ];
 
-    $stored = prb25RoundTrip($engine, array_map(fn (float $v) => json_encode(['v' => $v]), $doubles));
+    // JSON_PRESERVE_ZERO_FRACTION: without it json_encode writes 100.0 as 100 and -0.0 as -0,
+    // an integer before any engine sees it (run 173). What the default flags write -- what
+    // Core writes unless it sets the flag -- is recorded next to it for DB-21 (G5).
+    $stored = prb25RoundTrip($engine, array_map(fn (float $v) => json_encode(['v' => $v], JSON_PRESERVE_ZERO_FRACTION), $doubles));
+    ProbeReport::observe('PRB-25', $engine, 'default_flags_write', array_map(fn (float $v) => json_encode(['v' => $v]), $doubles));
 
     $observed = [];
     $wrong = [];
@@ -60,7 +64,7 @@ it('PRB-25 doubles written by json_encode decode to the same PHP float', functio
     foreach ($doubles as $label => $written) {
         $read = json_decode($stored[$label], true)['v'] ?? null;
         $observed[$label] = [
-            'written' => json_encode(['v' => $written]),
+            'written' => json_encode(['v' => $written], JSON_PRESERVE_ZERO_FRACTION),
             'stored' => $stored[$label],
             'read_type' => get_debug_type($read),
             'read' => is_float($read) ? var_export($read, true) : $read,

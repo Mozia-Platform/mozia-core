@@ -201,7 +201,8 @@ it('PRB-26 a row-lock waiter shows in INNODB_TRX as LOCK WAIT (needs PROCESS)', 
     ];
     ProbeReport::observe('PRB-26', $engine, 'row_lock', $observed);
 
-    expect(implode(' ', $grants))->toContain('PROCESS', 'the CI job must grant PROCESS to the test user')
+    // toContain() takes needles only (a message would be read as a second needle; run 173).
+    expect(str_contains(implode(' ', $grants), 'GRANT PROCESS ON *.*'))->toBe(true, 'the CI job must grant PROCESS to the test user')
         ->and($byId)->toBe(['ok' => 1])
         ->and($byQuery)->toBe(['ok' => 1])
         ->and((int) ($output[2][0][0] ?? 0))->toBe(1, 'the child gets the row once the holder rolls back');
