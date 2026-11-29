@@ -3,23 +3,36 @@
 namespace App\Support\Database\Dialect\Postgres;
 
 use App\Support\Database\Dialect\Contracts\LockingSql;
-use App\Support\Database\Dialect\Contracts\Pending;
-use App\Support\Database\Dialect\DialectFeatureNotImplemented;
+use Illuminate\Database\Connection;
 use Illuminate\Database\Eloquent\Builder;
 
 /**
- * Pending: the PostgreSQL SQL still lives in its feature class and moves here, unchanged
- * except where an approved D-decision says otherwise, in DB-8.
+ * Locks on PostgreSQL, moved from their feature classes unchanged (DB-8): the collection
+ * delete's count (LegacyRelationDeleteRules) and the administrator bootstrap's advisory
+ * lock (BootstrapAdmin).
  */
-class PostgresLockingSql implements LockingSql, Pending
+class PostgresLockingSql implements LockingSql
 {
+    /**
+     * One statement: `SELECT count(*) FROM (SELECT id ... ORDER BY id FOR UPDATE) AS locked`.
+     */
     public function lockForUpdateCount(Builder $query): int
     {
-        throw $this->pending();
+        $lock = (clone $query)
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->select('id');
+
+        return $lock->getConnection()->query()->fromSub($lock, 'locked')->count();
     }
 
-    protected function pending(): DialectFeatureNotImplemented
+    public function tryApplicationLock(Connection $connection, int $key, string $name): bool
     {
-        return DialectFeatureNotImplemented::for('LockingSql', 'DB-8');
+        return (bool) $connection->selectOne('SELECT pg_try_advisory_lock(?) AS locked', [$key])->locked;
+    }
+
+    public function releaseApplicationLock(Connection $connection, int $key, string $name): void
+    {
+        $connection->selectOne('SELECT pg_advisory_unlock(?)', [$key]);
     }
 }

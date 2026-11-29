@@ -1,8 +1,11 @@
 <?php
 
 use App\Models\User;
+use App\Support\Database\Dialect\DialectResolver;
+use App\Support\Database\PartitionManager;
 use App\Support\Database\SchemaIndexManager;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Modules\Apps\app\Models\App;
 use Modules\Apps\app\Models\AppUser;
 use Modules\Collections\app\Models\Collection;
@@ -78,11 +81,48 @@ function rriMigration(): object
     return require base_path(RRI_MIGRATION);
 }
 
+/** The SQLSTATE a foreign-key violation reports: 23503 on PostgreSQL, 23000 on MySQL and MariaDB. */
+function rriKeyViolation(): string
+{
+    return DB::getDriverName() === 'pgsql' ? '23503' : '23000';
+}
+
+function rriNotPostgres(): bool
+{
+    return DB::getDriverName() !== 'pgsql';
+}
+
+/**
+ * The statements the REL-07A migration runs, up then down. None on MySQL and MariaDB: they
+ * never lost their keys, and their composite key is 2026_12_01_000001's (DB-10).
+ *
+ * @return array<int, string>
+ */
+function rriMigrationStatementsElsewhere(): array
+{
+    $statements = [];
+    DB::listen(function ($query) use (&$statements): void {
+        $statements[] = $query->sql;
+    });
+
+    rriMigration()->up();
+    rriMigration()->down();
+
+    return $statements;
+}
+
 beforeEach(function (): void {
-    if (DB::getDriverName() !== 'pgsql') {
-        test()->markTestSkipped('records is partitioned, and lost its keys, on PostgreSQL only');
+    if (! app(DialectResolver::class)->for()->engine()->isSupported()) {
+        test()->markTestSkipped('not a supported database engine');
     }
 });
+
+/*
+| Engine-neutral where the behaviour is (Core 1.2.0, DB-8): the keys, their enforcement
+| and collection deletes hold on every supported engine. The composite collection key
+| comes from REL-07A on PostgreSQL and from 2026_12_01_000001 (DB-10) on MySQL and
+| MariaDB. Partitions, the REL-07A migration and pg_indexes are PostgreSQL's alone.
+*/
 
 // --- presence ---------------------------------------------------------------------------
 
@@ -93,7 +133,11 @@ it('declares the foreign keys records had before partitioning', function (): voi
 });
 
 it('ties a record to a collection of the SAME app', function (): void {
-    $keys = collect(rriForeignKeys())->firstWhere('foreign_table', 'collections');
+    // MySQL and MariaDB also keep the original single-column key; the composite one is
+    // the one that ties the app.
+    $keys = collect(rriForeignKeys())->first(
+        fn (array $fk): bool => $fk['foreign_table'] === 'collections' && $fk['columns'] === ['collection_id', 'app_id'],
+    );
 
     expect($keys)->not->toBeNull()
         ->and($keys['columns'])->toBe(['collection_id', 'app_id'])
@@ -107,13 +151,13 @@ it('rejects a record whose app does not exist', function (): void {
     [, $app] = rriApp();
     $collection = Collection::factory()->create(['app_id' => $app->id]);
 
-    expect(rriViolation(fn () => rriInsert(987654321, $collection->id)))->toBe('23503');
+    expect(rriViolation(fn () => rriInsert(987654321, $collection->id)))->toBe(rriKeyViolation());
 });
 
 it('rejects a record whose collection does not exist', function (): void {
     [, $app] = rriApp();
 
-    expect(rriViolation(fn () => rriInsert($app->id, 987654321)))->toBe('23503');
+    expect(rriViolation(fn () => rriInsert($app->id, 987654321)))->toBe(rriKeyViolation());
 });
 
 it('rejects a record that names another app\'s collection', function (): void {
@@ -121,7 +165,7 @@ it('rejects a record that names another app\'s collection', function (): void {
     [, $theirs] = rriApp();
     $foreign = Collection::factory()->create(['app_id' => $theirs->id]);
 
-    expect(rriViolation(fn () => rriInsert($mine->id, $foreign->id)))->toBe('23503')
+    expect(rriViolation(fn () => rriInsert($mine->id, $foreign->id)))->toBe(rriKeyViolation())
         ->and(DB::table('records')->where('collection_id', $foreign->id)->count())->toBe(0);
 });
 
@@ -133,14 +177,14 @@ it('rejects moving a record into another app\'s collection', function (): void {
     $record = Record::factory()->create(['app_id' => $mine->id, 'collection_id' => $collection->id, 'data' => ['n' => 1]]);
 
     expect(rriViolation(fn () => DB::table('records')->where('id', $record->id)->update(['app_id' => $theirs->id])))
-        ->toBe('23503');
+        ->toBe(rriKeyViolation());
 });
 
 it('rejects a record whose created_by app user does not exist, and accepts a null one', function (): void {
     [, $app] = rriApp();
     $collection = Collection::factory()->create(['app_id' => $app->id]);
 
-    expect(rriViolation(fn () => rriInsert($app->id, $collection->id, 987654321)))->toBe('23503');
+    expect(rriViolation(fn () => rriInsert($app->id, $collection->id, 987654321)))->toBe(rriKeyViolation());
 
     rriInsert($app->id, $collection->id, null);
     expect(DB::table('records')->where('collection_id', $collection->id)->count())->toBe(1);
@@ -212,7 +256,10 @@ it('rolls a failed collection delete back completely: collection, records and fi
     $indexName = $indexes->indexName($collection->id, 'sku');
     Record::factory()->count(2)->create(['app_id' => $app->id, 'collection_id' => $collection->id, 'data' => ['sku' => 'a']]);
 
-    expect(DB::table('pg_indexes')->where('indexname', $indexName)->exists())->toBeTrue();
+    // Field indexes are PostgreSQL's (D5); on MySQL and MariaDB there is none to keep.
+    $hasIndex = fn (): bool => collect(DB::connection()->getSchemaBuilder()->getIndexes('records'))
+        ->contains(fn (array $index): bool => $index['name'] === $indexName);
+    expect($hasIndex())->toBe($indexes->isSupported());
 
     // Fails after the row is gone and the cascade has run, as any later step could.
     Collection::deleted(function (): void {
@@ -224,12 +271,20 @@ it('rolls a failed collection delete back completely: collection, records and fi
 
     expect(Collection::query()->whereKey($collection->id)->exists())->toBeTrue()
         ->and(DB::table('records')->where('collection_id', $collection->id)->count())->toBe(2)
-        ->and(DB::table('pg_indexes')->where('indexname', $indexName)->exists())->toBeTrue();
+        ->and($hasIndex())->toBe($indexes->isSupported());
 });
 
 // --- partitions -------------------------------------------------------------------------
 
 it('enforces the keys in a per-collection partition as well as in the default one', function (): void {
+    if (! app(PartitionManager::class)->isSupported()) {
+        // D7: records are not partitioned on MySQL and MariaDB; the keys live on the table.
+        expect(app(PartitionManager::class)->isSupported())->toBeFalse()
+            ->and(rriHasForeignKey('app_id', 'apps'))->toBeTrue();
+
+        return;
+    }
+
     [, $app] = rriApp();
     $collection = Collection::factory()->create(['app_id' => $app->id]);
     // What PartitionManager::createPartition() does once a collection exists.
@@ -247,13 +302,22 @@ it('enforces the keys in a per-collection partition as well as in the default on
         expect((int) $partition->fk_count)->toBe(3, "partition {$partition->relname} lacks the foreign keys");
     }
 
-    expect(rriViolation(fn () => rriInsert(987654321, $collection->id)))->toBe('23503');
+    expect(rriViolation(fn () => rriInsert(987654321, $collection->id)))->toBe(rriKeyViolation());
 
     DB::table('collections')->where('id', $collection->id)->delete();
     expect(DB::table("records_collection_{$collection->id}")->count())->toBe(0);
 });
 
 it('keeps records partitioned, with the composite primary key intact', function (): void {
+    if (rriNotPostgres()) {
+        // D7: on MySQL and MariaDB records is a plain table keyed by id.
+        $primary = collect(DB::connection()->getSchemaBuilder()->getIndexes('records'))->firstWhere('primary', true);
+
+        expect($primary['columns'] ?? null)->toBe(['id']);
+
+        return;
+    }
+
     $relkind = DB::scalar("SELECT relkind::text FROM pg_class WHERE relname = 'records'");
     $pk = DB::scalar("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'records'::regclass AND contype = 'p'");
 
@@ -263,6 +327,12 @@ it('keeps records partitioned, with the composite primary key intact', function 
 // --- the migration on existing data -----------------------------------------------------
 
 it('refuses to add the keys over orphaned rows, naming them and changing nothing', function (): void {
+    if (rriNotPostgres()) {
+        expect(rriMigrationStatementsElsewhere())->toBe([]);
+
+        return;
+    }
+
     [, $app] = rriApp();
     [, $otherApp] = rriApp();
     $foreign = Collection::factory()->create(['app_id' => $otherApp->id]);
@@ -287,6 +357,12 @@ it('refuses to add the keys over orphaned rows, naming them and changing nothing
 });
 
 it('rolls back to exactly the pre-REL-07A schema and re-applies cleanly', function (): void {
+    if (rriNotPostgres()) {
+        expect(rriMigrationStatementsElsewhere())->toBe([]);
+
+        return;
+    }
+
     $migration = rriMigration();
 
     $migration->down();
@@ -300,8 +376,22 @@ it('rolls back to exactly the pre-REL-07A schema and re-applies cleanly', functi
 
 it('reports orphaned rows read-only', function (): void {
     [, $app] = rriApp();
-    rriMigration()->down();
-    rriInsert($app->id, 888888);
+
+    // Only a row written while the keys did not hold can be an orphan. PostgreSQL: before
+    // REL-07A. MySQL and MariaDB: with foreign-key checks off for the session, which is
+    // not DDL, so the test's transaction survives it.
+    if (rriNotPostgres()) {
+        Schema::disableForeignKeyConstraints();
+
+        try {
+            rriInsert($app->id, 888888);
+        } finally {
+            Schema::enableForeignKeyConstraints();
+        }
+    } else {
+        rriMigration()->down();
+        rriInsert($app->id, 888888);
+    }
 
     $this->artisan('mozia:records-orphans')
         ->expectsOutputToContain('(collection_id, app_id)')
