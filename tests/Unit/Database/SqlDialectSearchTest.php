@@ -155,3 +155,21 @@ test('MariaDB: a row carrying hidden fields whose data holds a backslash matches
         ->and($maria->visibleTermMatch('d', 'a', 'x', null)->sql)->not->toContain('LOCATE(')
         ->and($mysql->visibleTermMatch('d', 'a', 'x', HiddenFieldSubject::appUser(5))->sql)->not->toContain('LOCATE(');
 });
+
+test('MariaDB: string values are enumerated and compared under the collation, not by JSON_SEARCH (probe run 175)', function () {
+    $maria = new MySqlFamilySearchSql(fn () => Engine::MariaDb);
+    $mysql = new MySqlFamilySearchSql(fn () => Engine::MySql);
+
+    $mariaOpen = $maria->visibleTermMatch('d', 'a', 'x', null);
+    $mysqlOpen = $mysql->visibleTermMatch('d', 'a', 'x', null);
+
+    expect($mariaOpen->sql)->not->toContain('JSON_SEARCH(')
+        ->and($mariaOpen->sql)->toContain("'\$', '\$**.*', '\$**[*]'), JSON_ARRAY())")
+        ->and($mariaOpen->sql)->toContain(' AS search_values WHERE CAST(JSON_TYPE(')
+        ->and($mariaOpen->sql)->toContain(" AS BINARY) = 'STRING' AND JSON_UNQUOTE(")
+        ->and($mariaOpen->sql)->toContain(") LIKE ? COLLATE utf8mb4_uca1400_as_ci ESCAPE '!')")
+        ->and($mariaOpen->bindings)->toHaveCount(2)
+        ->and($maria->visibleTermMatch('d', 'a', 'x', HiddenFieldSubject::appUser(5))->bindings)->toHaveCount(4)
+        ->and($mysqlOpen->sql)->toContain('JSON_SEARCH(')
+        ->and($mysqlOpen->sql)->not->toContain('search_values');
+});

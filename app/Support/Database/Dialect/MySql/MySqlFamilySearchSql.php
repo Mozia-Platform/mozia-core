@@ -108,7 +108,32 @@ class MySqlFamilySearchSql implements SearchSql
 
         return "(EXISTS (SELECT 1 FROM JSON_TABLE({$keys}, '\$[*]' COLUMNS (i FOR ORDINALITY)) AS search_keys"
             ." WHERE {$visible}({$key} LIKE ? COLLATE {$ci} ESCAPE '!'"
-            ." OR JSON_SEARCH({$value}, 'one', ? COLLATE {$ci}, '!') IS NOT NULL)))";
+            .' OR '.$this->stringsMatch($value, $ci).')))';
+    }
+
+    /**
+     * One JSON string at any depth of $value (level 0 included) contains the pattern, under
+     * the as_ci collation. Takes one binding: the pattern.
+     *
+     * MySQL: JSON_SEARCH, which compares string scalars only, under the pattern's collation
+     * (PRB-14). MariaDB (probe run 175): its JSON_SEARCH ignores the collation (it matched
+     * case-sensitively) and also matched numbers, booleans and null by their text. There
+     * the values are enumerated instead -- the value itself, every object member and every
+     * list element at any depth -- and only JSON strings are compared, unquoted (escapes
+     * decoded), by LIKE under the collation, as the key names are.
+     */
+    protected function stringsMatch(string $value, string $ci): string
+    {
+        if ($this->engine() !== Engine::MariaDb) {
+            return "JSON_SEARCH({$value}, 'one', ? COLLATE {$ci}, '!') IS NOT NULL";
+        }
+
+        $all = "COALESCE(JSON_EXTRACT({$value}, '\$', '\$**.*', '\$**[*]'), JSON_ARRAY())";
+        $element = $this->element($all, 'search_values');
+
+        return "EXISTS (SELECT 1 FROM JSON_TABLE({$all}, '\$[*]' COLUMNS (i FOR ORDINALITY)) AS search_values"
+            ." WHERE CAST(JSON_TYPE({$element}) AS BINARY) = 'STRING'"
+            ." AND JSON_UNQUOTE({$element}) LIKE ? COLLATE {$ci} ESCAPE '!')";
     }
 
     /**
