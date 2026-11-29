@@ -238,10 +238,15 @@ it('PRB-14 DB-7 redaction: hidden fields never contribute a match, on Core-writt
     ];
 
     $dataText = json_encode($data, RecordData::ENCODE_FLAGS);
+    // MariaDB fails closed (96c9163, as SearchOracle::escapedOnMariaDb()): a row carrying
+    // hidden fields whose data or ACL text holds a backslash matches nothing.
+    $failsClosed = [];
 
     foreach ($rows as $id => [$subject, $acl]) {
         $aclText = $acl === null ? null : json_encode($acl);
         $db->insert('INSERT INTO probe_prb14h (id, data, acl) VALUES (?, ?, ?)', [$id, $dataText, $aclText]);
+        $failsClosed[$id] = ProbeTargets::isMariaDb($engine) && $id <= 9
+            && (str_contains($dataText, chr(92)) || str_contains((string) $aclText, chr(92)));
     }
 
     $observed = [];
@@ -257,9 +262,9 @@ it('PRB-14 DB-7 redaction: hidden fields never contribute a match, on Core-writt
             ));
             $matched = $result['ok'] ?? $result;
             $visible = array_values(array_diff($keys, $hidden));
-            $expected = ! $poisoned && $visible !== [];
+            $expected = ! $poisoned && $visible !== [] && ! $failsClosed[$id];
 
-            $observed["{$id} {$term}"] = ['subject' => $subject->kind, 'hidden' => $hidden, 'poisoned' => $poisoned, 'expected' => $expected, 'matched' => $matched];
+            $observed["{$id} {$term}"] = ['subject' => $subject->kind, 'hidden' => $hidden, 'poisoned' => $poisoned, 'fails_closed' => $failsClosed[$id], 'expected' => $expected, 'matched' => $matched];
 
             if ($matched !== $expected) {
                 $wrong["{$id} {$term}"] = $observed["{$id} {$term}"];
