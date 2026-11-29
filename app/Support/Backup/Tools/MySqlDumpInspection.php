@@ -23,7 +23,7 @@ use RuntimeException;
  *    DISABLE / ENABLE KEYS, and INSERT INTO ... VALUES statements of literal tuples, either
  *    on one line (mysqldump) or, as current mariadb-dump writes them, "VALUES" ending its
  *    line and one tuple per following line, each ending "," or the statement's ";";
- *  - UNLOCK TABLES, and MariaDB's `set autocommit=0;` / `commit;`, and the plain
+ *  - UNLOCK TABLES, and MariaDB's `set autocommit=0;` / `commit;` (`COMMIT;` from 11.8), and the plain
  *    autocommit save and restore SETs of newer mariadb-dump (AUTOCOMMIT_SETS).
  *
  * A statement line ends with its only ";", counted after quoted strings are removed.
@@ -293,7 +293,8 @@ RE;
             return self::knownSet($m[1]);
         }
 
-        if (in_array($code, ['UNLOCK TABLES;', 'set autocommit=0;', 'commit;'], true)) {
+        // `COMMIT;` in capitals: the image's mariadb-dump 11.8 (F2 rc3). Both spellings exactly.
+        if (in_array($code, ['UNLOCK TABLES;', 'set autocommit=0;', 'commit;', 'COMMIT;'], true)) {
             return true;
         }
 
