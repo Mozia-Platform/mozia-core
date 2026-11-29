@@ -121,7 +121,8 @@ test('MySQL-family reference SQL reads scalars, lists and index-keyed objects, w
     $path = '$."customer"';
     $pattern = MySqlFamilyRelationReferenceSql::numericStringPattern();
     $trim = MySqlFamilyRelationReferenceSql::numericStringTrimPattern();
-    $number = [$path, $path, $path, $path, $pattern, $path, $trim];
+    $stripped = [$path, $trim];
+    $number = [$path, $path, $path, $path, $path, $path, $path, $pattern, ...$stripped, ...$stripped, ...$stripped, ...$stripped];
     $indexKeyed = [$path, $path, $path, $path, $path];
 
     $byId = $relations->referencesId('`records`.`data`', 'customer', 42);
@@ -133,6 +134,7 @@ test('MySQL-family reference SQL reads scalars, lists and index-keyed objects, w
         ->toContain("'\$[*]' COLUMNS (i FOR ORDINALITY)) AS g")
         ->toContain('TRUNCATE(CAST(JSON_UNQUOTE(')
         ->toContain("TRUNCATE(CAST(REGEXP_REPLACE(CONVERT(JSON_UNQUOTE(JSON_EXTRACT(`records`.`data`, ?)) USING utf8mb4) COLLATE utf8mb4_bin, ?, '') AS DECIMAL(65,30)), 0)")
+        ->toContain("CAST(TRUNCATE(CAST(REGEXP_REPLACE(CONVERT(JSON_UNQUOTE(JSON_EXTRACT(`records`.`data`, ?)) USING utf8mb4) COLLATE utf8mb4_bin, ?, '') AS DOUBLE), 0) AS DECIMAL(65,30))")
         ->not->toContain('TRIM(')
         ->toContain('CONVERT(JSON_UNQUOTE(JSON_EXTRACT(`records`.`data`, ?)) USING utf8mb4) COLLATE utf8mb4_bin REGEXP ?')
         ->toContain("CAST(JSON_TYPE(JSON_EXTRACT(`records`.`data`, ?)) AS BINARY) IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL')")
@@ -166,4 +168,24 @@ test('MySQL-family reference SQL never lets JSON-function text meet a literal or
             ->not->toContain("'[]'")
             ->not->toContain("'{}'");
     }
+});
+
+test('MySQL-family exponent text goes through DOUBLE, plain text through DECIMAL (probe run 175, PRB-17)', function () {
+    // MySQL's DECIMAL cast stops at the `e`: "1e4", "1E+2" and "1e00004" read as 1, so id
+    // 1 was named and 10000 or 100 was not. PHP's (int) reads them through a float.
+    $sql = (new MySqlFamilyRelationReferenceSql)->referencesId('`records`.`data`', 'customer', 42)->sql;
+    $text = 'CONVERT(JSON_UNQUOTE(JSON_EXTRACT(`records`.`data`, ?)) USING utf8mb4) COLLATE utf8mb4_bin';
+    $stripped = "REGEXP_REPLACE({$text}, ?, '')";
+
+    foreach ([$text, $stripped] as $t) {
+        expect($sql)->toContain(
+            "CASE WHEN CAST({$t} AS BINARY) LIKE '%e%' OR CAST({$t} AS BINARY) LIKE '%E%' "
+            ."THEN CAST(TRUNCATE(CAST({$t} AS DOUBLE), 0) AS DECIMAL(65,30)) "
+            ."ELSE TRUNCATE(CAST({$t} AS DECIMAL(65,30)), 0) END"
+        );
+    }
+
+    // Every DECIMAL cast of text is in the no-exponent arm; none reads exponent text.
+    expect(substr_count($sql, 'AS DOUBLE)'))->toBe(substr_count($sql, " LIKE '%E%' THEN"))
+        ->and(substr_count($sql, 'AS DECIMAL(65,30)), 0) END'))->toBe(substr_count($sql, " LIKE '%E%' THEN"));
 });

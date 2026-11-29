@@ -20,7 +20,8 @@ use App\Support\Schema\LegacyRelationDeleteRules;
  *   names nothing.
  *
  * An element e names n(e):
- * - a JSON number: TRUNCATE(CAST(JSON_UNQUOTE(e) AS DECIMAL(65,30)), 0);
+ * - a JSON number: its text, truncated to an integer (truncatedId(): DECIMAL(65,30), or
+ *   DOUBLE first when the text has an exponent);
  * - a JSON string matching NUMERIC_STRING_PATTERN: the same cast of its text, with the
  *   pattern's whitespace stripped first (REGEXP_REPLACE; TRIM would remove spaces only);
  * - anything else (object, array, boolean, null, other strings): NULL.
@@ -128,17 +129,42 @@ class MySqlFamilyRelationReferenceSql implements RelationReferenceSql
      */
     protected function number(SqlFragment $e): SqlFragment
     {
+        $text = self::compose('CONVERT(JSON_UNQUOTE({e}) USING utf8mb4) COLLATE utf8mb4_bin', ['e' => $e]);
+
         return self::compose(
             "CASE WHEN CAST(JSON_TYPE({e}) AS BINARY) IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL') "
-            .'THEN TRUNCATE(CAST(JSON_UNQUOTE({e}) AS DECIMAL(65,30)), 0) '
-            ."WHEN CAST(JSON_TYPE({e}) AS BINARY) = 'STRING' "
-            .'AND CONVERT(JSON_UNQUOTE({e}) USING utf8mb4) COLLATE utf8mb4_bin REGEXP {pattern} '
-            .'THEN TRUNCATE(CAST(REGEXP_REPLACE(CONVERT(JSON_UNQUOTE({e}) USING utf8mb4) COLLATE utf8mb4_bin, {trim}, \'\') AS DECIMAL(65,30)), 0) END',
+            .'THEN {numberId} '
+            ."WHEN CAST(JSON_TYPE({e}) AS BINARY) = 'STRING' AND {text} REGEXP {pattern} "
+            .'THEN {stringId} END',
             [
                 'e' => $e,
+                'numberId' => self::truncatedId($text),
+                'text' => $text,
                 'pattern' => new SqlFragment('?', [self::numericStringPattern()]),
-                'trim' => new SqlFragment('?', [self::numericStringTrimPattern()]),
+                'stringId' => self::truncatedId(self::compose("REGEXP_REPLACE({text}, {trim}, '')", [
+                    'text' => $text,
+                    'trim' => new SqlFragment('?', [self::numericStringTrimPattern()]),
+                ])),
             ],
+        );
+    }
+
+    /**
+     * The integer part of numeric text, as PHP's (int) cast reads it.
+     *
+     * Without an exponent the text goes through DECIMAL(65,30), exact for every id. With
+     * one ("1e4", "1E+2", "1e00004", a large DOUBLE rendered as "1e20") MySQL's DECIMAL
+     * cast stops at the `e` and reads 1, so the text goes through DOUBLE first, as PHP's
+     * cast does for an exponent string (both round correctly), then back to DECIMAL for
+     * the comparison. The `e` is looked for on the binary text (form B, contract 4.12).
+     */
+    protected static function truncatedId(SqlFragment $text): SqlFragment
+    {
+        return self::compose(
+            "CASE WHEN CAST({t} AS BINARY) LIKE '%e%' OR CAST({t} AS BINARY) LIKE '%E%' "
+            .'THEN CAST(TRUNCATE(CAST({t} AS DOUBLE), 0) AS DECIMAL(65,30)) '
+            .'ELSE TRUNCATE(CAST({t} AS DECIMAL(65,30)), 0) END',
+            ['t' => $text],
         );
     }
 

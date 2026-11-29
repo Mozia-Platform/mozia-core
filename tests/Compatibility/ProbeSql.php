@@ -15,7 +15,9 @@ use Illuminate\Database\Query\Builder;
  * B/T/J), one per source method, with only `$this`/`self` calls redirected to this class;
  * MySqlFamilySearchSql::visibleTermMatch(), fieldsMatch() and stringsMatch() are re-copied
  * from `96c9163` (probe run 175: the MariaDB escape guard on data and ACL, and MariaDB string
- * matching without JSON_SEARCH), so SOURCE is `96c9163`. Each docblock names its source.
+ * matching without JSON_SEARCH); MySqlFamilyRelationReferenceSql::number() and truncatedId()
+ * from `d01f0ab` (PRB-17: exponent text through DOUBLE on MySQL). SOURCE is the merged state,
+ * integration `b9bdde1` plus `d01f0ab`. Each docblock names its source.
  *
  * Drift guard (ruling R-C1-ci-1): output equivalence, no pinned hashes. Where the real
  * classes are in the tree, Prb00MirrorTest builds the same calls with the real class and
@@ -27,7 +29,7 @@ use Illuminate\Database\Query\Builder;
  */
 final class ProbeSql
 {
-    public const SOURCE = '96c9163';
+    public const SOURCE = 'b9bdde1+d01f0ab';
 
     private const JSON = 'App\Support\Database\Dialect\MySql\MySqlFamilyJsonSql';
 
@@ -102,6 +104,7 @@ final class ProbeSql
         self::REFS.'::memberPath' => ['refs.referencesId', 'refs.referencesLiveRecordIn'],
         self::REFS.'::names' => ['refs.referencesId', 'refs.referencesLiveRecordIn'],
         self::REFS.'::number' => ['refs.referencesId'],
+        self::REFS.'::truncatedId' => ['refs.referencesId', 'refs.referencesLiveRecordIn'],
         self::REFS.'::compose' => ['refs.referencesId', 'refs.referencesLiveRecordIn'],
         self::LOCKS.'::lockForUpdateCount' => ['locks.lockForUpdateCount'],
     ];
@@ -591,20 +594,37 @@ final class ProbeSql
         );
     }
 
-    /** MySqlFamilyRelationReferenceSql::number() (form B on the type names, form T on the REGEXP and REGEXP_REPLACE subjects). */
+    /** MySqlFamilyRelationReferenceSql::number() (d01f0ab: form B on the type names, form T on the REGEXP and REGEXP_REPLACE subjects). */
     public static function number(SqlFragment $e): SqlFragment
     {
+        $text = self::compose('CONVERT(JSON_UNQUOTE({e}) USING utf8mb4) COLLATE utf8mb4_bin', ['e' => $e]);
+
         return self::compose(
             "CASE WHEN CAST(JSON_TYPE({e}) AS BINARY) IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL') "
-            .'THEN TRUNCATE(CAST(JSON_UNQUOTE({e}) AS DECIMAL(65,30)), 0) '
-            ."WHEN CAST(JSON_TYPE({e}) AS BINARY) = 'STRING' "
-            .'AND CONVERT(JSON_UNQUOTE({e}) USING utf8mb4) COLLATE utf8mb4_bin REGEXP {pattern} '
-            .'THEN TRUNCATE(CAST(REGEXP_REPLACE(CONVERT(JSON_UNQUOTE({e}) USING utf8mb4) COLLATE utf8mb4_bin, {trim}, \'\') AS DECIMAL(65,30)), 0) END',
+            .'THEN {numberId} '
+            ."WHEN CAST(JSON_TYPE({e}) AS BINARY) = 'STRING' AND {text} REGEXP {pattern} "
+            .'THEN {stringId} END',
             [
                 'e' => $e,
+                'numberId' => self::truncatedId($text),
+                'text' => $text,
                 'pattern' => new SqlFragment('?', [self::numericStringPattern()]),
-                'trim' => new SqlFragment('?', [self::numericStringTrimPattern()]),
+                'stringId' => self::truncatedId(self::compose("REGEXP_REPLACE({text}, {trim}, '')", [
+                    'text' => $text,
+                    'trim' => new SqlFragment('?', [self::numericStringTrimPattern()]),
+                ])),
             ],
+        );
+    }
+
+    /** MySqlFamilyRelationReferenceSql::truncatedId() (d01f0ab): DOUBLE first when the text has an exponent. */
+    public static function truncatedId(SqlFragment $text): SqlFragment
+    {
+        return self::compose(
+            "CASE WHEN CAST({t} AS BINARY) LIKE '%e%' OR CAST({t} AS BINARY) LIKE '%E%' "
+            .'THEN CAST(TRUNCATE(CAST({t} AS DOUBLE), 0) AS DECIMAL(65,30)) '
+            .'ELSE TRUNCATE(CAST({t} AS DECIMAL(65,30)), 0) END',
+            ['t' => $text],
         );
     }
 
