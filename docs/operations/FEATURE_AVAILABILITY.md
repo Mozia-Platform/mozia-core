@@ -206,8 +206,10 @@ for policies Core does not enforce itself. What 1.1.2 changed is in
   record's creator, secret and master keys, and dashboard members who may change the ACL.
   An "author" or "sender" field inside `data` is whatever the writing client sent.
 - **No concurrency control.** There is no record version, ETag or `If-Match`, and no lock
-  a client can take: two concurrent updates to one record can lose one of them (last writer wins on a
-  stale base, for `data` and for the whole ACL). There is no batch API, no multi-record
+  a client can take: of two concurrent updates to the same `data` key, or to the ACL (which
+  is replaced whole), the later one wins. Since 1.1.2 an update merges `data` onto the
+  record as committed, so concurrent updates of different keys both survive; a
+  read-modify-write in the client still loses the other writer's change. There is no batch API, no multi-record
   transaction, no atomic increment and no unique constraint on `data` fields. One request
   that changes `data` and `acl` of one record is applied atomically.
 - **Relations are never cascaded or cleared on delete.** Core has no cascade or nullify
@@ -232,18 +234,36 @@ for policies Core does not enforce itself. What 1.1.2 changed is in
   reference check reads the referencing collection's live records without an index, so
   deletes of a target slow down as that collection grows. See
   [UPGRADES.md](UPGRADES.md#relation-delete-rules-on_delete).
-- **The relation readability check runs when the request is authorized, not at commit.**
-  An app-user write that was authorized before a concurrent change to the target's ACL or
-  collection permissions can still commit after that change has returned, leaving a
-  relation to a record the writer can no longer read. The result is one a serial order
-  ("the write, then the revocation") also produces; no other state is reachable. Closing
-  the gap needs ordered locking and is tracked for a later release.
-- **Sequential numeric keys become a list.** Since 1.1.2, record `data` and `included` maps
-  with numeric keys are returned as stored. A map whose keys are exactly `0`, `1`, `2`, …
-  in order (for example `{"0": "a", "1": "b"}`) is still stored as the list `["a", "b"]`,
-  and an empty object `{}` as `[]`, at any depth: the request body is decoded into arrays
-  that cannot tell such a map from a list. Use keys that are not sequential integers from
-  0, or nest them under a named field.
+- **A write's own permission is checked when the request is authorized, not at commit.**
+  Since 1.1.2 a record write re-checks its relation targets under row locks before it
+  commits: a concurrent change that stops an app user reading a target (the target's ACL
+  or its collection's app-user `read` permission) either waits for the write or makes it
+  fail exactly like a missing target, and a target with a stored delete rule cannot be
+  deleted under it. The writer's permission on the record itself (the collection's
+  app-user `create` or `update` permission, the record's `write` ACL) is not re-checked
+  at commit: a write authorized just before that permission is revoked can still commit
+  after the revocation returns, a result the serial order ("the write, then the
+  revocation") also produces.
+- **Objects with keys `0` to `n-1`, and `{}`, are stored as lists.** Since 1.1.2, record
+  `data` and `included` maps with numeric keys are returned as stored. The request body is
+  decoded into arrays that cannot tell a JSON object from a JSON array, so in `data`, at
+  any depth, an object whose keys are exactly `"0"`, `"1"`, … `"n-1"` in that order (for
+  example `{"0": "a", "1": "b"}`) is stored and returned as the list `["a", "b"]`, and an
+  empty object `{}` as `[]`. Every other object keeps its keys (`{"10": "a"}`,
+  `{"1": "a"}`, `{"00": "a"}`, `{"0": "a", "x": "b"}`). No value is dropped, and REST,
+  realtime and version history return the same shape. Consequences:
+  - a `data` that is itself such a map is a list until an update adds a named key, which
+    makes it an object (`{"0": "a", "1": "b", "title": "x"}`);
+  - an app user whose field ACL hides every other key receives the remaining keys `0` to
+    `n-1` as a list;
+  - `{"data": {}}` is refused (`422`, `data` is required);
+  - an update replaces each top-level key it names, whole, and writes every other key back
+    as it was read: objects written outside the API (`{}`, or keys `0` to `n-1` that
+    PostgreSQL and MySQL, which do not keep key order, read back in order) are stored as
+    lists after the record's next update;
+  - an integer beyond 64 bits is decoded as a float before it is stored.
+
+  Use keys that are not the sequence `0` to `n-1` (for example `"k0"`), or a list.
 
 ### Version history
 
