@@ -99,6 +99,10 @@ needs the app permission `devtools.read` (replay: `devtools.replay`); payloads, 
 and bindings are redacted. "Replay" returns the stored, redacted request and re-sends
 nothing. `mozia:deployment-check` warns when DevTools are on in production.
 
+Core 1.1.x does not include team membership management; an app is managed by its owner
+and platform super admins. The role rules below apply to member records if they exist (for
+example, created directly in the database), and are enforced as described.
+
 Who can read what (since 1.1.2):
 
 - **Only Dashboard members.** No app key type carries `devtools.read` or
@@ -236,8 +240,11 @@ for policies Core does not enforce itself. What 1.1.2 changed is in
   or revokes must have a subset of its capabilities; and a key with an expiry, the master
   key included, creates or rotates only keys that expire no later than it does. Dashboard
   members with `keys.manage` manage every other key type, but a master key only as the
-  app's owner, a member of the system Admin role or a super admin. No route changes an
-  existing key's type, scopes or expiry. Details:
+  app's owner, a member of the system Admin role or a super admin. The system Admin role is
+  recognised by its slug `admin`: renaming the slug removes master-key management and
+  DevTools bodies from its members (fails closed); the owner keeps them. Core 1.1.x does not
+  include team membership management, so these member rules apply only to member records
+  created outside Core. No route changes an existing key's type, scopes or expiry. Details:
   [APP_KEYS.md](../APP_KEYS.md#managing-keys-with-a-key).
 - **Keys do not read `read.public: true` over REST, but receive it over realtime.** REST,
   listing, search and `?include=` hide an explicitly public record from public and

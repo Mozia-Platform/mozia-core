@@ -128,6 +128,10 @@ A refusal is `403` with `code: FORBIDDEN` and a message naming the reason, for e
 
 ## Managing keys from the Dashboard or the CLI
 
+Core 1.1.x does not include team membership management; an app is managed by its owner
+and platform super admins. The role rules below apply to member records if they exist (for
+example, created directly in the database), and are enforced as described.
+
 Dashboard members (the Dashboard, the API with a Dashboard session or Sanctum token, and
 the CLI) need `keys.manage` to list, create, rotate or revoke keys. They are not keys, so
 the subset and expiry rules above do not apply to them. Since 1.1.2 the **master key** needs
@@ -144,6 +148,10 @@ manages every other key type and is refused a master key with `403`, `code: FORB
 `Only the app owner or a member of the system Admin role can create a master key.`
 (`rotate` or `revoke` for those routes). The settings page does not offer them the master
 key type, or rotate and revoke on a master key.
+
+The system Admin role is recognised by its slug `admin`. Renaming that role's slug removes
+master-key management (and, where DevTools are on, logged request bodies) from its members:
+the check fails closed. The app's owner keeps both. Keep the slug `admin`.
 
 ## Related
 

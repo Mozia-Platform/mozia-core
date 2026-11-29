@@ -1,12 +1,12 @@
 # Mozia Query Semantics Contract
 
 **Version:** 0.2.0 — PARTIALLY IMPLEMENTED
-**Status:** sections 1, 2 and the string clauses of section 5 are implemented and are
-enforced by regression tests on all four engines below. Everything else remains a
-proposal that no production code implements.
-**Evidence base:** verified against PostgreSQL 16.15, MySQL 8.4.13, MariaDB 10.11.19 and MariaDB 11.4.13.
-**Not a support statement:** Core 1.1.2 supports PostgreSQL 16 only. MySQL and MariaDB are
-not yet supported; support is planned for 1.2.0 and has not been qualified.
+**Status:** sections 1, 2 and the string clauses of section 5 are implemented and pinned
+by regression tests. Everything else remains a proposal that no production code
+implements.
+**Evidence base:** last verified on four engines (PostgreSQL 16.15, MySQL 8.4.13, MariaDB
+10.11.19 and MariaDB 11.4.13) on 2026-11-06. Core 1.1.2 is qualified on PostgreSQL 16 only;
+MySQL and MariaDB qualification is planned for 1.2.0.
 
 ---
 
@@ -59,7 +59,8 @@ stored string `"null"`**.
 *Resolution.* `$exists` now uses the typed form — `jsonb_exists()` / `JSON_CONTAINS_PATH`
 — so the three states are distinguished through the record API on every engine.
 `tests/Feature/FieldExistenceTest.php` and `tests/Feature/JsonNullSemanticsTest.php` pin
-it, and both run on all four engines in the mandatory suite.
+it; both last ran on all four engines on 2026-11-06, and the Core 1.1.2 qualification runs
+them on PostgreSQL 16 only.
 
 The null operand has a rule worth stating plainly, because it differs from every other
 operand: `{"v": {"$eq": null}}` and `{"v": {"$ne": null}}` are disjoint and **neither**
@@ -179,7 +180,8 @@ both MariaDB versions, and did not on PostgreSQL. PAD SPACE semantics were live.
 family only, additionally requires equal character length. Two strings equal under a PAD
 SPACE collation differ only by trailing blanks, so the length requirement removes exactly
 that difference and nothing else. PostgreSQL needs no guard and does not get one.
-`tests/Feature/StringEqualityTest.php` pins it on all four engines.
+`tests/Feature/StringEqualityTest.php` pins it; it last ran on all four engines on
+2026-11-06.
 
 **C5.3 is NOT implemented.** Collation defaults still differ even between MariaDB LTS
 releases — 10.11 `utf8mb4_general_ci`, 11.4 `utf8mb4_uca1400_ai_ci` — so a deployment that

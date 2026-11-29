@@ -15,8 +15,8 @@
 - **Do not run `php artisan cache:clear`** for this upgrade, or for the legacy ACL audit.
   No cache action is needed; see [Operator actions](#operator-actions).
 - **Android and Flutter SDK 1.0.0 apps can fail on responses 1.1.2 sends.** A create or
-  update can now answer with a receipt that has no `data`. Fixed SDK versions are pending
-  release. See [Client SDK compatibility](#client-sdk-compatibility).
+  update can now answer with a receipt that has no `data`. Fixed SDK releases are
+  pending. See [Client SDK compatibility](#client-sdk-compatibility).
 - **Only the app owner, the system Admin role and super admins manage master keys.**
   Members of a custom role with `keys.manage`, and `admin` API keys, are refused. See
   [Master keys](#master-keys-are-managed-only-by-the-owner-the-system-admin-role-and-super-admins-49).
@@ -150,6 +150,10 @@ Core does not record who created a key. See
 [Operator actions](#operator-actions) for how to review keys an `admin` key may have issued.
 
 ### Master keys are managed only by the owner, the system Admin role and super admins (#49)
+
+Core 1.1.x does not include team membership management; an app is managed by its owner
+and platform super admins. The role rules below apply to member records if they exist (for
+example, created directly in the database), and are enforced as described.
 
 Dashboard members (the Dashboard, the API with a Dashboard session or Sanctum token, and
 the CLI) still need `keys.manage` for every key route. To create, rotate or revoke a
@@ -341,7 +345,10 @@ analytics routes refuse the same member:
   the app's master keys, by the same rule as master keys themselves (#49): the app's owner,
   a member of the system Admin role that still grants `keys.manage`, and super admins.
   Every other reader with `devtools.read` gets `null` bodies and `bodies_withheld: true`,
-  a member of a custom role with `keys.manage` included. `keys.manage` without `devtools.read` gives no
+  a member of a custom role with `keys.manage` included (member records exist only if
+  created outside Core: see
+  [Master keys](#master-keys-are-managed-only-by-the-owner-the-system-admin-role-and-super-admins-49)).
+  `keys.manage` without `devtools.read` gives no
   DevTools access (`403`). `limit` is clamped to 1–200 (default 100); a negative `limit`
   returned every stored request.
 - **Record diagnostics** (record versions, records by collection, query explain) also need
@@ -643,25 +650,24 @@ The failures on list-shaped `data` exist against 1.1.1 too (1.1.1 turned more ma
 lists); the Android receipt crash is new with 1.1.2. The `409 RELATION_DELETE_RESTRICTED`
 error reaches every SDK as an error with that code. Search, analytics and collection schemas are not exposed by any SDK.
 
-**1.1.2 needs SDK changes.** None of the fixed versions below has been published or tested
-against 1.1.2 yet; each is **pending release**, and these notes will be updated when they
-are out.
+**1.1.2 needs SDK changes.** None of the fixed releases below has been published or tested
+against 1.1.2 yet; each is **pending**, and its version number is announced with the
+release.
 
-- **Android and Flutter must be fixed before the public launch.** The first fixed versions
-  are planned as **Android 1.0.1** (decodes a receipt and list-shaped `data`, `acl` and
-  `included`) and **Flutter 1.0.1** (decodes list-shaped `data`, `acl` and `included`),
-  both pending release. A later **1.1.0** of each adds a `readable` flag that tells a
-  receipt from an empty record.
-- **JS and React Native types:** **`@mozia/js` 0.4.0** adds the receipt type, `readable`
-  and an `isReadable()` guard, and turns list-shaped `data` into an object;
-  **`@mozia/react-native` 0.3.0** follows it. Both are pending release. In `0.x` these are
-  breaking changes: code that reads `result.data.data` after a create or update must
-  narrow the result first.
+- **Android and Flutter must be fixed before the public launch.** Fixed Android and
+  Flutter releases (version numbers announced with each release) decode a receipt and
+  list-shaped `data`, `acl` and `included`, and add a `readable` flag that tells a receipt
+  from an empty record.
+- **JS and React Native types:** the next `@mozia/js` release (pending) adds the receipt
+  type, `readable` and an `isReadable()` guard, and turns list-shaped `data` into an
+  object; the next `@mozia/react-native` release (pending) follows it. These are breaking
+  type changes: code that reads `result.data.data` after a create or update must narrow
+  the result first.
 - **iOS:** lower priority. 1.0.0 does not fail; it decodes non-empty list `data` as an empty
-  dictionary. **iOS 1.1.0** (pending release) keeps those values and adds `readable`.
+  dictionary. The next iOS release (pending) keeps those values and adds `readable`.
 - **CLI 0.2.0:** no change needed; it prints responses as received.
 
-Until the fixed versions are out:
+Until the fixed releases are out:
 
 - **Every client:** check `readable === false` (or a missing `data`) before reading fields
   from a create or update result. To get the record, keep what you sent, or `GET` it with a
@@ -754,7 +760,9 @@ No new settings, and no default changes.
    `records.read` and `analytics.read` for DevTools diagnostics and the event log.
 8. **Master keys** are now created, rotated and revoked only by the owner, members of the
    system Admin role and super admins, and only they see DevTools logged bodies. Move
-   those tasks, or those members, accordingly.
+   those tasks, or those members, accordingly. Both rights follow the system Admin role by
+   its slug `admin`: renaming that role's slug removes them from its members (it fails
+   closed), while the owner keeps them. Keep the slug `admin`.
 9. **Scripts and tools that send schemas** must not add or change `on_delete`; they now get
    `422`. Sending back a stored value unchanged, `null`, or no key is accepted.
 10. **Several operators behind one address** share the 6-a-minute budget for forgot and
@@ -772,7 +780,7 @@ No new settings, and no default changes.
 The full list is in [FEATURE_AVAILABILITY.md](FEATURE_AVAILABILITY.md#known-limitations).
 
 - **Android and Flutter SDK 1.0.0** do not handle the write receipt (Android) or
-  list-shaped `data` (both). Fixed versions are pending release: see
+  list-shaped `data` (both). Fixed releases are pending: see
   [Client SDK compatibility](#client-sdk-compatibility).
 - **F1 and F2 are not fixed.** A record's creator keeps access to it whatever its ACL says,
   and a membership change does not touch the ACLs of existing records (F1). Readers cannot
