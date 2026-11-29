@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Support\Database\Dialect\DialectResolver;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -37,7 +38,7 @@ class PurgeKeyPlaintextCommand extends Command
             'Environment: %s, connection: %s (%s), host: %s, database: %s',
             app()->environment(),
             $connection->getName(),
-            $connection->getDriverName(),
+            app(DialectResolver::class)->for($connection)->engine()->label(),
             (string) ($connection->getConfig('host') ?? 'n/a'),
             $database,
         ));
