@@ -7,6 +7,7 @@ use App\Support\Database\Dialect\Contracts\JsonSql;
 use App\Support\Database\Dialect\Contracts\LockingSql;
 use App\Support\Database\Dialect\Contracts\QueryErrorClassifier;
 use App\Support\Database\Dialect\Contracts\RecordAclSql;
+use App\Support\Database\Dialect\Contracts\RecordShapeSql;
 use App\Support\Database\Dialect\Contracts\RegexSql;
 use App\Support\Database\Dialect\Contracts\RelationReferenceSql;
 use App\Support\Database\Dialect\Contracts\SearchSql;
@@ -47,4 +48,6 @@ interface SqlDialect
     public function locks(): LockingSql;
 
     public function requirements(): EngineRequirements;
+
+    public function recordShapes(): RecordShapeSql;
 }

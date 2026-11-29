@@ -9,6 +9,7 @@ use App\Support\Database\Dialect\Contracts\LockingSql;
 use App\Support\Database\Dialect\Contracts\Pending;
 use App\Support\Database\Dialect\Contracts\QueryErrorClassifier;
 use App\Support\Database\Dialect\Contracts\RecordAclSql;
+use App\Support\Database\Dialect\Contracts\RecordShapeSql;
 use App\Support\Database\Dialect\Contracts\RegexSql;
 use App\Support\Database\Dialect\Contracts\RelationReferenceSql;
 use App\Support\Database\Dialect\Contracts\SearchSql;
@@ -116,5 +117,10 @@ class MySqlFamilyDialect implements SqlDialect
     public function requirements(): EngineRequirements
     {
         return new MySqlFamilyRequirements;
+    }
+
+    public function recordShapes(): RecordShapeSql
+    {
+        return new MySqlFamilyRecordShapeSql;
     }
 }
