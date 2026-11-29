@@ -219,12 +219,16 @@ sql mozq_app "create table mozq_overlap_1 partition of records for values in (1)
 WORKER_LINE='Failed to create partition records_collection_1' WORKER_WHAT='the failed partition'
 WORKER_JOB='event(new \App\Events\CollectionCreated(\Modules\Apps\app\Models\App::findOrFail(1), \Modules\Collections\app\Models\Collection::findOrFail(1))); echo "queued";'
 else
-# No partitions here (D7). A queued job that reads a table that does not exist fails in the
-# worker, which logs the exception. (The analytics listener cannot serve: it is registered
+# No partitions here (D7). The analytics table is renamed away and the analytics listener
+# is queued directly, as Laravel queues a listener (CallQueuedListener): its INSERT fails in
+# the worker, which logs the exception. Not through the event: the listener is registered
 # on the abstract MoziaEvent, and Laravel fires listeners for an event's class and
-# interfaces only, so it never runs; F2 diagnostic run b0ee651c.)
+# interfaces only (F2 b0ee651c). Not a queued closure: one written in tinker's eval'd code
+# failed in the worker without reaching the table (F2 rc2), most likely because its source
+# cannot be read back from eval'd code.
+sql mozq_app "rename table analytics to mozq_analytics_away" >/dev/null
 WORKER_LINE='Base table or view not found' WORKER_WHAT='the missing table'
-WORKER_JOB='dispatch(function () { \Illuminate\Support\Facades\DB::table("mozq_g15_missing")->count(); }); echo "queued";'
+WORKER_JOB='dispatch(new \Illuminate\Events\CallQueuedListener(\App\Listeners\TrackEventAnalytics::class, "handle", [new \App\Events\CollectionCreated(\Modules\Apps\app\Models\App::findOrFail(1), \Modules\Collections\app\Models\Collection::findOrFail(1))])); echo "queued";'
 fi
 expect "no log file before the worker's line" "$(app sh -c 'test -e storage/logs/laravel.log && echo present || echo absent')" "absent"
 QUEUED=$(tinker "$WORKER_JOB" 2>&1)
@@ -234,7 +238,9 @@ if [ "$(logged "$WORKER_LINE" | awk '{print ($1 > 0) ? "yes" : "no"}')" != yes ]
     # Why: did the event queue, and what did the workers say?
     printf '%s\n' "$QUEUED" | tail -n 20 | sed 's/^/    tinker | /'
     docker logs --tail 40 $P-app 2>&1 | sed 's/^/    app | /'
+    app sh -c 'tail -n 20 storage/logs/laravel.log 2>/dev/null' | cut -c1-300 | sed 's/^/    laravel.log | /'
 fi
+[ "$ENGINE" = pgsql ] || sql mozq_app "rename table mozq_analytics_away to analytics" >/dev/null
 expect "laravel.log owner" "$(app stat -c '%U:%G' storage/logs/laravel.log 2>/dev/null)" "www-data:www-data"
 RAW=$(tinker 'echo \Modules\Apps\app\Models\AppKey::issue(\Modules\Apps\app\Models\App::findOrFail(1), \App\Enums\AppKeyType::MasterKey)->rawKey;')
 printf 'X-Mozia-App-Key: %s\n' "$RAW" > "$W/key-header"; chmod 600 "$W/key-header"; unset RAW
