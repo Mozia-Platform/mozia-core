@@ -2,6 +2,8 @@
 
 use App\Http\Controllers\Auth\TwoFactorAuthenticatedSessionController;
 use App\Models\User;
+use App\Support\Database\Dialect\DialectResolver;
+use App\Support\Database\Dialect\Engine;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -12,6 +14,7 @@ use Laravel\Fortify\Http\Controllers\TwoFactorAuthenticatedSessionController as 
 use Laravel\Fortify\RecoveryCode;
 use Laravel\Sanctum\PersonalAccessToken;
 use PragmaRX\Google2FA\Google2FA;
+use Tests\Support\ForcedWriteFailure;
 
 /*
  * The Dashboard's two-factor challenge (Fortify's POST /two-factor-challenge) spends a
@@ -173,9 +176,21 @@ test('without the challenge state the controller sends the user back to log in, 
     $this->assertGuest('web');
 });
 
-/** Make the database refuse to change the stored recovery codes, for real. */
-function refuseRecoveryCodeWrites(): void
+/**
+ * Make the database refuse to change the stored recovery codes: a real trigger on
+ * PostgreSQL; on MySQL and MariaDB, where creating one would commit the test's
+ * transaction, the same failure raised just before the write (ForcedWriteFailure).
+ */
+function refuseRecoveryCodeWrites(): ?ForcedWriteFailure
 {
+    if (app(DialectResolver::class)->for()->engine() !== Engine::Postgres) {
+        return ForcedWriteFailure::on(
+            DB::connection(),
+            fn (string $sql): bool => str_starts_with($sql, 'update `users`') && str_contains($sql, '`two_factor_recovery_codes`'),
+            'lm04: forced failure while spending a recovery code',
+        );
+    }
+
     DB::unprepared(<<<'SQL'
         create function lm04_refuse_codes() returns trigger language plpgsql as $$
         begin
@@ -187,21 +202,25 @@ function refuseRecoveryCodeWrites(): void
         create trigger lm04_refuse_codes before update on users
         for each row execute function lm04_refuse_codes();
     SQL);
+
+    return null;
 }
 
-function allowRecoveryCodeWrites(): void
+function allowRecoveryCodeWrites(?ForcedWriteFailure $failure): void
 {
+    if ($failure !== null) {
+        $failure->stop();
+
+        return;
+    }
+
     DB::unprepared('drop trigger lm04_refuse_codes on users; drop function lm04_refuse_codes();');
 }
 
 test('a database failure while spending a recovery code on the web leaves no partial state', function () {
-    if (DB::connection()->getDriverName() !== 'pgsql') {
-        $this->markTestSkipped('Uses a PostgreSQL trigger to make the write fail for real.');
-    }
-
     [$user, , $codes] = challengeUser();
     passwordStep($this);
-    refuseRecoveryCodeWrites();
+    $failure = refuseRecoveryCodeWrites();
 
     $this->post(route('two-factor.login.store'), ['recovery_code' => $codes[0]])->assertServerError();
 
@@ -211,19 +230,15 @@ test('a database failure while spending a recovery code on the web leaves no par
         ->and(session('login.id'))->toBe($user->id);
 
     // The code was not half-spent: once the database accepts writes it works, once.
-    allowRecoveryCodeWrites();
+    allowRecoveryCodeWrites($failure);
     $this->post(route('two-factor.login.store'), ['recovery_code' => $codes[0]])->assertRedirect('/dashboard');
     $this->assertAuthenticatedAs($user, 'web');
     expect(storedCodes($user))->not->toContain($codes[0])->toHaveCount(3);
 });
 
 test('a database failure while spending a recovery code on the CLI issues no token and no session', function () {
-    if (DB::connection()->getDriverName() !== 'pgsql') {
-        $this->markTestSkipped('Uses a PostgreSQL trigger to make the write fail for real.');
-    }
-
     [$user, , $codes] = challengeUser();
-    refuseRecoveryCodeWrites();
+    $failure = refuseRecoveryCodeWrites();
 
     $this->postJson('/api/cli/token', [
         'email' => CHALLENGE_EMAIL, 'password' => CHALLENGE_PASSWORD, 'recovery_code' => $codes[0],
@@ -233,7 +248,7 @@ test('a database failure while spending a recovery code on the CLI issues no tok
         ->and(Auth::guard('web')->check())->toBeFalse()
         ->and(storedCodes($user))->toBe($codes);
 
-    allowRecoveryCodeWrites();
+    allowRecoveryCodeWrites($failure);
     $this->postJson('/api/cli/token', [
         'email' => CHALLENGE_EMAIL, 'password' => CHALLENGE_PASSWORD, 'recovery_code' => $codes[0],
     ])->assertOk();

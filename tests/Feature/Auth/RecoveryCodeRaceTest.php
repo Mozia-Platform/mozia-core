@@ -1,6 +1,5 @@
 <?php
 
-use Illuminate\Support\Facades\DB;
 use Laravel\Fortify\RecoveryCode;
 use PragmaRX\Google2FA\Google2FA;
 use Tests\Support\TwoFactorRace;
@@ -8,16 +7,12 @@ use Tests\Support\TwoFactorRace;
 /*
  * A recovery code is spent exactly once across BOTH ways of presenting it: the
  * Dashboard's two-factor challenge (Fortify, POST /two-factor-challenge) and CLI login
- * (POST /api/cli/token). Every request is a real process with its own PostgreSQL
- * connection, and the interleaving is forced (Tests\Support\TwoFactorRace): if the two
+ * (POST /api/cli/token). Every request is a real process with its own database
+ * connection, on every supported engine, and the interleaving is forced (Tests\Support\TwoFactorRace): if the two
  * paths can both read the codes before either commits, they do.
  */
 
 beforeEach(function () {
-    if (DB::connection()->getDriverName() !== 'pgsql') {
-        $this->markTestSkipped('Row-lock concurrency is qualified on PostgreSQL.');
-    }
-
     $this->race = new TwoFactorRace;
     $this->codes = [RecoveryCode::generate(), RecoveryCode::generate(), RecoveryCode::generate()];
     $this->userId = $this->race->createUser([
