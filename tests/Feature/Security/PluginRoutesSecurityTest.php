@@ -994,7 +994,9 @@ test('ingestion is rate limited per principal', function (): void {
 |--------------------------------------------------------------------------
 |
 | Logged request and response bodies are other callers' traffic: only a reader who can
-| read all of the app's data anyway (keys.manage: owner, admin role) gets them. Record
+| read all of the app's data anyway gets them -- one who may create a master key
+| (AppPolicy::manageMasterKeys: the owner, the system Admin role, super admins). A
+| custom role with keys.manage cannot create a master key, so it does not. Record
 | diagnostics need records.read, the event log page analytics.read. The log list is
 | clamped to 1..200. Credentials never leave.
 */
@@ -1002,6 +1004,20 @@ test('ingestion is rate limited per principal', function (): void {
 function prsDevtoolsReader(App $app, array $permissions): User
 {
     return prsMember($app, 'diag-'.substr(md5(serialize($permissions)), 0, 8), $permissions);
+}
+
+/** A member of the app's system Admin role, optionally with keys.manage taken from the role. */
+function prsSystemAdmin(App $app, bool $keysManage = true): User
+{
+    $member = User::factory()->create();
+    $app->users()->attach($member->id, ['role' => 'admin']);
+
+    if (! $keysManage) {
+        $role = AppRole::query()->where('app_id', $app->id)->where('slug', 'admin')->firstOrFail();
+        $role->update(['permissions' => [...$role->permissions, Permission::KeysManage->value => false]]);
+    }
+
+    return $member;
 }
 
 function prsLoggedRequest(App $app): ApiRequestLog
@@ -1027,8 +1043,11 @@ test('logged bodies are shown only to readers who can read all of the app data',
 
     $reader = match ($who) {
         'owner' => User::query()->findOrFail($app->owner_id),
-        'admin role' => tap(User::factory()->create(), fn (User $u) => $app->users()->attach($u->id, ['role' => 'admin'])),
-        'devtools.read and keys.manage' => prsDevtoolsReader($app, [Permission::DevtoolsRead, Permission::KeysManage]),
+        'admin role' => prsSystemAdmin($app),
+        'super admin, not a member' => User::factory()->superAdmin()->create(),
+        'custom role with devtools.read and keys.manage' => prsDevtoolsReader($app, [Permission::DevtoolsRead, Permission::KeysManage]),
+        'custom role with every permission' => prsDevtoolsReader($app, Permission::cases()),
+        'admin role without keys.manage' => prsSystemAdmin($app, keysManage: false),
         'devtools.read only' => prsDevtoolsReader($app, [Permission::DevtoolsRead]),
         'devtools.read and records.read' => prsDevtoolsReader($app, [Permission::DevtoolsRead, Permission::RecordsRead]),
     };
@@ -1049,7 +1068,10 @@ test('logged bodies are shown only to readers who can read all of the app data',
 })->with([
     ['owner', true],
     ['admin role', true],
-    ['devtools.read and keys.manage', true],
+    ['super admin, not a member', true],
+    ['custom role with devtools.read and keys.manage', false],
+    ['custom role with every permission', false],
+    ['admin role without keys.manage', false],
     ['devtools.read only', false],
     ['devtools.read and records.read', false],
 ]);
@@ -1069,11 +1091,23 @@ test('replay withholds the stored body from a reader who cannot read all of the 
         ->assertJsonPath('data.bodies_withheld', true);
     expect($response->getContent())->not->toContain('REQ-BODY-CANARY');
 
-    test()->actingAs(User::query()->findOrFail($app->owner_id), 'sanctum')
-        ->postJson("/api/apps/{$app->id}/devtools/replay", ['log_id' => $log->id])
-        ->assertOk()
-        ->assertJsonPath('data.request_body.data.diary', 'REQ-BODY-CANARY')
-        ->assertJsonPath('data.bodies_withheld', false);
+    // keys.manage in a custom role does not make a master-key holder (MZ-2026-009).
+    $keyAdmin = prsDevtoolsReader($app, [Permission::DevtoolsRead, Permission::DevtoolsReplay, Permission::KeysManage]);
+    $response = test()->actingAs($keyAdmin, 'sanctum')
+        ->postJson("/api/apps/{$app->id}/devtools/replay", ['log_id' => $log->id]);
+
+    $response->assertOk()
+        ->assertJsonPath('data.request_body', null)
+        ->assertJsonPath('data.bodies_withheld', true);
+    expect($response->getContent())->not->toContain('REQ-BODY-CANARY');
+
+    foreach ([User::query()->findOrFail($app->owner_id), prsSystemAdmin($app)] as $entitled) {
+        test()->actingAs($entitled, 'sanctum')
+            ->postJson("/api/apps/{$app->id}/devtools/replay", ['log_id' => $log->id])
+            ->assertOk()
+            ->assertJsonPath('data.request_body.data.diary', 'REQ-BODY-CANARY')
+            ->assertJsonPath('data.bodies_withheld', false);
+    }
 });
 
 test('the API debugger page applies the same body rule', function (): void {
@@ -1090,12 +1124,40 @@ test('the API debugger page applies the same body rule', function (): void {
             ->where('logs.0.response_body', null)
             ->where('logs.0.bodies_withheld', true));
 
-    test()->actingAs(User::query()->findOrFail($app->owner_id))
+    test()->actingAs(prsDevtoolsReader($app, [Permission::DevtoolsRead, Permission::KeysManage]))
         ->get("/apps/{$app->id}/devtools/api-debugger")
         ->assertOk()
         ->assertInertia(fn ($page) => $page
-            ->where('logs.0.request_body.data.diary', 'REQ-BODY-CANARY')
-            ->where('logs.0.bodies_withheld', false));
+            ->where('logs.0.request_body', null)
+            ->where('logs.0.response_body', null)
+            ->where('logs.0.bodies_withheld', true));
+
+    foreach ([User::query()->findOrFail($app->owner_id), prsSystemAdmin($app)] as $entitled) {
+        test()->actingAs($entitled)
+            ->get("/apps/{$app->id}/devtools/api-debugger")
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->where('logs.0.request_body.data.diary', 'REQ-BODY-CANARY')
+                ->where('logs.0.bodies_withheld', false));
+    }
+});
+
+test('a custom role with only keys.manage reaches no DevTools log', function (): void {
+    config()->set('mozia.devtools.enabled', true);
+    $app = prsApp();
+    $log = prsLoggedRequest($app);
+    $keyAdmin = prsMember($app, 'key-admin', [Permission::KeysManage]);
+
+    $responses = [
+        test()->actingAs($keyAdmin, 'sanctum')->getJson("/api/apps/{$app->id}/devtools/api-logs"),
+        test()->actingAs($keyAdmin, 'sanctum')->postJson("/api/apps/{$app->id}/devtools/replay", ['log_id' => $log->id]),
+        test()->actingAs($keyAdmin)->get("/apps/{$app->id}/devtools/api-debugger"),
+    ];
+
+    foreach ($responses as $response) {
+        $response->assertForbidden();
+        expect($response->getContent())->not->toContain('REQ-BODY-CANARY')->not->toContain('RESP-BODY-CANARY');
+    }
 });
 
 test('the request log list is clamped to 1..200', function (mixed $limit, int $returned): void {

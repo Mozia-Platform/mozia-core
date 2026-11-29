@@ -65,14 +65,19 @@ class DevtoolsController extends Controller
      * record, a field hidden from this member's role. Re-serving them under
      * `devtools.read` alone let a member read data the records API refuses them. They
      * are shown only to a caller who could read every record and field of the app
-     * already: one who may manage the app's keys (`keys.manage`, AppPolicy::manageKeys),
-     * which means they can create a master key, and that key bypasses record ACL and
-     * field privacy. The owner and the admin role qualify; super admins pass
-     * Gate::before.
+     * already: one who may create a master key (AppPolicy::manageMasterKeys), since that
+     * key bypasses record ACL and field privacy. That is the owner and a member of the
+     * system Admin role that still holds `keys.manage`; super admins pass Gate::before.
+     * A custom role with `keys.manage` manages the other keys but cannot create a master
+     * key (MZ-2026-009), so it does not qualify.
+     *
+     * manageMasterKeys comes with the MZ-2026-009 fix, which is merged before this
+     * change. Where it is missing the ability is undefined and Gate refuses everyone
+     * but super admins: the bodies are withheld, never shown.
      */
     public static function canReadLoggedBodies(App $app): bool
     {
-        return Gate::allows('manageKeys', $app);
+        return Gate::allows('manageMasterKeys', $app);
     }
 
     /**
