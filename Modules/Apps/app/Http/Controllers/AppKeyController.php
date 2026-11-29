@@ -61,8 +61,9 @@ class AppKeyController extends Controller
      *
      * An API key may only create a key it could itself be: never a master key unless it
      * is one, never a capability it lacks, never a longer life than its own
-     * (AppKeyCapabilityRegistry::issuanceDenial, MZ-2026-009). Dashboard members with
-     * keys.manage keep full key administration.
+     * (AppKeyCapabilityRegistry::issuanceDenial, MZ-2026-009). A dashboard member with
+     * keys.manage creates every other type; a master key only as the owner, a member
+     * of the system Admin role or a super admin (AppPolicy::manageMasterKeys).
      *
      * POST /api/apps/{app}/keys
      */
@@ -73,7 +74,11 @@ class AppKeyController extends Controller
         $type = AppKeyType::from($request->validated('key_type'));
 
         $caller = $this->callingKey($request);
-        if ($caller !== null) {
+        if ($caller === null) {
+            if (($denial = $this->memberMasterKeyDenial($request, $app, $type, 'create')) !== null) {
+                return $this->forbiddenResponse($denial);
+            }
+        } else {
             $expiresAt = $request->validated('expires_at');
             $denial = $this->capabilities->issuanceDenial(
                 $caller,
@@ -100,7 +105,8 @@ class AppKeyController extends Controller
      * Revoke a key.
      *
      * An API key may only revoke a key whose every capability it holds, so a lesser key
-     * cannot cut off a master key or a wider one (MZ-2026-009).
+     * cannot cut off a master key or a wider one (MZ-2026-009). A dashboard member
+     * revokes a master key only under AppPolicy::manageMasterKeys.
      *
      * POST /api/apps/{app}/keys/{appKey}/revoke
      */
@@ -113,7 +119,10 @@ class AppKeyController extends Controller
         }
 
         $caller = $this->callingKey($request);
-        if ($caller !== null && ($denial = $this->capabilities->revocationDenial($caller, $appKey)) !== null) {
+        $denial = $caller !== null
+            ? $this->capabilities->revocationDenial($caller, $appKey)
+            : $this->memberMasterKeyDenial($request, $app, $appKey->key_type, 'revoke');
+        if ($denial !== null) {
             return $this->forbiddenResponse($denial);
         }
 
@@ -139,7 +148,8 @@ class AppKeyController extends Controller
      * Regenerate a key (revoke old, create new). Returns raw key only this once.
      *
      * The caller receives a working copy of the key -- same type, scopes and expiry -- so
-     * an API key may rotate only a key it could create (MZ-2026-009).
+     * an API key may rotate only a key it could create (MZ-2026-009), and a dashboard
+     * member rotates a master key only under AppPolicy::manageMasterKeys.
      *
      * POST /api/apps/{app}/keys/{appKey}/regenerate
      */
@@ -152,7 +162,11 @@ class AppKeyController extends Controller
         }
 
         $caller = $this->callingKey($request);
-        if ($caller !== null && ! $appKey->isIdentifier()) {
+        if ($caller === null) {
+            if (($denial = $this->memberMasterKeyDenial($request, $app, $appKey->key_type, 'rotate')) !== null) {
+                return $this->forbiddenResponse($denial);
+            }
+        } elseif (! $appKey->isIdentifier()) {
             $denial = $this->capabilities->issuanceDenial(
                 $caller,
                 $appKey->key_type,
@@ -177,6 +191,20 @@ class AppKeyController extends Controller
             'raw_key' => $result['raw_key'],
             'warning' => 'Store this key securely. It will not be shown again.',
         ]);
+    }
+
+    /**
+     * Why a dashboard member (session, Sanctum or CLI token) may not create, rotate or
+     * revoke a key of this type, or null when they may. Only a master key is limited
+     * beyond keys.manage: see AppPolicy::manageMasterKeys.
+     */
+    protected function memberMasterKeyDenial(Request $request, App $app, AppKeyType $type, string $verb): ?string
+    {
+        if (! $type->bypassesAcl() || $request->user()?->can('manageMasterKeys', $app) === true) {
+            return null;
+        }
+
+        return "Only the app owner or a member of the system Admin role can {$verb} a master key.";
     }
 
     /**

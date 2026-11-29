@@ -263,6 +263,20 @@ class App extends Model
     }
 
     /**
+     * Whether the user's membership resolves to the app's system Admin role, not to a
+     * custom role named or slugged "admin". The owner is not covered here: callers
+     * check ownership themselves.
+     */
+    public function userHasSystemAdminRole(User $user): bool
+    {
+        if ($this->getUserRoleSlug($user) !== AppRole::SYSTEM_ADMIN_SLUG) {
+            return false;
+        }
+
+        return $this->getUserRole($user)?->isSystemAdmin() === true;
+    }
+
+    /**
      * Check if a user has any of the given permissions.
      *
      * @param  array<Permission|string>  $permissions

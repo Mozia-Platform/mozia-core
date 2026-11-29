@@ -72,6 +72,9 @@ class AppSettingsPageController extends Controller
             // matching API route authorizes, so the page cannot offer more than the API.
             'can' => [
                 'manageKeys' => $canManageKeys,
+                // A master key needs more than keys.manage (AppPolicy::manageMasterKeys);
+                // without it the page neither offers the type nor rotate and revoke on one.
+                'manageMasterKeys' => $canManageKeys && $user->can('manageMasterKeys', $app),
                 'viewSessions' => $canViewSessions,
                 'revokeSessions' => $user !== null && $user->can('manageSessions', $app),
                 'viewInstallations' => $canViewInstallations,
