@@ -363,9 +363,9 @@ commands:
                   $p = new PDO(($pg ? "pgsql" : "mysql").":host=".getenv("DB_HOST").";port=".getenv("P").";dbname=".getenv("DB_DATABASE"), getenv("DB_USERNAME"), getenv("DB_PASSWORD"));
                   $q = fn ($s) => $p->query($s)->fetchColumn();
                   printf("%-11s %s on %s\n", $e.":", $q($pg ? "show server_version" : "select version()"), getenv("P"));
-                  printf("  collation: %s\n", $q($pg ? "select concat_ws(chr(32), datlocprovider, datcollate, datctype) from pg_database where datname = current_database()" : "select concat_ws(chr(32), @@collation_server, @@character_set_server)"));
+                  printf("  collation: %s\n", $q($pg ? "select concat_ws(chr(32), datlocprovider, datcollate, datctype) from pg_database where datname = current_database()" : "select concat_ws(CHAR(32 USING utf8mb4), @@collation_server, @@character_set_server)"));
                   if (! $pg) {
-                      printf("  defaults:  %s\n", $q("select concat_ws(chr(32), @@global.time_zone, @@global.sql_mode)"));
+                      printf("  defaults:  %s\n", $q("select concat_ws(CHAR(32 USING utf8mb4), @@global.time_zone, @@global.sql_mode)"));
                   }
                 '
               done
@@ -1279,16 +1279,22 @@ jobs:
             # One --group per name: a comma-separated --group is deprecated in PHPUnit 11.5.
             groups=()
             # No here-string: CircleCI 2.1 reads a double less-than in a step as a parameter tag.
-            IFS=, read -ra names < <(printf '%s' "$PROBE_GROUPS")
-            for g in "${names[@]}"; do [ -n "$g" ] && groups+=(--group "$g"); done
+            # Steps run under bash -e: read must see a newline, or it returns 1 at end of input. An
+            # empty value gives an empty array, so no --group is passed and every probe runs.
+            IFS=, read -ra names < <(printf '%s\n' "$PROBE_GROUPS")
+            for g in "${names[@]}"; do
+              if [ -n "$g" ]; then groups+=(--group "$g"); fi
+            done
             for pair in << parameters.targets >>; do
               export "PROBE_$(echo "${pair%%:*}" | tr '[:lower:]' '[:upper:]')_PORT=${pair##*:}"
             done
             export PROBE_REPORT_DIR="$PWD/test-results/probes"
             mkdir -p "$PROBE_REPORT_DIR"
+            # Under bash -e a failing pipeline would end the step here, before the summary; with
+            # pipefail the pipeline's status is Pest's, kept for the exit below.
+            status=0
             php -d memory_limit=-1 vendor/bin/pest -c phpunit.dbprobe.xml --colors=never "${groups[@]}" \
-              --log-junit test-results/probes/junit.xml 2>&1 | tee test-results/probes/output.txt
-            status=${PIPESTATUS[0]}
+              --log-junit test-results/probes/junit.xml 2>&1 | tee test-results/probes/output.txt || status=$?
             php -r '
               $x = simplexml_load_file("test-results/probes/junit.xml");
               $t = $x->testsuite;
@@ -1350,8 +1356,7 @@ jobs:
               mkdir -p "$out"
               echo "=== ${SUITES} on ${engine} (${driver}, port ${port})"
               DB_CONNECTION="$driver" DB_PORT="$port" php -d memory_limit=-1 vendor/bin/pest -c phpunit.dbfocus.xml \
-                --testsuite="$SUITES" --colors=never --log-junit "$out/junit.xml" 2>&1 | tee "$out/output.txt"
-              [ "${PIPESTATUS[0]}" -eq 0 ] || status=1
+                --testsuite="$SUITES" --colors=never --log-junit "$out/junit.xml" 2>&1 | tee "$out/output.txt" || status=1
               php -r '
                 $x = simplexml_load_file($argv[1]);
                 $t = $x->testsuite;
