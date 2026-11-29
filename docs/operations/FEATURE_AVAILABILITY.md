@@ -332,10 +332,12 @@ What remains:
 
 ### Identifiers and names
 
-- A relation to `app_users` answers `201` for an existing app-user id and `422` for a
-  missing one, and `?include=` on it returns that user's display name, to app users and to
-  public keys. An app user who can write such a field can list the app's user names.
-- File upload ACLs validate `app_users` ids the same way, which is a second existence check.
+- Since 1.1.2 (R4) an app user may name in a relation to `app_users` only themselves, the
+  app users the record's ACL grants, and ids already on a record they can read. Any other
+  id is refused with the same `422` whether it exists or not, and `?include=` on such a
+  relation gives app users and public keys only the id, except an app user's own entry.
+  File upload ACLs from app users no longer refuse unknown ids; they are left out of the
+  stored ACL. See [IDENTIFIER_DISCLOSURE.md](IDENTIFIER_DISCLOSURE.md).
 - Signup ("This email is already registered for this app.") reveals whether an email
   address has an account. Since 1.1.2 `resend-verification` gives every address the same
   answer.

@@ -55,11 +55,29 @@ class RecordRelationResolver
             }
 
             if (($field['target_collection'] ?? null) === 'app_users') {
-                $relatedAppUsers = AppUser::query()
-                    ->where('app_id', $app->id)
-                    ->whereIn('id', $recordIds)
-                    ->get()
-                    ->keyBy('id');
+                // R4: an app user or a public key is told who an app user is only when it
+                // is the caller. Any other id comes back as withheldAppUser(), whether or
+                // not it exists, and is not looked up at all, so neither the body nor the
+                // query reveals another app user's name, signup time or existence.
+                $withheld = $this->appUserIdentityWithheld($user, $principal);
+                $self = $principal?->isAppUser() ? $principal->appUserId : null;
+                $lookup = $withheld
+                    ? array_values(array_filter($recordIds, fn (int $id): bool => $id === $self))
+                    : $recordIds;
+
+                $relatedAppUsers = $lookup === []
+                    ? new EloquentCollection
+                    : AppUser::query()
+                        ->where('app_id', $app->id)
+                        ->whereIn('id', $lookup)
+                        ->get()
+                        ->keyBy('id');
+
+                $present = fn (int $relationId): ?array => match (true) {
+                    $withheld && $relationId !== $self => $this->withheldAppUser($relationId, $app),
+                    $relatedAppUsers->has($relationId) => $this->normalizeAppUser($relatedAppUsers->get($relationId), $user, $principal, $app),
+                    default => null,
+                };
 
                 foreach ($records as $record) {
                     if ($this->fieldHiddenFor($record, $fieldName, $app, $user, $principal)) {
@@ -75,9 +93,7 @@ class RecordRelationResolver
                             ->values();
 
                         $resolved[$record->id][$fieldName] = $relationIds
-                            ->map(fn (int $relationId): ?array => $relatedAppUsers->has($relationId)
-                                ? $this->normalizeAppUser($relatedAppUsers->get($relationId), $user, $principal, $app)
-                                : null)
+                            ->map($present)
                             ->filter()
                             ->values()
                             ->all();
@@ -86,8 +102,8 @@ class RecordRelationResolver
                     }
 
                     $relationId = is_numeric($rawValue) ? (int) $rawValue : null;
-                    $resolved[$record->id][$fieldName] = $relationId !== null && $relatedAppUsers->has($relationId)
-                        ? $this->normalizeAppUser($relatedAppUsers->get($relationId), $user, $principal, $app)
+                    $resolved[$record->id][$fieldName] = $relationId !== null && $relationId > 0
+                        ? $present($relationId)
                         : null;
                 }
 
@@ -271,6 +287,57 @@ class RecordRelationResolver
             'data' => $data,
             'created_at' => $record->created_at?->toISOString(),
             'updated_at' => $record->updated_at?->toISOString(),
+        ];
+    }
+
+    /**
+     * R4: whether this caller is shown only the id of an included app user other than
+     * themselves. App users and public keys (javascript_key, client_key, dotnet_key, which
+     * ship inside the client) are; dashboard viewers and secret or master keys are not --
+     * what they see is decided in normalizeAppUser(), unchanged.
+     *
+     * Before R4 every caller got the display name and signup time of any app user a
+     * stored relation named, and an app user could store a relation to any existing id:
+     * together a roster harvest. Names are no longer shared between app users through
+     * Core; an app that wants them shown publishes them itself, for example in a
+     * `profiles` collection each user writes their own entry in.
+     */
+    protected function appUserIdentityWithheld(?\App\Models\User $user, ?PrincipalDTO $principal): bool
+    {
+        if ($user !== null) {
+            return false;
+        }
+
+        if (! $principal instanceof PrincipalDTO) {
+            return true;
+        }
+
+        if ($principal->isAppUser()) {
+            return true;
+        }
+
+        if ($principal->isKey()) {
+            return $principal->isPublicKey();
+        }
+
+        return ! $principal->isDashboardUser();
+    }
+
+    /**
+     * What a withheld caller gets for an app user: the id the relation already holds, and
+     * nothing else. The shape is the shape of normalizeAppUser(), so a client that reads
+     * `id` keeps working. It is the same for an id with no app user behind it.
+     *
+     * @return array<string, mixed>
+     */
+    protected function withheldAppUser(int $appUserId, App $app): array
+    {
+        return [
+            'id' => $appUserId,
+            'app_id' => $app->id,
+            'data' => new \stdClass,
+            'created_at' => null,
+            'updated_at' => null,
         ];
     }
 

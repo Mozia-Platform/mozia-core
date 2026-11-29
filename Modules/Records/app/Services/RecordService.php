@@ -170,7 +170,11 @@ class RecordService
     /**
      * Create a new record.
      *
+     * $nameableAppUserIds come from RelationAccessGuard::nameableAppUserIds() and are
+     * passed to every schema validation (R4).
+     *
      * @param  array{data: array<string, mixed>, acl?: array<string, mixed>}  $input
+     * @param  array<int, int>  $nameableAppUserIds
      */
     public function create(
         App $app,
@@ -178,8 +182,9 @@ class RecordService
         array $input,
         ?AppContext $context = null,
         ?PrincipalDTO $principal = null,
+        array $nameableAppUserIds = [],
     ): Record {
-        $this->schemaValidator->validateForCreate($input['data'], $collection);
+        $this->schemaValidator->validateForCreate($input['data'], $collection, $nameableAppUserIds);
 
         $createdBy = $principal?->isAppUser() ? $principal->appUserId : null;
         $acl = $input['acl'] ?? null;
@@ -212,7 +217,7 @@ class RecordService
             CloudHook::EVENT_AFTER_SAVE,
         ]);
 
-        $record = DB::transaction(function () use ($app, $collection, $input, $context, $acl, $createdBy): Record {
+        $record = DB::transaction(function () use ($app, $collection, $input, $context, $acl, $createdBy, $nameableAppUserIds): Record {
             // Inside the transaction, before the insert. The quota used to be asked by
             // middleware and answered from a cached count, which left a window the width
             // of a request: eight concurrent creates each read a total that did not yet
@@ -234,7 +239,7 @@ class RecordService
             // cannot be added to a record whose delete has already checked for references.
             $this->lockLegacyRuleTargets(
                 $collection, $input['data'], null,
-                fn () => $this->schemaValidator->validateForCreate($input['data'], $collection),
+                fn () => $this->schemaValidator->validateForCreate($input['data'], $collection, $nameableAppUserIds),
             );
 
             $data = $this->hookExecutor->execute(
@@ -267,6 +272,7 @@ class RecordService
      * Update a record's data, respecting readonly fields for the user.
      *
      * @param  array{data?: array<string, mixed>, acl?: array<string, mixed>}  $input
+     * @param  array<int, int>  $nameableAppUserIds  see create()
      */
     public function update(
         Record $record,
@@ -275,6 +281,7 @@ class RecordService
         ?App $app = null,
         ?Collection $collection = null,
         ?PrincipalDTO $principal = null,
+        array $nameableAppUserIds = [],
     ): Record {
         $previousRecordSnapshot = [
             'id' => $record->id,
@@ -292,7 +299,7 @@ class RecordService
             $effectiveCollection = $collection ?? $record->collection;
 
             if ($effectiveCollection) {
-                $this->schemaValidator->validateForUpdate($input['data'], $effectiveCollection);
+                $this->schemaValidator->validateForUpdate($input['data'], $effectiveCollection, $nameableAppUserIds);
             }
 
             $newData = $input['data'];
@@ -356,7 +363,7 @@ class RecordService
             $this->assertNoActiveHooks($hookApp, $hookCollection, $saveEvents);
         }
 
-        $record = DB::transaction(function () use ($record, $input, $updateData, $writtenData, $effectiveCollection, $hookApp, $hookCollection, $saveEvents): Record {
+        $record = DB::transaction(function () use ($record, $input, $updateData, $writtenData, $effectiveCollection, $hookApp, $hookCollection, $saveEvents, $nameableAppUserIds): Record {
             // Re-checked inside the transaction, before the write, so a hook activated after the
             // pre-flight check neither persists a row nor leaves the caller's model mutated.
             if ($hookApp && $hookCollection) {
@@ -367,7 +374,7 @@ class RecordService
             if ($effectiveCollection && $writtenData !== []) {
                 $this->lockLegacyRuleTargets(
                     $effectiveCollection, $writtenData, $record,
-                    fn () => $this->schemaValidator->validateForUpdate($input['data'], $effectiveCollection),
+                    fn () => $this->schemaValidator->validateForUpdate($input['data'], $effectiveCollection, $nameableAppUserIds),
                 );
             }
 
