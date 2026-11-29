@@ -36,6 +36,7 @@ use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
 use Laravel\Sanctum\PersonalAccessToken;
 use Laravel\Sanctum\Sanctum;
+use Plugins\RateLimit\RateLimitPlugin;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -169,7 +170,7 @@ class AppServiceProvider extends ServiceProvider
             // counts with Limit::after() would avoid that, but only by counting after the
             // response, which lets any number of concurrent requests through the check.
             $limits = [
-                Limit::perMinute($this->positiveRateLimitSetting('sdk_requests_per_minute', 120))
+                Limit::perMinute($this->perPrincipalSdkLimit($principal->appId))
                     ->by("{$prefix}:app:{$principal->appId}:".$this->sdkPrincipalKey($request, $principal)),
             ];
 
@@ -196,6 +197,21 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('app-reset-password', fn (Request $request) => Limit::perMinute(5)->by(
             $request->ip().'|reset',
         ));
+    }
+
+    /**
+     * The per-principal SDK budget of one app: the server's setting, lowered -- never
+     * raised -- by the app's own setting in the rate-limit plugin when that plugin is
+     * loaded and enabled for the app. The bucket key does not change with it.
+     */
+    protected function perPrincipalSdkLimit(int $appId): int
+    {
+        $serverLimit = $this->positiveRateLimitSetting('sdk_requests_per_minute', 120);
+        $plugin = $this->app->make(PluginManager::class)->get('rate-limit');
+
+        return $plugin instanceof RateLimitPlugin
+            ? $plugin->perPrincipalLimit($appId, $serverLimit)
+            : $serverLimit;
     }
 
     /**
