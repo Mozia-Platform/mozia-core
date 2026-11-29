@@ -2,13 +2,17 @@
 
 namespace App\Console\Commands;
 
-use App\Console\Concerns\RunsPostgresTools;
 use App\Support\Backup\BackupManifest;
+use App\Support\Backup\Tools\DumpTools;
+use App\Support\Database\Dialect\DialectResolver;
+use App\Support\Database\Dialect\Engine;
 use App\Support\Security\EncryptedDataProbe;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Str;
 use RuntimeException;
+use Symfony\Component\Process\Process;
 use Throwable;
 
 /**
@@ -18,41 +22,61 @@ use Throwable;
  * directory. Every refusal is decided before anything is written:
  *
  *   - the backup is complete and every artifact matches its checksum;
+ *   - the target database is the engine the backup came from (no cross-engine restore);
  *   - this APP_KEY is the one the data was encrypted with (by fingerprint);
  *   - this code knows every migration the backup's schema has;
  *   - the target database has no tables and the target disks hold no files.
  *
  * Then the files are unpacked into staging directories and checked object by object, the
- * database is restored in ONE transaction (`pg_restore --single-transaction
- * --exit-on-error`, so a failure leaves it empty), the staged files are moved into place,
- * and the result is verified: every file row has its object with the recorded checksum,
- * and the encrypted data decrypts. It never drops, truncates or overwrites anything; a
- * failure after the database step says exactly what is where.
+ * database is restored (on PostgreSQL in ONE transaction, `pg_restore --single-transaction
+ * --exit-on-error`, so a failure leaves it empty; on MySQL and MariaDB the dump's DDL
+ * commits as it goes, and a failure says so), the staged files are moved into place, and
+ * the result is verified: every file row has its object with the recorded checksum, and
+ * the encrypted data decrypts. It never drops, truncates or overwrites anything; a failure
+ * after the database step says exactly what is where.
+ *
+ * Where the official client cannot run in this container (MySQL 8.4 in the official image),
+ * the operator restores database.dump into an empty database on a host or in a sidecar,
+ * then runs this with --database-restored-externally: the database step is skipped, the
+ * database is checked to hold this backup (its migrations and file rows), and the files are
+ * restored and everything verified as usual.
  */
 class RestoreCommand extends Command
 {
-    use RunsPostgresTools;
-
     protected $signature = 'mozia:restore
                             {backup : The backup directory (the one containing manifest.json)}
-                            {--yes : Do not ask for confirmation}';
+                            {--yes : Do not ask for confirmation}
+                            {--database-restored-externally : MySQL/MariaDB: database.dump was already restored into this (previously empty) database with the official client; restore and verify the files}';
 
     protected $description = 'Restore a mozia:backup into an empty database and empty storage, verifying it end to end';
 
-    public function handle(EncryptedDataProbe $probe): int
+    public function handle(EncryptedDataProbe $probe, DumpTools $tools): int
     {
         $directory = rtrim((string) $this->argument('backup'), '/');
 
         // --- preflight: nothing is written before all of this passes -------------------
         try {
             $manifest = BackupManifest::verify($directory);
-            $this->tool([$this->binary('pg_restore'), '--list', $directory.'/database.dump'], 'pg_restore --list');
+            $source = Engine::tryFrom(BackupManifest::engine($manifest));
+
+            if ($source === null || ! $source->isSupported()) {
+                throw new RuntimeException('The backup names an unknown database engine ('.BackupManifest::engine($manifest).'). Nothing was restored.');
+            }
+
+            $tool = $tools->for($source);
+            $tool->verifyArchive($directory.'/database.dump');
         } catch (Throwable $e) {
             return $this->refuse($e->getMessage());
         }
 
-        if (DB::getDriverName() !== 'pgsql') {
-            return $this->refuse('The target database must be PostgreSQL.');
+        if (app(DialectResolver::class)->for()->engine() !== $source) {
+            return $this->refuse("The target database must be {$source->label()}: a backup restores only into the engine it was taken from. Nothing was restored.");
+        }
+
+        $restoredExternally = (bool) $this->option('database-restored-externally');
+
+        if ($restoredExternally && ! $source->isMySqlFamily()) {
+            return $this->refuse('--database-restored-externally is for MySQL and MariaDB. mozia:restore restores PostgreSQL itself, in one transaction. Nothing was restored.');
         }
 
         $expected = $manifest['app_key']['fingerprint'] ?? null;
@@ -70,10 +94,22 @@ class RestoreCommand extends Command
             return $this->refuse('The backup was taken from a newer schema than this code knows ('.count($unknown).' unknown migration(s), e.g. '.$unknown[0].'). Restore it with the Mozia version it came from. Nothing was restored.');
         }
 
-        $tables = (int) DB::scalar("SELECT count(*) FROM pg_tables WHERE schemaname = 'public'");
+        if ($restoredExternally) {
+            if (($mismatch = $this->externalRestoreMismatch($manifest)) !== null) {
+                return $this->refuse("This database does not hold this backup: {$mismatch}. Restore its database.dump into an EMPTY database with the official client first, then run this again. Nothing was restored.");
+            }
+        } else {
+            [$tables, $where] = $tool->targetTables();
 
-        if ($tables > 0) {
-            return $this->refuse("The target database is not empty ({$tables} table(s) in schema public). mozia:restore never restores over existing data: create an empty database for it. Nothing was restored.");
+            if ($tables > 0) {
+                return $this->refuse("The target database is not empty ({$tables} table(s) {$where}). mozia:restore never restores over existing data: create an empty database for it. Nothing was restored.");
+            }
+
+            try {
+                $tool->ensureRestorable($manifest);
+            } catch (Throwable $e) {
+                return $this->refuse($e->getMessage().' If this container cannot run the client, restore database.dump with the official client on a host or in a sidecar and pass --database-restored-externally (see BACKUP_RESTORE.md). Nothing was restored.');
+            }
         }
 
         $disks = $manifest['files']['disks'] ?? [];
@@ -103,7 +139,7 @@ class RestoreCommand extends Command
             foreach ($disks as $disk) {
                 $staging[$disk] = $this->diskRoot($disk).'.mozia-restore-staging';
                 File::ensureDirectoryExists($staging[$disk], 0700);
-                $this->tool(['tar', '-xzf', $directory."/files-{$disk}.tar.gz", '-C', $staging[$disk]], 'tar');
+                $this->tar(['tar', '-xzf', $directory."/files-{$disk}.tar.gz", '-C', $staging[$disk]]);
             }
 
             $this->checkObjects($directory.'/files.sha256', fn (string $disk): string => $staging[$disk] ?? '');
@@ -113,14 +149,17 @@ class RestoreCommand extends Command
             return $this->refuse('File restore check FAILED: '.$e->getMessage().' The database was not touched.');
         }
 
-        // --- the database, in one transaction ------------------------------------------
+        // --- the database (one transaction on PostgreSQL) -------------------------------
         try {
-            $this->tool([$this->binary('pg_restore'), '--exit-on-error', '--single-transaction', '--no-owner', '--no-privileges',
-                '--dbname='.(string) DB::connection()->getConfig('database'), $directory.'/database.dump'], 'pg_restore');
+            if (! $restoredExternally) {
+                $tool->restore($directory.'/database.dump');
+            }
         } catch (Throwable $e) {
             $this->discardStaging($staging);
 
-            return $this->refuse('Database restore FAILED and was rolled back; the target database is still empty. '.$e->getMessage());
+            return $this->refuse($tool->restoresAtomically()
+                ? 'Database restore FAILED and was rolled back; the target database is still empty. '.$e->getMessage()
+                : 'Database restore FAILED. '.$source->label().' commits the DDL in a dump as it goes, so the target database may now hold part of the backup: drop and recreate it, empty, before running mozia:restore again. Uploaded files were not touched. '.$e->getMessage());
         }
 
         // --- files into place ----------------------------------------------------------
@@ -165,6 +204,31 @@ class RestoreCommand extends Command
             : '  Next: `php artisan mozia:deployment-check`, then `php artisan up` if the source was left in maintenance mode.');
 
         return self::SUCCESS;
+    }
+
+    /**
+     * Why the connected database is not the backup restored by hand, or null when it is: the
+     * same migrations and the same number of file rows. A partial or different database
+     * differs in one of them.
+     *
+     * @param  array<string, mixed>  $manifest
+     */
+    protected function externalRestoreMismatch(array $manifest): ?string
+    {
+        try {
+            $migrations = DB::table('migrations')->pluck('migration')->sort()->values()->all();
+            $rows = DB::table('files')->count();
+        } catch (Throwable) {
+            return 'its migrations or files table cannot be read';
+        }
+
+        $expected = collect($manifest['migrations'] ?? [])->sort()->values()->all();
+
+        return match (true) {
+            $migrations !== $expected => count($migrations).' migration(s) recorded here, '.count($expected).' in the backup',
+            $rows !== ($manifest['files']['rows'] ?? null) => "{$rows} file row(s) here, ".($manifest['files']['rows'] ?? 0).' in the backup',
+            default => null,
+        };
     }
 
     /**
@@ -251,6 +315,19 @@ class RestoreCommand extends Command
             if (str_ends_with($path, '.mozia-restore-staging')) {
                 File::deleteDirectory($path);
             }
+        }
+    }
+
+    /**
+     * @param  list<string>  $command
+     */
+    protected function tar(array $command): void
+    {
+        $process = new Process($command, base_path(), null, null, null);
+        $process->run();
+
+        if (! $process->isSuccessful()) {
+            throw new RuntimeException("tar failed (exit {$process->getExitCode()}): ".Str::limit(trim($process->getErrorOutput()), 400));
         }
     }
 

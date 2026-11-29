@@ -59,11 +59,11 @@ test('each engine reports exactly its own lines', function (): void {
     sort($keys);
 
     $expected = match (erEngine()) {
-        // PGC-7 and DB-21b are the only lines PostgreSQL gains; its `database` row stays in
-        // the command, unchanged.
-        Engine::Postgres => ['database_unicode', 'record_shapes'],
+        // PGC-7, DB-21b and DB-12 are the only lines PostgreSQL gains; its `database` row
+        // stays in the command, unchanged.
+        Engine::Postgres => ['backup_tool', 'database_unicode', 'record_shapes'],
         Engine::MySql, Engine::MariaDb => [
-            'database', 'database_binlog', 'database_collation', 'database_composite_key',
+            'backup_tool', 'database', 'database_binlog', 'database_collation', 'database_composite_key',
             'database_field_indexes', 'database_isolation', 'database_sort_length', 'database_storage_engine',
             'database_strict_mode', 'database_temporal_columns', 'database_time_zone', 'record_shapes',
         ],
@@ -78,7 +78,8 @@ test("Core's connection options alone satisfy every engine check", function (): 
 
     foreach ($checks as $key => $check) {
         // PGC-7: a C/POSIX ctype without ICU is a warning about search, never a failure.
-        $allowed = erEngine() === Engine::Postgres && $key === 'database_unicode'
+        // DB-12: a test machine need not have the dump client; that is a warning too.
+        $allowed = (erEngine() === Engine::Postgres && $key === 'database_unicode') || $key === 'backup_tool'
             ? [RequirementCheck::OK, RequirementCheck::WARN]
             : [RequirementCheck::OK, RequirementCheck::INFO];
 

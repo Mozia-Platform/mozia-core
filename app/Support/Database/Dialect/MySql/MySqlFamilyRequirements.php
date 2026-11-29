@@ -2,6 +2,7 @@
 
 namespace App\Support\Database\Dialect\MySql;
 
+use App\Support\Database\Dialect\ChecksBackupTool;
 use App\Support\Database\Dialect\ChecksLegacyRecordShapes;
 use App\Support\Database\Dialect\Contracts\EngineRequirements;
 use App\Support\Database\Dialect\Engine;
@@ -23,6 +24,7 @@ use Throwable;
  */
 class MySqlFamilyRequirements implements EngineRequirements
 {
+    use ChecksBackupTool;
     use ChecksLegacyRecordShapes;
 
     /** The binary NO PAD collation per engine (P6, contract 4.7 and 4.9). */
@@ -78,6 +80,7 @@ class MySqlFamilyRequirements implements EngineRequirements
             $this->compositeKey(),
             $this->fieldIndexes(),
             $this->legacyRecordShapesCheck($this->connection, $this->dialect->recordShapes()),
+            $this->backupToolCheck($this->connection, $engine),
         ];
     }
 

@@ -4,6 +4,11 @@ use App\Casts\EncryptedPluginConfig;
 use App\Models\AppPlugin;
 use App\Models\User;
 use App\Support\Backup\BackupManifest;
+use App\Support\Backup\Tools\BackupToolUnavailable;
+use App\Support\Backup\Tools\DatabaseDumpTool;
+use App\Support\Backup\Tools\DumpTools;
+use App\Support\Database\Dialect\DialectResolver;
+use App\Support\Database\Dialect\Engine;
 use Illuminate\Encryption\Encrypter;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -12,9 +17,10 @@ use Modules\Apps\app\Models\App;
 
 /**
  * REL-08: the parts of backup and restore that decide whether anything happens at all.
- * The end-to-end rehearsal (pg_dump, pg_restore, two databases, HTTP checks) is a script
- * in the release evidence: it needs committed data and a second database, which
- * RefreshDatabase cannot provide.
+ * The end-to-end rehearsal (the engine's dump client, two databases, HTTP checks) is a
+ * script in the release evidence (G8): it needs committed data and a second database, which
+ * RefreshDatabase cannot provide. These run on every engine; a backup here records the
+ * engine under test.
  */
 function brDir(): string
 {
@@ -37,6 +43,7 @@ function brBackup(array $override = []): string
         'created_at' => '2026-11-09T00:00:00+00:00',
         'consistency' => 'maintenance-mode',
         'migrations' => BackupManifest::codeMigrations(),
+        'database' => ['engine' => brEngine()->value],
         'app_key' => ['fingerprint' => BackupManifest::currentFingerprint(), 'cipher' => 'AES-256-CBC', 'previous_keys' => 0],
         'files' => ['rows' => 0, 'objects' => 0, 'missing' => 0, 'bytes' => 0, 'disks' => [], 'object_storage' => 'included'],
         'artifacts' => [
@@ -47,6 +54,106 @@ function brBackup(array $override = []): string
     BackupManifest::write($dir, $manifest);
 
     return $dir;
+}
+
+function brEngine(): Engine
+{
+    return app(DialectResolver::class)->for()->engine();
+}
+
+/**
+ * Replace the dump tools with the real one for each engine, except where $override says.
+ * By default only the archive read is stubbed (the placeholder dump is not a real one), so
+ * the checks after it are what a test exercises.
+ *
+ * @param  array<string, Closure>  $override  method => replacement
+ */
+function brTools(array $override = []): void
+{
+    $override += ['verifyArchive' => fn (): int => 0];
+
+    app()->bind(DumpTools::class, fn () => new class($override) extends DumpTools
+    {
+        public function __construct(private array $override) {}
+
+        public function for(Engine $engine, ?\Illuminate\Database\Connection $connection = null): DatabaseDumpTool
+        {
+            return new class(parent::for($engine, $connection), $this->override) implements DatabaseDumpTool
+            {
+                public function __construct(private DatabaseDumpTool $tool, private array $override) {}
+
+                public function __call(string $method, array $arguments): mixed
+                {
+                    return isset($this->override[$method]) ? ($this->override[$method])(...$arguments) : $this->tool->{$method}(...$arguments);
+                }
+
+                public function engine(): Engine
+                {
+                    return $this->__call('engine', []);
+                }
+
+                public function name(): string
+                {
+                    return $this->__call('name', []);
+                }
+
+                public function ensureUsable(): void
+                {
+                    $this->__call('ensureUsable', []);
+                }
+
+                public function describe(): string
+                {
+                    return $this->__call('describe', []);
+                }
+
+                public function supportsOnline(): bool
+                {
+                    return $this->__call('supportsOnline', []);
+                }
+
+                public function capture(string $file, Closure $read): mixed
+                {
+                    return $this->__call('capture', [$file, $read]);
+                }
+
+                public function serverVersion(): string
+                {
+                    return $this->__call('serverVersion', []);
+                }
+
+                public function manifest(string $serverVersion): array
+                {
+                    return $this->__call('manifest', [$serverVersion]);
+                }
+
+                public function verifyArchive(string $file): int
+                {
+                    return $this->__call('verifyArchive', [$file]);
+                }
+
+                public function targetTables(): array
+                {
+                    return $this->__call('targetTables', []);
+                }
+
+                public function ensureRestorable(array $manifest): void
+                {
+                    $this->__call('ensureRestorable', [$manifest]);
+                }
+
+                public function restore(string $file): void
+                {
+                    $this->__call('restore', [$file]);
+                }
+
+                public function restoresAtomically(): bool
+                {
+                    return $this->__call('restoresAtomically', []);
+                }
+            };
+        }
+    });
 }
 
 afterEach(function (): void {
@@ -142,14 +249,8 @@ test('backup refuses to leave files on remote storage silently out of the backup
 
 test('restore refuses a backup encrypted under another key, or with no key', function (): void {
     $dir = brBackup(['app_key' => ['fingerprint' => BackupManifest::fingerprint('base64:'.base64_encode(random_bytes(32))), 'cipher' => 'AES-256-CBC', 'previous_keys' => 0]]);
-    // pg_restore --list runs first; stub it out so the key check is what is exercised.
-    $this->app->bind(\App\Console\Commands\RestoreCommand::class, fn () => new class extends \App\Console\Commands\RestoreCommand
-    {
-        protected function tool(array $command, string $tool): string
-        {
-            return '';
-        }
-    });
+    // The archive read runs first; stub it out so the key check is what is exercised.
+    brTools();
 
     $this->artisan('mozia:restore', ['backup' => $dir, '--yes' => true])
         ->expectsOutputToContain('APP_KEY does not match the backup')
@@ -162,19 +263,98 @@ test('restore refuses a backup encrypted under another key, or with no key', fun
 });
 
 test('restore refuses a target database that already has tables', function (): void {
-    $this->app->bind(\App\Console\Commands\RestoreCommand::class, fn () => new class extends \App\Console\Commands\RestoreCommand
-    {
-        protected function tool(array $command, string $tool): string
-        {
-            return '';
-        }
-    });
+    brTools();
 
     $this->artisan('mozia:restore', ['backup' => brBackup(), '--yes' => true])
         ->expectsOutputToContain('The target database is not empty')
         ->assertExitCode(1);
 
     expect(DB::table('migrations')->count())->toBe(count(BackupManifest::codeMigrations()));
+});
+
+// --- engines and client tools (Stage 2 DB-12) -------------------------------------------
+
+test('a backup made before 1.2.0 is a PostgreSQL backup', function (): void {
+    expect(BackupManifest::engine(['database' => ['driver' => 'pgsql', 'server_version' => '16.4']]))->toBe('pgsql')
+        ->and(BackupManifest::engine(['database' => ['driver' => 'mysql', 'engine' => 'mariadb']]))->toBe('mariadb')
+        ->and(BackupManifest::engine([]))->toBe('pgsql');
+});
+
+test('restore refuses a backup taken on another engine, before anything is written', function (): void {
+    brTools();
+    $other = brEngine() === Engine::Postgres ? Engine::MariaDb : Engine::Postgres;
+
+    $this->artisan('mozia:restore', ['backup' => brBackup(['database' => ['engine' => $other->value]]), '--yes' => true])
+        ->expectsOutputToContain("The target database must be {$other->label()}")
+        ->assertExitCode(1);
+});
+
+test('backup refuses --online where the dump cannot share the file list snapshot', function (): void {
+    brTools(['supportsOnline' => fn (): bool => false, 'name' => fn (): string => 'mariadb-dump']);
+    $destination = brDir();
+
+    $this->artisan('mozia:backup', ['destination' => $destination, '--online' => true])
+        ->expectsOutputToContain('--online is available on PostgreSQL only')
+        ->assertExitCode(1);
+
+    expect(File::glob("{$destination}/mozia-backup-*"))->toBe([]);
+});
+
+test('backup refuses clearly when no compatible client is present, and writes nothing', function (): void {
+    brTools([
+        'supportsOnline' => fn (): bool => true,
+        'ensureUsable' => fn () => throw new BackupToolUnavailable('No mysqldump and mysql on PATH.'),
+    ]);
+    $destination = brDir();
+
+    $this->artisan('mozia:backup', ['destination' => $destination, '--online' => true])
+        ->expectsOutputToContain('No mysqldump and mysql on PATH. Nothing was written.')
+        ->assertExitCode(1);
+
+    expect(File::glob("{$destination}/mozia-backup-*"))->toBe([]);
+});
+
+// --- MySQL 8.4 from a host or sidecar (owner decision on Q7) ------------------------------
+
+test('a dump made outside is taken in on MySQL and MariaDB only, and only if made after the site went down', function (): void {
+    $dump = brDir().'/sidecar.sql';
+    file_put_contents($dump, "-- MySQL dump\n");
+    touch($dump, time() - 3600);
+    $this->artisan('down');
+
+    try {
+        $expected = brEngine()->isMySqlFamily()
+            ? 'older than maintenance mode'
+            : '--database-dump is for MySQL and MariaDB';
+
+        $this->artisan('mozia:backup', ['destination' => brDir(), '--database-dump' => $dump])
+            ->expectsOutputToContain($expected)
+            ->assertExitCode(1);
+    } finally {
+        $this->artisan('up');
+    }
+});
+
+test('a database restored outside is accepted only when it holds the backup', function (): void {
+    brTools();
+
+    if (! brEngine()->isMySqlFamily()) {
+        $this->artisan('mozia:restore', ['backup' => brBackup(), '--yes' => true, '--database-restored-externally' => true])
+            ->expectsOutputToContain('--database-restored-externally is for MySQL and MariaDB')
+            ->assertExitCode(1);
+
+        return;
+    }
+
+    // The test database is migrated and has no files: it "holds" a backup of the same
+    // schema with no file rows, and not one with five.
+    $this->artisan('mozia:restore', ['backup' => brBackup(['files' => ['rows' => 5, 'objects' => 0, 'missing' => 0, 'bytes' => 0, 'disks' => [], 'object_storage' => 'included']]), '--yes' => true, '--database-restored-externally' => true])
+        ->expectsOutputToContain('This database does not hold this backup: 0 file row(s) here, 5 in the backup')
+        ->assertExitCode(1);
+
+    $this->artisan('mozia:restore', ['backup' => brBackup(), '--yes' => true, '--database-restored-externally' => true])
+        ->expectsOutputToContain('Restore complete and verified.')
+        ->assertExitCode(0);
 });
 
 // --- the deployment check sees a wrong key ----------------------------------------------
