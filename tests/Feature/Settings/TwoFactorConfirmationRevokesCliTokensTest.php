@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Event;
 use Laravel\Fortify\Actions\ConfirmTwoFactorAuthentication as FortifyConfirmTwoFactorAuthentication;
 use Laravel\Fortify\Events\TwoFactorAuthenticationConfirmed;
 use PragmaRX\Google2FA\Google2FA;
+use Tests\Support\ForcedWriteFailure;
 
 /*
  * A mozia-cli token minted before 2FA was confirmed was issued on the password alone.
@@ -181,20 +182,27 @@ test('confirming again on an already confirmed account is harmless and keeps its
 });
 
 test('a database failure during confirmation rolls back both the confirmation and the revocation', function () {
-    if (DB::connection()->getDriverName() !== 'pgsql') {
-        $this->markTestSkipped('Uses a PostgreSQL trigger to make the revocation fail for real.');
-    }
-
     [$user, $cli] = confirmationFixture($this);
     $secret = enableTwoFactor($this, $user);
+    $postgres = DB::connection()->getDriverName() === 'pgsql';
 
-    // A real database error at the revocation step, after confirmed_at was written.
-    DB::unprepared(<<<'SQL'
-        create function lm04_refuse_delete() returns trigger language plpgsql as $$
-        begin raise exception 'lm04: forced failure while revoking'; end $$;
-        create trigger lm04_refuse_delete before delete on personal_access_tokens
-        for each row execute function lm04_refuse_delete();
-    SQL);
+    // A database error at the revocation step, after confirmed_at was written: a real
+    // trigger on PostgreSQL; on MySQL and MariaDB, where creating one would commit the
+    // test's transaction, the same failure raised just before the delete.
+    $failure = $postgres ? null : ForcedWriteFailure::on(
+        DB::connection(),
+        fn (string $sql): bool => str_starts_with($sql, 'delete from `personal_access_tokens`'),
+        'lm04: forced failure while revoking',
+    );
+
+    if ($postgres) {
+        DB::unprepared(<<<'SQL'
+            create function lm04_refuse_delete() returns trigger language plpgsql as $$
+            begin raise exception 'lm04: forced failure while revoking'; end $$;
+            create trigger lm04_refuse_delete before delete on personal_access_tokens
+            for each row execute function lm04_refuse_delete();
+        SQL);
+    }
 
     asConfirmingUser($this, $user)->postJson(route('two-factor.confirm'), ['code' => confirmTotp($secret)])
         ->assertServerError();
@@ -202,7 +210,11 @@ test('a database failure during confirmation rolls back both the confirmation an
     expect($user->fresh()->two_factor_confirmed_at)->toBeNull()
         ->and(cliTokenIds($user))->toHaveCount(1);
 
-    DB::unprepared('drop trigger lm04_refuse_delete on personal_access_tokens; drop function lm04_refuse_delete();');
+    if ($postgres) {
+        DB::unprepared('drop trigger lm04_refuse_delete on personal_access_tokens; drop function lm04_refuse_delete();');
+    } else {
+        $failure->stop();
+    }
     Cache::flush();
 
     // Nothing was half-done: the same confirmation now succeeds and revokes.

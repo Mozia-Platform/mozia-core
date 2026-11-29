@@ -1,0 +1,54 @@
+<?php
+
+namespace Tests\Support;
+
+use Closure;
+use Illuminate\Database\Connection;
+use Illuminate\Database\QueryException;
+use PDOException;
+
+/**
+ * Make one kind of write fail, for the tests that check nothing is left half-done.
+ *
+ * PostgreSQL tests use a real trigger, created inside RefreshDatabase's transaction and
+ * rolled back with it. MySQL and MariaDB cannot do that: CREATE TRIGGER is DDL, which
+ * commits the test's transaction implicitly. There the failure is raised at the driver
+ * boundary instead, just before the matching statement would run, as the
+ * QueryException a SIGNAL from a trigger produces (SQLSTATE 45000): the statement never
+ * reaches the database, and the caller sees the same exception type at the same point.
+ */
+final class ForcedWriteFailure
+{
+    private bool $active = true;
+
+    /**
+     * @param  Closure(string): bool  $matches  given the lowercased SQL
+     */
+    private function __construct(private readonly Closure $matches, private readonly string $message) {}
+
+    /**
+     * @param  Closure(string): bool  $matches
+     */
+    public static function on(Connection $connection, Closure $matches, string $message): self
+    {
+        $failure = new self($matches, $message);
+
+        $connection->beforeExecuting(function (string $query, array $bindings, Connection $connection) use ($failure): void {
+            if ($failure->active && ($failure->matches)(strtolower($query))) {
+                throw new QueryException(
+                    (string) $connection->getName(),
+                    $query,
+                    $bindings,
+                    new PDOException("SQLSTATE[45000]: <<Unknown error>>: 1644 {$failure->message}"),
+                );
+            }
+        });
+
+        return $failure;
+    }
+
+    public function stop(): void
+    {
+        $this->active = false;
+    }
+}
