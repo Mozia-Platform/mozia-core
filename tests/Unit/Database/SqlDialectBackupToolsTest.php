@@ -639,3 +639,17 @@ test('"--" followed by any control character is a comment, as MySQL reads it', f
     // A minus sign before a digit is not a comment.
     expect(MySqlDumpInspection::of(btLines($dir, "INSERT INTO `apps` VALUES (--1,'a');\n"))->unexpected)->toBeNull();
 });
+
+/*
+ * N-22-1: G15's sidecar restore repeats the restore client's init command as text, so it
+ * cannot drift from the constant mozia:restore uses. Read from the script, not at gate
+ * time. G15's MySQL path comes from feat/db-docker-01: this holds once both are merged.
+ */
+test('the G15 sidecar restore starts the client exactly as mozia:restore does', function (): void {
+    $script = (string) file_get_contents(base_path('scripts/qualification/g15-docker-runtime.sh'));
+
+    expect(preg_match_all('/"--init-command=([^"]*)"/', $script, $m))->toBe(1)
+        ->and($m[1][0])->toBe(MySqlDumpTool::RESTORE_INIT_COMMAND)
+        ->and($m[1][0])->toContain("sql_mode='".MySqlDumpTool::RESTORE_SQL_MODE."'")
+        ->and($script)->toContain('--default-character-set=utf8mb4');
+});
