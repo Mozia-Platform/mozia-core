@@ -483,7 +483,13 @@ test('a string led by a tab and a newline still protects its target (DB-8b)', fu
         ->assertJsonPath('code', 'RELATION_DELETE_RESTRICTED');
 
     expect(Record::query()->find($customer->id))->not->toBeNull();
-})->with(["\t\n", "\n\t", "\x0B\f "]);
+})->with([
+    // Keyed: an unkeyed value becomes the test name, and a raw vertical tab or form feed
+    // there is not allowed in XML 1.0, which made junit.xml unreadable (F1).
+    'tab, newline' => ["\t\n"],
+    'newline, tab' => ["\n\t"],
+    'vertical tab, form feed, space' => ["\x0B\f "],
+]);
 
 test('a string padded with a Unicode space names no target, and checking it is no 500 (PGC-12)', function (string $space) {
     [$app, $owner, $customers] = odlApp();
