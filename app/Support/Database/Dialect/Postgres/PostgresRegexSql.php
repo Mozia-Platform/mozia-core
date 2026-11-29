@@ -5,6 +5,7 @@ namespace App\Support\Database\Dialect\Postgres;
 use App\Support\Database\Dialect\Contracts\RegexSql;
 use App\Support\Query\Regex\PortableRegex;
 use App\Support\Query\Regex\RegexFlavour;
+use Illuminate\Database\Connection;
 
 /**
  * PostgreSQL ARE through `~`, which is case-sensitive. ARE's defaults are already the D3
@@ -26,4 +27,7 @@ class PostgresRegexSql implements RegexSql
     {
         return $regex->render(new RegexFlavour(prefix: '', anyChar: '.', start: '^', end: '$'));
     }
+
+    /** ARE fails a statement it cannot finish (57014 under statement_timeout); nothing is only warned. */
+    public function raiseSuppressedFailure(Connection $connection): void {}
 }

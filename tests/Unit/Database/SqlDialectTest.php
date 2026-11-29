@@ -163,7 +163,7 @@ test('MySQL-family JSON expressions are unchanged apart from the P2 path quoting
     // F-DB4-1: byte equality, one binding (SqlDialectJsonTest).
     expect($equals->sql)->toBe('(X IS NOT NULL AND CAST(X AS BINARY) = CAST(? AS BINARY))')
         ->and($equals->bindings)->toBe(['v'])
-        ->and((new MySqlFamilyRegexSql)->matches('E'))->toBe('E REGEXP ?');
+        ->and((new MySqlFamilyRegexSql)->matches('E'))->toBe('CONVERT(E USING utf8mb4) COLLATE utf8mb4_bin REGEXP ?'); // C1, form T
 });
 
 test('RecordQueryBuilder asks the dialect of the records connection', function (string $driver, string $string, string $missing) {
