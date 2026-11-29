@@ -15,10 +15,15 @@ use InvalidArgumentException;
  * expiry. Record version history and analytics are product data, not logs, and are not
  * prunable at all without an owner-approved policy.
  *
- * Every deletion is per app and per batch: `DELETE ... WHERE id IN (SELECT id ... LIMIT n)`,
- * each batch its own statement. A run that is interrupted keeps the batches it committed and
- * loses nothing else; the next run picks up where it stopped. The cutoff is fixed by the
- * caller once per run, so rows that age past it mid-run wait for the next one.
+ * Every deletion is per app and per batch: the batch's ids are selected first
+ * (`SELECT id ... ORDER BY id LIMIT n`), then deleted by that list, each batch its own
+ * statement. A run that is interrupted keeps the batches it committed and loses nothing
+ * else; the next run picks up where it stopped. The cutoff is fixed by the caller once per
+ * run, so rows that age past it mid-run wait for the next one.
+ *
+ * The batch is not one `DELETE ... WHERE id IN (SELECT id ... LIMIT n)`: MySQL and MariaDB
+ * refuse `LIMIT` in an `IN` subquery (1235) and a subquery on the table being deleted from
+ * (1093). Selecting first works on every engine and deletes the same rows (Core 1.2.0, P1).
  */
 class RetentionPruner
 {
@@ -112,10 +117,15 @@ class RetentionPruner
      */
     public function pruneBatch(string $category, int $appId, CarbonImmutable $cutoff, int $limit): int
     {
-        $definition = $this->definition($category);
-        $ids = $this->eligible($category, $appId, $cutoff)->select('id')->orderBy('id')->limit(max(1, $limit));
+        $ids = $this->eligible($category, $appId, $cutoff)->orderBy('id')->limit(max(1, $limit))->pluck('id')->all();
 
-        return DB::table($definition['table'])->whereIn('id', $ids)->delete();
+        if ($ids === []) {
+            return 0;
+        }
+
+        // The eligibility condition goes with the ids: a row that stopped being eligible
+        // between the two statements is kept. Only rows eligible when the delete runs go.
+        return $this->eligible($category, $appId, $cutoff)->whereIn('id', $ids)->delete();
     }
 
     /**
