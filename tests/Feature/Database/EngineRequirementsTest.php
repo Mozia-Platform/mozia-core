@@ -191,9 +191,9 @@ test('a missing security path is a critical failure in every environment', funct
 test('an unsupported engine is refused in production and reported elsewhere', function (): void {
     $command = new class extends DeploymentCheckCommand
     {
-        public function judge(string $driver): array
+        public function judge(): array
         {
-            return $this->unsupportedEngineCheck($driver);
+            return $this->unsupportedEngineCheck(Engine::Unsupported);
         }
 
         public function lines(): array
@@ -202,13 +202,13 @@ test('an unsupported engine is refused in production and reported elsewhere', fu
         }
     };
 
-    expect($command->judge('sqlite')['state'])->toBe('WARN')
+    expect($command->judge()['state'])->toBe('WARN')
         ->and($command->lines())->toBe([]);
 
     app()->detectEnvironment(fn (): string => 'production');
 
-    expect($command->judge('sqlite')['state'])->toBe('FAIL')
-        ->and($command->judge('sqlite')['detail'])->toContain('sqlite');
+    expect($command->judge()['state'])->toBe('FAIL')
+        ->and($command->judge()['detail'])->toContain('does not support this database');
 });
 
 test('deployment-check prints the engine lines and the partitioning note', function (): void {

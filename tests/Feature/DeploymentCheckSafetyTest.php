@@ -241,7 +241,7 @@ test('the deployment check names the connected server version', function (): voi
         $num = (int) DB::selectOne('SHOW server_version_num')->server_version_num;
         $expected = 'PostgreSQL '.intdiv($num, 10000).'.'.($num % 10000);
     } elseif (! $engine->isSupported()) {
-        $expected = DB::connection()->getDriverName();
+        $expected = Engine::Unsupported->label();
     } else {
         preg_match('/^\d+\.\d+\.\d+/', (string) DB::selectOne('select version() as v')->v, $m);
         $expected = $engine->label().' '.$m[0];
