@@ -5,8 +5,15 @@
 > Until then **Core 1.1.2 is the current release, and PostgreSQL 16 is the only supported
 > database engine.** Statements below about MySQL and MariaDB describe what 1.2.0 is built to
 > do, not a qualified result.
+>
+> **Qualification so far:**
+> - **F1, the backend suite: passed** on all 8 combinations (PostgreSQL 16, MySQL 8.4,
+>   MariaDB 10.11 and MariaDB 11.4, each on PHP 8.2 and 8.4), at `afe76a8`
+>   (`rc/core-1.2.0-rc1`), 3331 passing tests per job.
+> - **F2, the extended release gates: pending.**
+> - **F3, the Mozia Examples security suite: pending.**
 
-<!-- QUALIFICATION SUMMARY: pending. Nothing below has been qualified. Replace this comment, in the style of the 1.1.2 notes, with the results and pipeline ids once they exist. Planned matrix (owner decision): the backend suite on all 8 combinations (PostgreSQL 16, MySQL 8.4, MariaDB 10.11, MariaDB 11.4, each on PHP 8.2 and 8.4); the engine-dependent extended gates on PHP 8.4 only for MySQL and MariaDB, and on both PHP versions for PostgreSQL; the Mozia Examples security suite. Record no result that has not run. -->
+<!-- QUALIFICATION SUMMARY: partial. F1 recorded above; F2 (engine-dependent extended gates on PHP 8.4 for MySQL and MariaDB, both PHP versions for PostgreSQL) and F3 (Mozia Examples security suite) pending. Add pipeline ids and remove "not qualified" only when every gate has passed. Record no result that has not run. -->
 
 ## Breaking behaviour changes
 
@@ -351,6 +358,48 @@ It now denies access instead. The uploader keeps access, and `read.public: true`
 read. The file listing already left such files out, so the listing and single-file reads now
 agree.
 
+### Numeric `where` keys filter (PGC-15)
+
+A `where` condition on a field whose name is a number, such as `{"10": "ten"}`, was dropped:
+PHP read the key as an integer and the parser skipped it, so every readable record matched.
+This was the case in every earlier release, 1.1.2 included. The condition now filters on that
+field on every engine. A JSON list sent as `where` (for example `["a"]`) now filters on the
+fields `"0"`, `"1"`, … instead of being ignored.
+
+A filter on a field named with a number that is hidden from the caller is now refused with
+`422`, like a filter on any other hidden field. The message names only the field sent, so the
+answer is the same whatever value was guessed.
+
+### `?include=` keeps a relation field named `"0"`
+
+`?include=0,1` resolved only the field `"1"`: the include list dropped the name `"0"`. It now
+resolves both, on every engine.
+
+### Paging over a boolean field no longer fails
+
+A page ordered by a field whose last value on the page was `false` produced a cursor that the
+next request refused with `422 CURSOR_INVALID`. The next page is now served.
+
+### MySQL: exponent-form ids in relation references
+
+On MySQL 8.4 the relation reference check read a numeric string such as `"1e4"` or `"1E+2"` as
+`1`, and a large number rendered with an exponent the same way, so a restricted delete checked
+the wrong record. It now reads them as PHP does (`"1e4"` is `10000`), as PostgreSQL and MariaDB
+already did.
+
+### Search on MariaDB
+
+- **Record data is stored without `\u` and `\/` escapes.** Core now writes record `data` with
+  non-ASCII characters and `/` as they are, so MariaDB, which keeps JSON text as written,
+  stores them unescaped and search finds them. PostgreSQL and MySQL store the same value
+  either way, and responses are unchanged on every engine.
+- **Search matches only strings, case-insensitively.** On MariaDB search matched numbers,
+  booleans and `null` by their text, and could match case-sensitively. It now follows the
+  rule of every engine ([D1](#search-matches-field-names-and-string-values-d1-pgc-1)).
+- **Fail-closed rows** (a known limitation, below): on MariaDB a record whose stored `data` or
+  ACL still holds an escaped character never matches search for a caller who has hidden
+  fields on it.
+
 ### DevTools and Dashboard listings
 
 DevTools' records by collection and the Dashboard relation picker apply the record read ACL in
@@ -508,6 +557,7 @@ Dashboard users, in the Dashboard. They are not defects.
 | Timestamp columns (D6) | `timestamp` | `DATETIME`, in UTC (no 2038 limit) |
 | Ordering of strings longer than 1024 bytes | whole string | strings equal over their first 1024 bytes are ordered by id |
 | Object key order in stored `data` | sorted | MySQL sorts; MariaDB keeps insertion order. Clients must not depend on key order on any engine |
+| `.` in `$regex` against CR LF | one character each | MySQL 8.4: one `.` matches the pair CR LF (`\r\n`) as one character; MariaDB: one character each |
 | Backup client | `pg_dump` (in the Docker image) | MySQL 8.4: the official Oracle client, outside the image ([Backups](#backups-on-mysql-84)); MariaDB: `mariadb-dump` (in the image) |
 
 The engine name and its capabilities are shown to every signed-in Dashboard user; no public
@@ -632,3 +682,11 @@ where a section above changes them. In addition:
 - **`indexed: true` builds no index on MySQL and MariaDB**, so large sorted queries are
   slower there.
 - **MySQL 8.4 backups need the Oracle client outside the Docker image.**
+- **On MySQL 8.4, `.` in `$regex` matches CR LF as one character.** With the dot-all
+  matching every engine uses, MySQL treats the pair `\r\n` as a single character, so a
+  pattern can match a string with CR LF on MySQL and not on PostgreSQL or MariaDB (PRB-12).
+- **On MariaDB, escaped characters close search for callers with hidden fields.** A record
+  whose stored `data` or ACL contains a character that is still escaped (`"`, `\`, a control
+  character, or a non-ASCII character in the ACL) never matches search for a caller who has
+  hidden fields on that record. This fails closed: the record is not found, and nothing hidden
+  is revealed. Other callers, PostgreSQL and MySQL are unaffected.
