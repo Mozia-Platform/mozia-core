@@ -362,7 +362,10 @@ class RecordQueryBuilder
 
         $value = $this->normalizeCursorValue($field, $field === 'id' ? (int) $raw : $raw);
 
-        if ($value === false) {
+        // false means an unreadable timestamp, and only for a timestamp: on a data field
+        // false is the cursor value of a stored boolean (F-1), which this check refused as
+        // CURSOR_INVALID, so a walk ordered by a field holding `false` stopped there.
+        if ($value === false && in_array($field, ['created_at', 'updated_at'], true)) {
             throw self::cursorError(self::CURSOR_INVALID);
         }
 
