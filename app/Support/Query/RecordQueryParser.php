@@ -206,9 +206,11 @@ class RecordQueryParser
         }
 
         foreach ($where as $field => $constraint) {
-            if (! is_string($field)) {
-                continue;
-            }
+            // PHP turns a numeric key such as "10" into the integer 10 when it decodes the
+            // JSON, so `{"10": "ten"}` arrived with an int key and was skipped here: the
+            // condition vanished and every record matched. Field names are strings (R6 makes
+            // numeric names first-class, and validateFieldName() admits them).
+            $field = (string) $field;
 
             if ($conditionCount >= self::MAX_CONDITIONS) {
                 throw ValidationException::withMessages([
