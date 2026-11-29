@@ -121,26 +121,36 @@ function a6Fixture(): array
  * Run $race from RecordService's hook pre-flight -- after the controller's F6 check and
  * the service's validation, before (create) or inside (update) the write's transaction,
  * ahead of its locks. The one point where a single process can play a concurrent commit.
+ *
+ * One executor per test, installed by the first call; later calls only change its $race.
+ * The route keeps the controller the first request resolved, and with it that request's
+ * RecordService and executor: an executor installed after it would never run, and the
+ * first $race would play again on every later request of the test.
  */
 function a6DuringWrite(?Closure $race): void
 {
-    $executor = new class extends HookExecutor
-    {
-        public ?Closure $race = null;
+    $executor = app()->bound(HookExecutor::class) ? app(HookExecutor::class) : null;
 
-        public function hasAnyHooks(int $appId, int $collectionId, array $eventTypes): bool
+    if (! is_object($executor) || ! property_exists($executor, 'race')) {
+        $executor = new class extends HookExecutor
         {
-            if ($this->race !== null) {
-                ($this->race)();
+            public ?Closure $race = null;
+
+            public function hasAnyHooks(int $appId, int $collectionId, array $eventTypes): bool
+            {
+                if ($this->race !== null) {
+                    ($this->race)();
+                }
+
+                return parent::hasAnyHooks($appId, $collectionId, $eventTypes);
             }
+        };
 
-            return parent::hasAnyHooks($appId, $collectionId, $eventTypes);
-        }
-    };
+        app()->instance(HookExecutor::class, $executor);
+        app()->forgetInstance(RecordService::class);
+    }
+
     $executor->race = $race;
-
-    app()->instance(HookExecutor::class, $executor);
-    app()->forgetInstance(RecordService::class);
 }
 
 /** What a concurrent revoke of Carol's read grant on $record commits. */
