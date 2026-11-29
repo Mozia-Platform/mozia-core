@@ -99,7 +99,10 @@ them**, and nothing can recover that data without the original key.
   secret manager, recorded with the installation name, the fingerprint and the date.
   Never put it in the backup directory, in a ticket, or in a chat.
 - **Rotation:** put the old key in `APP_PREVIOUS_KEYS` so existing data still decrypts.
-  Take a new backup afterwards: its fingerprint is the new key's.
+  Take a new backup afterwards: its fingerprint is the new key's. Since 1.1.2 an app whose
+  enabled rate-limit plugin configuration no longer decrypts answers `500` to every
+  authenticated SDK request; see
+  [RATE_LIMITS.md](RATE_LIMITS.md#a-stored-setting-that-no-longer-decrypts).
 
 ### Off-device copies (owner action)
 

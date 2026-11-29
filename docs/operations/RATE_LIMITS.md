@@ -183,6 +183,33 @@ middleware has already matched to the route's app (a key or session of another a
 gets this far), so one app's setting never applies to another's requests. Nothing is
 cached: a change or a disabled plugin applies from the next request.
 
+### A stored setting that no longer decrypts
+
+Plugin configuration is stored encrypted with `APP_KEY`, and since 1.1.2 an enabled
+rate-limit plugin's configuration is decrypted on every authenticated SDK request of its
+app. If it can no longer be decrypted, for example because `APP_KEY` was replaced without
+the old key in `APP_PREVIOUS_KEYS`, Core does not guess a limit: **every authenticated SDK
+request of that app answers `500`** until the setting is readable again. This is
+deliberate. Falling back to the server's limit would silently drop a limit the owner
+configured. Apps without an enabled rate-limit plugin are not affected.
+
+- **Rotate `APP_KEY` only with the old key in `APP_PREVIOUS_KEYS`**
+  ([BACKUP_RESTORE.md](BACKUP_RESTORE.md)). `mozia:deployment-check` reports
+  `encryption: FAIL` when stored secrets do not decrypt; run it after any key change or
+  restore.
+- **To recover**, either put the old key back in `APP_PREVIOUS_KEYS`, which makes every
+  stored secret readable again, or, if the old key is lost, remove the app's rate-limit
+  setting and save it again:
+  1. `DELETE /api/apps/{app}/plugins/rate-limit` as a member who may manage the app's
+     plugins. It deletes the stored row without reading it, and the app's SDK requests use
+     the server's limit from the next request.
+  2. `POST /api/apps/{app}/plugins` with `{"plugin_id": "rate-limit", "config":
+     {"requests_per_minute": N}}` to enable the plugin again with a new setting, encrypted
+     under the current key.
+
+  Saving the setting with `PUT` while the unreadable row still exists does not work: the
+  save merges with the stored configuration and so needs to read it.
+
 ## Dashboard password routes
 
 Laravel Fortify registers three Dashboard routes without a throttle. Since 1.1.2 Core

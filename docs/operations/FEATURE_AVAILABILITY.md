@@ -448,7 +448,9 @@ Since 1.1.2 the "Per-App Rate Limit" plugin's `requests_per_minute` is enforced 
 per-principal SDK limit of its app, and only where it is lower than the server's
 `MOZIA_RATE_LIMIT_SDK_REQUESTS`. It cannot raise that limit or change the app ceiling or the
 unauthenticated limit; a value it cannot enforce is refused when saved. Up to 1.1.1 it was
-stored and reported but enforced nowhere. See
+stored and reported but enforced nowhere. If an enabled setting can no longer be decrypted
+(an `APP_KEY` changed without `APP_PREVIOUS_KEYS`), every authenticated SDK request of that
+app answers `500` rather than run without the configured limit. See
 [RATE_LIMITS.md](RATE_LIMITS.md#per-app-limit-rate-limit-plugin).
 
 ## Error contract

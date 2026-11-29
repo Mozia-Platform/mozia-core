@@ -387,6 +387,12 @@ Saving a value that is not a whole number from 1 up to the server's
 before 1.1.2 above the server's limit, or unusable, is ignored: the server's limit applies,
 and `GET /rate-limit/config` reports the limit actually enforced.
 
+The setting is read, and decrypted, on every authenticated SDK request of its app. If an
+enabled setting can no longer be decrypted, because `APP_KEY` was changed without the old
+key in `APP_PREVIOUS_KEYS`, every authenticated SDK request of that app answers `500`: Core
+does not run without a limit the owner configured. Before 1.1.2 only the plugin's own
+routes failed. See [Operator actions](#operator-actions).
+
 ### Dashboard password routes are throttled (#43)
 
 Laravel Fortify registers three Dashboard routes without a throttle: `POST /forgot-password`
@@ -753,6 +759,13 @@ No new settings, and no default changes.
    `422`. Sending back a stored value unchanged, `null`, or no key is accepted.
 10. **Several operators behind one address** share the 6-a-minute budget for forgot and
     reset password.
+11. **Rotate `APP_KEY` only with the old key in `APP_PREVIOUS_KEYS`.** An app whose enabled
+    rate-limit plugin setting no longer decrypts answers `500` to every authenticated SDK
+    request. Run `mozia:deployment-check` after any key change or restore (`encryption:
+    FAIL` means stored secrets do not decrypt). To recover, put the old key back in
+    `APP_PREVIOUS_KEYS`; if it is lost, delete the app's rate-limit setting
+    (`DELETE /api/apps/{app}/plugins/rate-limit`) and enable it again with a new value
+    ([RATE_LIMITS.md](RATE_LIMITS.md#a-stored-setting-that-no-longer-decrypts)).
 
 ## Known open issues
 
