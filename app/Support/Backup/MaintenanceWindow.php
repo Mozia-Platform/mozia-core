@@ -6,6 +6,7 @@ use App\Support\Database\Dialect\DialectResolver;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Throwable;
 
 /**
@@ -39,7 +40,8 @@ final class MaintenanceWindow
     public static function open(): void
     {
         try {
-            if (! self::recorded()) {
+            // PostgreSQL: no database I/O at all (ARCH_REVIEW_WAVE2 §19).
+            if (! self::onMySqlFamily()) {
                 return;
             }
 
@@ -54,11 +56,11 @@ final class MaintenanceWindow
         }
     }
 
-    /** `up`: the open window ends. Never raises. */
+    /** `up`: the open window ends. Never raises. PostgreSQL: no database I/O. */
     public static function close(): void
     {
         try {
-            if (self::recorded()) {
+            if (self::onMySqlFamily()) {
                 DB::table(self::TABLE)->whereNull('ended_at')->update(['ended_at' => CarbonImmutable::now('UTC')->format('Y-m-d H:i:s')]);
             }
         } catch (Throwable $e) {
@@ -75,7 +77,7 @@ final class MaintenanceWindow
     public static function current(): ?array
     {
         try {
-            if (! app()->isDownForMaintenance() || ! self::recorded()) {
+            if (! app()->isDownForMaintenance() || ! self::onMySqlFamily()) {
                 return null;
             }
 
@@ -91,8 +93,24 @@ final class MaintenanceWindow
         return ['token' => (string) $row->token, 'started_at' => CarbonImmutable::parse((string) $row->started_at, 'UTC')];
     }
 
-    /** Windows are recorded on the engines whose dumps can be made outside: MySQL, MariaDB. */
-    private static function recorded(): bool
+    /**
+     * After a restore on MySQL or MariaDB (R-19-1): the restored database must not carry the
+     * source installation's windows, or its token. Nothing to do when the backup predates
+     * the table. Raises on failure: the caller reports the restore as incomplete.
+     */
+    public static function forgetRestored(): void
+    {
+        if (self::onMySqlFamily() && Schema::hasTable(self::TABLE)) {
+            DB::table(self::TABLE)->delete();
+        }
+    }
+
+    /**
+     * Windows are recorded on the engines whose dumps can be made outside: MySQL, MariaDB.
+     * Resolving the dialect runs no query; on the `pgsql` driver nothing here touches the
+     * database.
+     */
+    private static function onMySqlFamily(): bool
     {
         return app(DialectResolver::class)->for()->engine()->isMySqlFamily();
     }

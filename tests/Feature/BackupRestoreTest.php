@@ -347,6 +347,22 @@ function brDump(string $completedAt, ?string $token = null, bool $windowTable = 
 test('php artisan down opens a window with a fresh token on MySQL and MariaDB, and up ends it', function (): void {
     $windows = fn () => DB::table('maintenance_windows')->orderBy('id')->get(['token', 'ended_at']);
 
+    if (! brEngine()->isMySqlFamily()) {
+        // PostgreSQL's down and up do no database I/O at all (ARCH_REVIEW_WAVE2 §19).
+        $queries = [];
+        DB::listen(function ($query) use (&$queries): void {
+            $queries[] = $query->sql;
+        });
+
+        $this->artisan('down');
+        $this->artisan('up');
+
+        expect($queries)->toBe([])
+            ->and($windows())->toHaveCount(0);
+
+        return;
+    }
+
     $this->artisan('down');
     $first = $windows();
     $this->artisan('up');
@@ -354,13 +370,6 @@ test('php artisan down opens a window with a fresh token on MySQL and MariaDB, a
     $this->artisan('down');
     $second = $windows();
     $this->artisan('up');
-
-    if (! brEngine()->isMySqlFamily()) {
-        // PostgreSQL's down and up write nothing new.
-        expect($first)->toHaveCount(0)->and($second)->toHaveCount(0)->and($windows())->toHaveCount(0);
-
-        return;
-    }
 
     expect($first)->toHaveCount(1)
         ->and($first[0]->token)->toMatch('/^[0-9a-f]{64}$/')
@@ -460,9 +469,14 @@ test('a database restored outside is accepted only when it holds the backup', fu
         ->expectsOutputToContain('This database does not hold this backup: 0 file row(s) here, 5 in the backup')
         ->assertExitCode(1);
 
+    // R-19-1: the source installation's window, restored with the data, is cleared.
+    DB::table('maintenance_windows')->insert(['token' => str_repeat('ab', 32), 'started_at' => now()->utc(), 'ended_at' => now()->utc()]);
+
     $this->artisan('mozia:restore', ['backup' => brBackup(), '--yes' => true, '--database-restored-externally' => true])
         ->expectsOutputToContain('Restore complete and verified.')
         ->assertExitCode(0);
+
+    expect(DB::table('maintenance_windows')->count())->toBe(0);
 });
 
 // --- the deployment check sees a wrong key ----------------------------------------------

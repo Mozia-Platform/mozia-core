@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Support\Backup\BackupManifest;
+use App\Support\Backup\MaintenanceWindow;
 use App\Support\Backup\Tools\DatabaseDumpTool;
 use App\Support\Backup\Tools\DumpTools;
 use App\Support\Database\Dialect\DialectResolver;
@@ -175,6 +176,16 @@ class RestoreCommand extends Command
             }
         }
 
+        // R-19-1: the restored database must not carry the source installation's maintenance
+        // windows, or its token (MySQL/MariaDB; nothing on PostgreSQL).
+        try {
+            MaintenanceWindow::forgetRestored();
+        } catch (Throwable $e) {
+            $this->discardStaging($staging);
+
+            return $this->refuse('RESTORE INCOMPLETE: the database is restored, but its maintenance_windows rows, which belong to the source installation, could not be cleared ('.get_class($e).'). Delete every row of maintenance_windows, then run mozia:restore again with --database-restored-externally. Uploaded files were not touched.');
+        }
+
         // --- files into place ----------------------------------------------------------
         foreach ($staging as $disk => $path) {
             $root = $this->diskRoot($disk);
@@ -236,8 +247,13 @@ class RestoreCommand extends Command
         }
 
         // Every table and its row count, as the backup counted them (QA2-DB12-2): a partial
-        // restore, or a restore of another dump, differs.
+        // restore, or a restore of another dump, differs. maintenance_windows may already be
+        // empty: R-19-1 clears it after every restore, and a re-run follows a failed clear.
         try {
+            if (isset($manifest['database']['tables'][MaintenanceWindow::TABLE]) && DB::table(MaintenanceWindow::TABLE)->count() === 0) {
+                $manifest['database']['tables'][MaintenanceWindow::TABLE] = 0;
+            }
+
             $tool->verifyRestored($manifest);
         } catch (Throwable $e) {
             return rtrim(str_replace('The database does not hold this backup: ', '', $e->getMessage()), '.');
