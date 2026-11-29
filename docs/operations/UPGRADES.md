@@ -202,8 +202,9 @@ Records written by keys or the dashboard without a `read` grant are public by de
 are not part of this audit.
 
 **Limits of the audit:**
-- **PostgreSQL only.** The queries use PostgreSQL's `jsonb` functions. PostgreSQL 16 is
-  the only supported engine; there is no audit query for any other engine.
+- **One block per engine.** Each step has a PostgreSQL block and a MySQL 8.4 / MariaDB
+  block. They select and change exactly the same rows; run the one for your engine. The
+  `read` test in each is the clause the record listing itself uses on that engine.
 - **Deleted creators drop out.** `records.created_by` is `ON DELETE SET NULL`. If an app
   user row was deleted directly in SQL (there is no API for it), their records now have
   `created_by` null. They fall outside the `created_by IS NOT NULL` criterion but stay
@@ -212,7 +213,7 @@ are not part of this audit.
 - **Restores bring rows back.** Restoring a backup taken before remediation
   (`mozia:restore`) restores the old ACLs. Re-run the audit after any restore.
 
-**1. Count (read-only)** on PostgreSQL, per app and collection:
+**1. Count (read-only)**, per app and collection. PostgreSQL:
 
 ```sql
 SELECT r.app_id, r.collection_id, count(*) AS public_by_omission
@@ -220,6 +221,18 @@ FROM records r
 WHERE r.created_by IS NOT NULL
   AND r.deleted_at IS NULL
   AND COALESCE(jsonb_typeof(r.acl -> 'read'), 'null') = 'null'
+GROUP BY r.app_id, r.collection_id
+ORDER BY r.app_id, r.collection_id;
+```
+
+MySQL 8.4 and MariaDB:
+
+```sql mysql
+SELECT r.app_id, r.collection_id, COUNT(*) AS public_by_omission
+FROM records r
+WHERE r.created_by IS NOT NULL
+  AND r.deleted_at IS NULL
+  AND COALESCE(JSON_TYPE(JSON_EXTRACT(r.acl, '$."read"')), 'NULL') = 'NULL'
 GROUP BY r.app_id, r.collection_id
 ORDER BY r.app_id, r.collection_id;
 ```
@@ -249,7 +262,10 @@ versions, cache invalidation and realtime events.
 collection list.
 
 1. **Back up first.** Take a full backup (see [BACKUP_RESTORE.md](BACKUP_RESTORE.md)), then save
-   the rows to change:
+   the rows to change. `:app_id` and `:approved_collection_ids` are psql variables; with the
+   `mysql` or `mariadb` client, type the ids in their place. On MySQL and MariaDB,
+   `CREATE TABLE … AS SELECT` commits any open transaction, so run it on its own, before
+   step 3. PostgreSQL:
    ```sql
    CREATE TABLE acl_audit_backup_111 AS
    SELECT r.id, r.collection_id, r.app_id, r.acl, now() AS saved_at
@@ -258,7 +274,16 @@ collection list.
      AND COALESCE(jsonb_typeof(r.acl -> 'read'), 'null') = 'null'
      AND r.app_id = :app_id AND r.collection_id IN (:approved_collection_ids);
    ```
-2. **Dry run.** Compare `acl` with the proposed value. Nothing is written:
+   MySQL 8.4 and MariaDB:
+   ```sql mysql
+   CREATE TABLE acl_audit_backup_111 AS
+   SELECT r.id, r.collection_id, r.app_id, r.acl, NOW() AS saved_at
+   FROM records r
+   WHERE r.created_by IS NOT NULL AND r.deleted_at IS NULL
+     AND COALESCE(JSON_TYPE(JSON_EXTRACT(r.acl, '$."read"')), 'NULL') = 'NULL'
+     AND r.app_id = :app_id AND r.collection_id IN (:approved_collection_ids);
+   ```
+2. **Dry run.** Compare `acl` with the proposed value. Nothing is written. PostgreSQL:
    ```sql
    SELECT r.id, r.collection_id, r.acl AS current_acl,
           jsonb_set(CASE WHEN jsonb_typeof(r.acl) = 'object' THEN r.acl ELSE '{}'::jsonb END,
@@ -266,9 +291,17 @@ collection list.
    FROM records r
    JOIN acl_audit_backup_111 b ON b.id = r.id AND b.collection_id = r.collection_id;
    ```
-3. **Apply**, in one transaction: run `BEGIN;`, then the statement below, check that the
-   number of rows it reports updated matches the dry run, then `COMMIT;` (or `ROLLBACK;` if
-   it does not):
+   MySQL 8.4 and MariaDB:
+   ```sql mysql
+   SELECT r.id, r.collection_id, r.acl AS current_acl,
+          JSON_SET(CASE WHEN JSON_TYPE(r.acl) = 'OBJECT' THEN r.acl ELSE JSON_OBJECT() END,
+                   '$."read"', JSON_OBJECT('app_users', JSON_ARRAY(r.created_by))) AS proposed_acl
+   FROM records r
+   JOIN acl_audit_backup_111 b ON b.id = r.id AND b.collection_id = r.collection_id;
+   ```
+3. **Apply**, in one transaction: run `BEGIN;` (`START TRANSACTION;` on MySQL and MariaDB),
+   then the statement for your engine, check that the number of rows it reports updated
+   matches the dry run, then `COMMIT;` (or `ROLLBACK;` if it does not). PostgreSQL:
    ```sql
    UPDATE records r
    SET acl = jsonb_set(CASE WHEN jsonb_typeof(r.acl) = 'object' THEN r.acl ELSE '{}'::jsonb END,
@@ -276,6 +309,14 @@ collection list.
    FROM acl_audit_backup_111 b
    WHERE b.id = r.id AND b.collection_id = r.collection_id
      AND COALESCE(jsonb_typeof(r.acl -> 'read'), 'null') = 'null';
+   ```
+   MySQL 8.4 and MariaDB:
+   ```sql mysql
+   UPDATE records r
+   JOIN acl_audit_backup_111 b ON b.id = r.id AND b.collection_id = r.collection_id
+   SET r.acl = JSON_SET(CASE WHEN JSON_TYPE(r.acl) = 'OBJECT' THEN r.acl ELSE JSON_OBJECT() END,
+                        '$."read"', JSON_OBJECT('app_users', JSON_ARRAY(r.created_by)))
+   WHERE COALESCE(JSON_TYPE(JSON_EXTRACT(r.acl, '$."read"')), 'NULL') = 'NULL';
    ```
    **Idempotent:** a row that already has a `read` grant is never changed, so running it again
    changes nothing. `write` and `field_access` are kept.
@@ -293,11 +334,17 @@ collection list.
      resets every rate-limit bucket.
    - Direct SQL bypasses record versions and realtime events. Clients see the change on
      their next query.
-5. **Roll back** if needed:
+5. **Roll back** if needed. PostgreSQL:
    ```sql
    UPDATE records r SET acl = b.acl
    FROM acl_audit_backup_111 b
    WHERE b.id = r.id AND b.collection_id = r.collection_id;
+   ```
+   MySQL 8.4 and MariaDB:
+   ```sql mysql
+   UPDATE records r
+   JOIN acl_audit_backup_111 b ON b.id = r.id AND b.collection_id = r.collection_id
+   SET r.acl = b.acl;
    ```
    Keep `acl_audit_backup_111` until the owner has verified the result and signed off, then
    drop it with `DROP TABLE acl_audit_backup_111;`.

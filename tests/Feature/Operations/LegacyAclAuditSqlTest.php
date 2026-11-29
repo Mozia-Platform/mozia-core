@@ -1,8 +1,13 @@
 <?php
 
 use App\Models\User;
+use App\Support\Database\Dialect\DialectResolver;
+use App\Support\Database\Dialect\Engine;
+use App\Support\Database\Dialect\MySql\MySqlFamilyRecordAclSql;
+use App\Support\Database\Dialect\Postgres\PostgresRecordAclSql;
 use App\Support\PrincipalDTO;
 use App\Support\Query\RecordReadScope;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Modules\Apps\app\Models\App;
@@ -16,11 +21,23 @@ use Modules\Records\app\Models\Record;
  *
  * The audit ("Legacy ACL audit (required before upgrading)") is the one mandatory operator
  * step for installations that ran 1.1.0 or earlier, and its SQL had never been executed
- * against a database. These tests read every ```sql block of that section, plus the
- * detail query in ACL_PRINCIPAL_SEPARATION.md ("Finding stored records"), out of the docs
- * themselves and run them unchanged on PostgreSQL, so the documented SQL and the verified
- * SQL cannot drift apart: a block added, removed or reshaped fails the shape test, and a
- * block that mis-selects or mis-writes fails the execution tests.
+ * against a database. These tests read the SQL blocks of that section, plus the detail
+ * query in ACL_PRINCIPAL_SEPARATION.md ("Finding stored records"), out of the docs
+ * themselves and run them unchanged, so the documented SQL and the verified SQL cannot
+ * drift apart: a block added, removed or reshaped fails the shape test, and a block that
+ * mis-selects or mis-writes fails the execution tests.
+ *
+ * DB-14: one block set per engine. ```sql blocks are PostgreSQL's, ```sql mysql blocks are
+ * MySQL 8.4's and MariaDB's, and a ```sql mariadb block right after a ```sql mysql block
+ * replaces it on MariaDB (none is needed yet: PRB-19). Each engine runs its own set against
+ * the same fixtures and must select, back up, propose, change and restore the same rows.
+ * Stored ACLs are compared in the engine's own JSON normal form (jsonb text; MySQL's
+ * JSON text; MariaDB's JSON_NORMALIZE), never as the text a client sent.
+ *
+ * MySQL and MariaDB commit any open transaction on CREATE TABLE ... AS SELECT, which would
+ * end the test's RefreshDatabase transaction and leave the fixtures behind. There the test
+ * creates and drops the backup table as TEMPORARY, which commits nothing; it is the one
+ * change made to the documented text, and only to the DDL keyword.
  *
  * The reference for "public by omission" is the code's own rule, RecordReadScope::allows()
  * for a caller that is not an app user (Record's `empty($acl) || ! isset($acl['read'])`,
@@ -29,15 +46,37 @@ use Modules\Records\app\Models\Record;
  * set and therefore NOT public by omission.
  *
  * Placeholders. Only the backup statement has operator placeholders, `:app_id` and
- * `(:approved_collection_ids)`, written in psql's variable syntax. psql substitutes a
- * variable's text literally, so the test does the same with integer ids it created
- * (cast with intval, never user input) and nothing else in the SQL is touched.
+ * `(:approved_collection_ids)`, written in psql's variable syntax (MySQL operators type the
+ * ids in). psql substitutes a variable's text literally, so the test does the same with
+ * integer ids it created (cast with intval, never user input) and nothing else in the SQL
+ * is touched.
  *
  * The statements run inside the test's RefreshDatabase transaction, which is what
  * "Apply, in one transaction" asks of an operator.
  */
-function d10SqlBlocks(string $file, string $heading): array
+function d10Engine(): Engine
 {
+    return app(DialectResolver::class)->for(DB::connection())->engine();
+}
+
+/** The engine whose blocks run here: 'pgsql', 'mysql' or 'mariadb'. */
+function d10EngineName(): string
+{
+    return match (d10Engine()) {
+        Engine::Postgres => 'pgsql',
+        Engine::MariaDb => 'mariadb',
+        default => 'mysql',
+    };
+}
+
+/**
+ * The SQL blocks of one section for one engine: ```sql for PostgreSQL, ```sql mysql for
+ * MySQL, and for MariaDB the ```sql mysql blocks with any ```sql mariadb block that follows
+ * one taking its place.
+ */
+function d10SqlBlocks(string $file, string $heading, ?string $engine = null): array
+{
+    $engine ??= d10EngineName();
     $doc = file_get_contents(base_path($file));
 
     expect($doc)->toBeString("{$file} is missing");
@@ -47,33 +86,96 @@ function d10SqlBlocks(string $file, string $heading): array
     expect($found)->toBe(1, "{$file}: the heading \"{$heading}\" is gone; update this test with the documented SQL");
 
     // A fence may be indented inside a list item; its closing fence has the same indent.
-    preg_match_all('/^([ \t]*)```sql[ \t]*\n(.*?)\n\1```[ \t]*$/ms', $section[1], $blocks, PREG_SET_ORDER);
+    preg_match_all('/^([ \t]*)```(sql(?: mysql| mariadb)?)[ \t]*\n(.*?)\n\1```[ \t]*$/ms', $section[1], $fences, PREG_SET_ORDER);
 
-    return array_map(static function (array $block): string {
-        $indent = $block[1];
+    $blocks = [];
+
+    foreach ($fences as [, $indent, $tag, $body]) {
         $lines = array_map(
             static fn (string $line): string => str_starts_with($line, $indent) ? substr($line, strlen($indent)) : $line,
-            explode("\n", $block[2]),
+            explode("\n", $body),
         );
+        $sql = trim(implode("\n", $lines));
 
-        return trim(implode("\n", $lines));
-    }, $blocks);
+        if ($engine === 'pgsql' && $tag === 'sql') {
+            $blocks[] = $sql;
+        } elseif ($engine !== 'pgsql' && $tag === 'sql mysql') {
+            $blocks[] = $sql;
+        } elseif ($engine === 'mariadb' && $tag === 'sql mariadb') {
+            expect($blocks)->not->toBe([], "{$file}: a ```sql mariadb block must follow the ```sql mysql block it replaces");
+            $blocks[count($blocks) - 1] = $sql;
+        }
+    }
+
+    return $blocks;
+}
+
+/**
+ * Runs one documented statement as written, except: on PostgreSQL the jsonb `?` operator
+ * goes to PDO as `??`, which PDO would otherwise read as a placeholder; on MySQL and
+ * MariaDB the backup table is created and dropped TEMPORARY (see the class docblock).
+ */
+function d10Prepare(string $sql): string
+{
+    if (d10EngineName() === 'pgsql') {
+        return preg_replace('/(?<=\s)\?(?=\s)/', '??', $sql);
+    }
+
+    return preg_replace(['/^CREATE TABLE\b/', '/^DROP TABLE\b/'], ['CREATE TEMPORARY TABLE', 'DROP TEMPORARY TABLE'], $sql);
+}
+
+function d10TableExists(string $table): bool
+{
+    if (d10EngineName() === 'pgsql') {
+        return Schema::hasTable($table);
+    }
+
+    // A TEMPORARY table is not listed in information_schema. A failed statement does not
+    // end a MySQL transaction, so asking for the table directly is safe there.
+    try {
+        DB::select("SELECT 1 FROM {$table} LIMIT 1");
+
+        return true;
+    } catch (QueryException) {
+        return false;
+    }
+}
+
+/**
+ * The record listing's own "no read grant" clause for an engine (RecordAclSql), without
+ * the parentheses the dialect adds for composition and without whitespace, which the docs
+ * lay out for reading.
+ */
+function d10UnrestrictedClause(string $engine): string
+{
+    $sql = $engine === 'pgsql'
+        ? (new PostgresRecordAclSql)->unrestrictedRead('r.acl')->sql
+        : (new MySqlFamilyRecordAclSql)->unrestrictedRead('r.acl')->sql;
+
+    return preg_replace('/\s+/', '', preg_replace('/^\((.*)\)$/s', '$1', $sql));
 }
 
 /** @return array{count: string, backup: string, dry_run: string, apply: string, rollback: string} */
-function d10AuditSql(): array
+function d10AuditSql(?string $engine = null): array
 {
-    $blocks = d10SqlBlocks('docs/operations/UPGRADES.md', '### Legacy ACL audit (required before upgrading)');
+    $engine ??= d10EngineName();
+    $blocks = d10SqlBlocks('docs/operations/UPGRADES.md', '### Legacy ACL audit (required before upgrading)', $engine);
 
-    $shapes = [
+    $shapes = $engine === 'pgsql' ? [
         'count' => '/^SELECT\b.*\bpublic_by_omission\b.*\bGROUP BY\b/s',
         'backup' => '/^CREATE TABLE \w+ AS\s+SELECT\b/s',
         'dry_run' => '/^SELECT\b.*\bproposed_acl\b/s',
         'apply' => '/^UPDATE records r\s+SET acl = jsonb_set\(/s',
         'rollback' => '/^UPDATE records r\s+SET acl = b\.acl\b/s',
+    ] : [
+        'count' => '/^SELECT\b.*\bpublic_by_omission\b.*\bGROUP BY\b/s',
+        'backup' => '/^CREATE TABLE \w+ AS\s+SELECT\b/s',
+        'dry_run' => '/^SELECT\b.*\bproposed_acl\b/s',
+        'apply' => '/^UPDATE records r\s+JOIN \w+ b\b.*\bSET r\.acl = JSON_SET\(/s',
+        'rollback' => '/^UPDATE records r\s+JOIN \w+ b\b.*\bSET r\.acl = b\.acl;?$/s',
     ];
 
-    expect($blocks)->toHaveCount(count($shapes), 'UPGRADES.md "Legacy ACL audit" no longer has exactly five ```sql blocks (count, backup, dry run, apply, rollback); update this test with the documented SQL');
+    expect($blocks)->toHaveCount(count($shapes), "UPGRADES.md \"Legacy ACL audit\" no longer has exactly five {$engine} SQL blocks (count, backup, dry run, apply, rollback); update this test with the documented SQL");
 
     $sql = [];
 
@@ -88,11 +190,12 @@ function d10AuditSql(): array
     return $sql;
 }
 
-function d10DetailSql(): string
+function d10DetailSql(?string $engine = null): string
 {
-    $blocks = d10SqlBlocks('docs/operations/ACL_PRINCIPAL_SEPARATION.md', '### Finding stored records');
+    $engine ??= d10EngineName();
+    $blocks = d10SqlBlocks('docs/operations/ACL_PRINCIPAL_SEPARATION.md', '### Finding stored records', $engine);
 
-    expect($blocks)->toHaveCount(1, 'ACL_PRINCIPAL_SEPARATION.md "Finding stored records" must have exactly one ```sql block (the detail query UPGRADES.md links to)')
+    expect($blocks)->toHaveCount(1, "ACL_PRINCIPAL_SEPARATION.md \"Finding stored records\" must have exactly one {$engine} SQL block (the detail query UPGRADES.md links to)")
         ->and($blocks[0])->toMatch('/^SELECT\b.*\bFROM records r\b/s');
 
     return $blocks[0];
@@ -125,10 +228,28 @@ function d10Bind(string $backupSql, int $appId, array $collectionIds): string
     );
 }
 
-/** PostgreSQL's own text of a jsonb value, so comparisons are exact; null is SQL NULL. */
+/**
+ * The engine's own normal form of a JSON text, so comparisons are exact; null is SQL NULL.
+ * jsonb text on PostgreSQL, MySQL's JSON text, JSON_NORMALIZE() on MariaDB (which stores
+ * the text as written).
+ */
 function d10Jsonb(?string $json): ?string
 {
-    return $json === null ? null : DB::selectOne('SELECT CAST(? AS jsonb)::text AS t', [$json])->t;
+    if ($json === null) {
+        return null;
+    }
+
+    return DB::selectOne('SELECT '.d10Normalized('?').' AS t', [$json])->t;
+}
+
+/** An SQL expression giving $expression (JSON text or a JSON column) in normal form. */
+function d10Normalized(string $expression): string
+{
+    return match (d10EngineName()) {
+        'pgsql' => "CAST({$expression} AS jsonb)::text",
+        'mariadb' => "JSON_NORMALIZE({$expression})",
+        default => "CAST(CAST({$expression} AS JSON) AS CHAR)",
+    };
 }
 
 function d10Key(int|string $collectionId, int|string $id): string
@@ -136,12 +257,12 @@ function d10Key(int|string $collectionId, int|string $id): string
     return $collectionId.':'.$id;
 }
 
-/** Every fixture row's stored ACL as jsonb text (null = SQL NULL), soft-deleted rows included. */
+/** Every fixture row's stored ACL in normal form (null = SQL NULL), soft-deleted rows included. */
 function d10Snapshot(array $appIds): array
 {
     $ids = implode(', ', array_map('intval', $appIds));
 
-    return collect(DB::select("SELECT id, collection_id, acl::text AS acl FROM records WHERE app_id IN ({$ids})"))
+    return collect(DB::select('SELECT id, collection_id, '.d10Normalized('acl')." AS acl FROM records WHERE app_id IN ({$ids})"))
         ->mapWithKeys(fn (object $r): array => [d10Key($r->collection_id, $r->id) => $r->acl])
         ->sortKeys()
         ->all();
@@ -150,7 +271,7 @@ function d10Snapshot(array $appIds): array
 /** The count query's rows for the fixture apps, as "app:collection" => count. */
 function d10Counts(string $countSql, array $appIds): array
 {
-    return collect(DB::select($countSql))
+    return collect(DB::select(d10Prepare($countSql)))
         ->filter(fn (object $r): bool => in_array((int) $r->app_id, $appIds, true))
         ->mapWithKeys(fn (object $r): array => [$r->app_id.':'.$r->collection_id => (int) $r->public_by_omission])
         ->sortKeys()
@@ -174,7 +295,7 @@ function d10Principal(App $app, AppUser $user): PrincipalDTO
 
 /**
  * Two apps; app A has collections a1 and a2, app B has b1. Every ACL shape an installation
- * may hold, each stored exactly (jsonb text, or SQL NULL) after the factory created the row.
+ * may hold, each stored exactly (JSON text, or SQL NULL) after the factory created the row.
  */
 function d10Fixture(): array
 {
@@ -235,7 +356,7 @@ function d10Fixture(): array
         $acl = $acl === null ? null : strtr($acl, ['__C__' => (string) $creator?->id]);
 
         DB::update(
-            'UPDATE records SET acl = CAST(? AS jsonb), deleted_at = '.($deleted ? 'now()' : 'NULL').' WHERE id = ? AND collection_id = ?',
+            'UPDATE records SET acl = ?, deleted_at = '.($deleted ? 'CURRENT_TIMESTAMP' : 'NULL').' WHERE id = ? AND collection_id = ?',
             [$acl, $record->id, $collection->id],
         );
 
@@ -259,28 +380,31 @@ function d10Fixture(): array
     return compact('appA', 'appB', 'a1', 'a2', 'b1', 'ann', 'bob', 'eve', 'cat', 'rows');
 }
 
-it('documents the audit SQL this test executes', function (): void {
-    $sql = d10AuditSql();
-    $detail = d10DetailSql();
+it('documents the audit SQL for every engine, with the record listing\'s own read clause', function (string $engine): void {
+    $sql = d10AuditSql($engine);
+    $detail = d10DetailSql($engine);
     $table = d10BackupTable($sql['backup']);
-    $clause = "COALESCE(jsonb_typeof(r.acl -> 'read'), 'null') = 'null'";
+    $clause = d10UnrestrictedClause($engine);
+    $compact = fn (string $text): string => preg_replace('/\s+/', '', $text);
 
     foreach (['count', 'backup', 'apply'] as $name) {
-        expect($sql[$name])->toContain($clause);
+        expect($compact($sql[$name]))->toContain($clause, "{$engine} {$name}");
     }
 
-    expect($detail)->toContain($clause)
+    $join = $engine === 'pgsql' ? 'FROM' : 'JOIN';
+
+    expect($compact($detail))->toContain($clause)
         ->and($sql['dry_run'])->toContain("JOIN {$table} b ")
-        ->and($sql['apply'])->toContain("FROM {$table} b")
-        ->and($sql['rollback'])->toContain("FROM {$table} b")
+        ->and($sql['apply'])->toContain("{$join} {$table} b")
+        ->and($sql['rollback'])->toContain("{$join} {$table} b")
         ->and(d10Placeholders($sql['backup']))->toBe([':app_id', ':approved_collection_ids']);
 
     foreach (['count', 'dry_run', 'apply', 'rollback'] as $name) {
-        expect(d10Placeholders($sql[$name]))->toBe([], "the {$name} block has an operator placeholder this test does not fill");
+        expect(d10Placeholders($sql[$name]))->toBe([], "the {$engine} {$name} block has an operator placeholder this test does not fill");
     }
 
     expect(d10Placeholders($detail))->toBe([]);
-});
+})->with(['pgsql', 'mysql', 'mariadb']);
 
 it('counts and lists exactly the live app-user rows the code treats as public by omission, per app', function (): void {
     $f = d10Fixture();
@@ -315,7 +439,7 @@ it('counts and lists exactly the live app-user rows the code treats as public by
         ]);
 
     // Detail query: one row per affected record, nothing else.
-    $detail = collect(DB::select(d10DetailSql()))
+    $detail = collect(DB::select(d10Prepare(d10DetailSql())))
         ->filter(fn (object $r): bool => in_array((int) $r->app_id, $appIds, true))
         ->keyBy(fn (object $r): string => d10Key($r->collection_id, $r->id));
 
@@ -324,7 +448,7 @@ it('counts and lists exactly the live app-user rows the code treats as public by
     foreach ($affected as $key => $row) {
         expect((int) $detail[$key]->app_id)->toBe($row['app_id'], $row['label'])
             ->and((int) $detail[$key]->created_by)->toBe($row['created_by'], $row['label'])
-            ->and($detail[$key]->acl)->toBe(d10Jsonb($row['acl']), $row['label']);
+            ->and(d10Jsonb($detail[$key]->acl))->toBe(d10Jsonb($row['acl']), $row['label']);
     }
 
     // The documented limit: server-written rows (created_by NULL, also what deleting an app
@@ -335,7 +459,7 @@ it('counts and lists exactly the live app-user rows the code treats as public by
         expect($row['omits'])->toBeTrue($label)
             ->and($detail->has(d10Key($row['collection_id'], $row['id'])))->toBeFalse($label);
     }
-})->skip(fn (): bool => DB::connection()->getDriverName() !== 'pgsql', 'The audit SQL is PostgreSQL-only (jsonb)');
+});
 
 it('backs up, dry-runs, applies idempotently and rolls back exactly the approved rows', function (): void {
     $f = d10Fixture();
@@ -347,7 +471,7 @@ it('backs up, dry-runs, applies idempotently and rolls back exactly the approved
     $before = d10Snapshot($appIds);
 
     expect(array_keys($before))->toBe(array_keys($f['rows']))
-        ->and(Schema::hasTable($table))->toBeFalse();
+        ->and(d10TableExists($table))->toBeFalse();
 
     // The owner approved app A, collections a1 and a2. App B is not part of this run.
     $targets = array_filter($f['rows'], fn (array $row): bool => $row['affected'] && $row['app_id'] === $appA->id);
@@ -363,9 +487,9 @@ it('backs up, dry-runs, applies idempotently and rolls back exactly the approved
     }
 
     // 1. Back up the rows to change.
-    DB::statement(d10Bind($sql['backup'], $appA->id, [$f['a1']->id, $f['a2']->id]));
+    DB::statement(d10Prepare(d10Bind($sql['backup'], $appA->id, [$f['a1']->id, $f['a2']->id])));
 
-    $saved = collect(DB::select("SELECT id, collection_id, app_id, acl::text AS acl FROM {$table}"))
+    $saved = collect(DB::select('SELECT id, collection_id, app_id, '.d10Normalized('acl')." AS acl FROM {$table}"))
         ->mapWithKeys(fn (object $r): array => [d10Key($r->collection_id, $r->id) => $r]);
 
     expect($saved->keys()->all())->toEqualCanonicalizing(array_keys($targets));
@@ -376,19 +500,19 @@ it('backs up, dry-runs, applies idempotently and rolls back exactly the approved
     }
 
     // 2. Dry run: proposes exactly the remediated ACL and writes nothing.
-    $dry = collect(DB::select($sql['dry_run']))->keyBy(fn (object $r): string => d10Key($r->collection_id, $r->id));
+    $dry = collect(DB::select(d10Prepare($sql['dry_run'])))->keyBy(fn (object $r): string => d10Key($r->collection_id, $r->id));
 
     expect($dry->keys()->all())->toEqualCanonicalizing(array_keys($targets));
 
     foreach ($targets as $key => $row) {
-        expect($dry[$key]->current_acl)->toBe($before[$key], "dry run current_acl of {$row['label']}")
-            ->and($dry[$key]->proposed_acl)->toBe($expected[$key], "dry run proposed_acl of {$row['label']}");
+        expect(d10Jsonb($dry[$key]->current_acl))->toBe($before[$key], "dry run current_acl of {$row['label']}")
+            ->and(d10Jsonb($dry[$key]->proposed_acl))->toBe($expected[$key], "dry run proposed_acl of {$row['label']}");
     }
 
     expect(d10Snapshot($appIds))->toBe($before);
 
     // 3. Apply: read = {app_users: [created_by]}, write and field_access kept, nothing else touched.
-    expect(DB::update($sql['apply']))->toBe(count($targets));
+    expect(DB::update(d10Prepare($sql['apply'])))->toBe(count($targets));
 
     $after = d10Snapshot($appIds);
 
@@ -409,16 +533,104 @@ it('backs up, dry-runs, applies idempotently and rolls back exactly the approved
     expect(d10Counts($sql['count'], $appIds))->toBe([$f['appB']->id.':'.$f['b1']->id => 2]);
 
     // Idempotent: a second run changes nothing.
-    expect(DB::update($sql['apply']))->toBe(0)
+    expect(DB::update(d10Prepare($sql['apply'])))->toBe(0)
         ->and(d10Snapshot($appIds))->toBe($after);
 
     // 5. Roll back: every ACL is exactly what it was, SQL NULL and JSON null included.
-    expect(DB::update($sql['rollback']))->toBe(count($targets))
+    expect(DB::update(d10Prepare($sql['rollback'])))->toBe(count($targets))
         ->and(d10Snapshot($appIds))->toBe($before)
         ->and(d10Counts($sql['count'], $appIds))->toBe($countsBefore);
 
     // "Keep acl_audit_backup_111 until the owner signs off, then drop it."
-    DB::statement("DROP TABLE {$table}");
+    DB::statement(d10Prepare("DROP TABLE {$table}"));
 
-    expect(Schema::hasTable($table))->toBeFalse();
-})->skip(fn (): bool => DB::connection()->getDriverName() !== 'pgsql', 'The audit SQL is PostgreSQL-only (jsonb)');
+    expect(d10TableExists($table))->toBeFalse();
+});
+
+/*
+|--------------------------------------------------------------------------
+| ACL_PRINCIPAL_SEPARATION.md "Migration": the legacy `users` key, per engine
+|--------------------------------------------------------------------------
+|
+| Steps 1 (audit), 2 (classify), 2b (field-entry collisions) and 3 (rewrite) run from the
+| docs for this engine against one fixture of shapes on which the PostgreSQL queries do
+| not fail, and must return the same records on every engine.
+*/
+
+/** The single SQL block of one migration step for this engine. */
+function d10SeparationSql(string $heading): string
+{
+    $blocks = d10SqlBlocks('docs/operations/ACL_PRINCIPAL_SEPARATION.md', $heading);
+
+    expect($blocks)->toHaveCount(1, "ACL_PRINCIPAL_SEPARATION.md \"{$heading}\" must have exactly one ".d10EngineName().' SQL block');
+
+    return $blocks[0];
+}
+
+it('documents every legacy-users migration query for every engine', function (string $engine): void {
+    foreach (['### 1. Audit', '### 2. Classify', '### 2b. Field entries are not urgent, and are migrated for precision', '### 3. Rewrite, per record, by hand'] as $heading) {
+        expect(d10SqlBlocks('docs/operations/ACL_PRINCIPAL_SEPARATION.md', $heading, $engine))->toHaveCount(1, "{$engine}: {$heading}");
+    }
+})->with(['pgsql', 'mysql', 'mariadb']);
+
+it('finds, classifies and rewrites the same legacy-users records on this engine', function (): void {
+    $owner = User::factory()->create();
+    $app = App::factory()->create(['owner_id' => $owner->id]);
+    $collection = Collection::factory()->create(['app_id' => $app->id]);
+    $member = User::factory()->create();
+    $stranger = User::factory()->create();
+    $app->users()->attach($member->id, ['role' => 'member']);
+
+    $m = $member->id;
+    $n = $stranger->id;
+
+    // label => [stored ACL, audit, classify, collision]
+    $layout = [
+        'read users member' => ["{\"read\": {\"users\": [{$m}]}}", true, true, false],
+        'write users stranger' => ["{\"write\": {\"users\": [{$n}]}}", true, false, false],
+        'read users strings' => ["{\"read\": {\"users\": [\"{$m}\"]}}", true, false, false],
+        'read users object' => ["{\"read\": {\"users\": {\"a\": {$m}}}}", false, false, false],
+        'hidden users member' => ["{\"field_access\": {\"hidden_fields\": {\"users\": {\"{$m}\": [\"x\"]}}}}", true, false, true],
+        'hidden users padded member' => ["{\"field_access\": {\"hidden_fields\": {\"users\": {\"00{$m}\": [\"x\"]}}}}", true, false, true],
+        'readonly users stranger' => ["{\"field_access\": {\"readonly_fields\": {\"users\": {\"{$n}\": [\"x\"]}}}}", true, false, false],
+        'typed only' => ["{\"read\": {\"app_users\": [{$m}], \"dashboard_users\": [{$m}]}}", false, false, false],
+        'no acl' => [null, false, false, false],
+    ];
+
+    $ids = [];
+
+    foreach ($layout as $label => [$acl]) {
+        $record = Record::factory()->create(['app_id' => $app->id, 'collection_id' => $collection->id, 'data' => ['title' => $label]]);
+        DB::update('UPDATE records SET acl = ? WHERE id = ? AND collection_id = ?', [$acl, $record->id, $collection->id]);
+        $ids[$label] = $record->id;
+    }
+
+    $selected = function (string $heading) use ($app): array {
+        return collect(DB::select(d10Prepare(d10SeparationSql($heading))))
+            ->filter(fn (object $r): bool => (int) $r->app_id === $app->id)
+            ->pluck('id')->map(fn ($id): int => (int) $id)->sort()->values()->all();
+    };
+
+    $expected = fn (int $column): array => collect($layout)
+        ->filter(fn (array $row): bool => $row[$column])
+        ->keys()->map(fn (string $label): int => $ids[$label])->sort()->values()->all();
+
+    expect($selected('### 1. Audit'))->toBe($expected(1))
+        ->and($selected('### 2. Classify'))->toBe($expected(2))
+        ->and($selected('### 2b. Field entries are not urgent, and are migrated for precision'))->toBe($expected(3));
+
+    // 3. Rewrite one reviewed record: read.users moves to read.app_users, nothing else.
+    $rewrite = d10SeparationSql('### 3. Rewrite, per record, by hand');
+
+    expect(d10Placeholders($rewrite))->toBe([':record_id']);
+
+    $run = fn (int $id): int => DB::update(d10Prepare(preg_replace('/:record_id\b/', (string) $id, $rewrite)));
+
+    expect($run($ids['read users member']))->toBe(1)
+        ->and(d10Jsonb(DB::selectOne('SELECT '.d10Normalized('acl').' AS acl FROM records WHERE id = ?', [$ids['read users member']])->acl))
+        ->toBe(d10Jsonb("{\"read\": {\"app_users\": [{$m}]}}"))
+        ->and($run($ids['typed only']))->toBe(0)
+        ->and($run($ids['read users member']))->toBe(0);
+
+    expect($selected('### 1. Audit'))->toBe(array_values(array_diff($expected(1), [$ids['read users member']])));
+});
