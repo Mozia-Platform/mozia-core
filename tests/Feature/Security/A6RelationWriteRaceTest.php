@@ -360,7 +360,7 @@ test('an app-user create locks its targets, then their collection, before the in
     ]], $f['headers'])->assertCreated());
 
     $lastLock = max(a6Last($statements, ' for share') ?? -1, a6Last($statements, ' lock in share mode') ?? -1);
-    $insertedAt = a6First($statements, 'insert into');
+    $insertedAt = a6First($statements, 'insert into "records"') ?? a6First($statements, 'insert into `records`');
 
     // One statement for both targets (ascending id), one for the collection.
     expect(a6Locks($statements))->toBe(['records:share', 'collections:share'])
