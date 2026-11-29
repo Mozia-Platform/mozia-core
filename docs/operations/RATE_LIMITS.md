@@ -3,7 +3,7 @@
 How Mozia Core limits requests to the app API, how to size the limits, and what the proxy
 in front of it must do. This covers the SDK routes: records, collections, files, realtime
 (subscribe, unsubscribe, heartbeat, disconnect), broadcasting auth, push, cloud functions
-and hooks, devtools, and analytics. The app-auth routes (signup, login, social login, forgot and
+and hooks, devtools, analytics, and search (`GET /api/apps/{app}/search`, since 1.1.2). The app-auth routes (signup, login, social login, forgot and
 reset password, email verification) have their own fixed limits and are unchanged.
 
 ## The policy

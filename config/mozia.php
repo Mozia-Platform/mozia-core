@@ -74,6 +74,13 @@ return [
         ],
     ],
 
+    /*
+     * Not read by anything since 1.1.2 (A1). Search used to stop counting above this many
+     * matches; it now decides membership, the count and the page in one SQL query over
+     * exactly what the caller may see, so `meta.total` is always exact and there is no
+     * scan budget to configure. The key is kept so existing configuration keeps loading;
+     * setting it has no effect.
+     */
     'search' => [
         'max_exact_total' => env('MOZIA_SEARCH_MAX_EXACT_TOTAL', 1000),
     ],

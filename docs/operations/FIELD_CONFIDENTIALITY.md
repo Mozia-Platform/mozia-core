@@ -232,9 +232,51 @@ key principal against the raw `data`. A public key searching for a guessed value
 hidden field got the record back as a hit — body redacted — and the hit, and `total`,
 confirmed the value. Every principal but the master key is now re-checked against
 `getFilteredDataForPrincipal()`; a secret key gets its data back unchanged, so nothing
-changes for it. `total` is counted from the same re-checked set (`visibleTotal()`), or
-reported as unknown (omitted) when the raw match set exceeds
-`mozia.search.max_exact_total` — never the SQL prefilter count, except for the master key.
+changes for it. Since 1.1.2 that check is part of the query itself (below).
+
+**Search paging (A1, 1.1.2).** The re-check used to run on the page after it was cut from
+the raw match set, so a record whose only match was hidden still took a slot: the page came
+back short, and an empty `limit=1` page confirmed a guessed hidden value. Membership is now
+decided in one SQL query, before anything is counted or paged:
+
+- the collection gate and the app, as before;
+- the record ACL (`RecordReadScope`, as on the records listing);
+- the term, matched as a literal, case-insensitive substring of the record's `data` **with
+  the fields hidden from the caller on that record removed** — computed per row from
+  `acl.field_access.hidden_fields` exactly as `Record::getHiddenFieldsForPrincipal()`
+  resolves it (app users: their `app_users` / legacy `users` entries; dashboard members:
+  `dashboard_users` / `users` and their role; public keys: every name in the map, N4).
+
+There is no prefilter on the raw `data` and no scan budget, so page contents, positions and
+`total` are exact for every caller and are computed only from records the caller may read
+and values the caller may see. `total` is always present. `mozia.search.max_exact_total` is
+no longer read. Records with no `hidden_fields`, and master and secret keys (from which
+nothing is hidden), keep the plain `data::text` match; the per-row work runs only on records
+carrying `hidden_fields`.
+
+Where the redaction cannot be reproduced exactly in SQL, search hides **more** for that
+caller on that record, never less — the record body is unaffected:
+
+- a dotted hidden name (`profile.ssn`) removes the whole top-level key (`profile`) from
+  what that caller's search matches, so other values under `profile` are not searchable by
+  that caller on that record;
+- a hidden-field entry holding a non-integer or very large number, or a role entry holding
+  anything other than strings and integers, makes the record match no term for that caller;
+- so does a record whose `data` is not a JSON object, if anything is hidden from the caller
+  on it.
+
+Such a miss tells the caller only that a restriction naming them (for a public key: naming
+anyone) exists on that record in one of these shapes — never a value, and never whether the
+hidden field exists. The match is on PostgreSQL's text form of the document, so a term can
+also match JSON punctuation and key names (`"title": "A`); that text is computed from the
+redacted document only. `%`, `_` and `!` in the term are literal. Timing is not addressed:
+records carrying `hidden_fields` cost more to match than others.
+
+On engines other than PostgreSQL (not certified) the same membership is computed with the
+model methods: records hiding nothing from the caller use the raw `LIKE` match, and every
+readable record that hides something from the caller is matched in PHP against its keys and
+scalar values after `getFilteredDataForPrincipal()` — exact nested removal, unbounded,
+linear in those records.
 
 **Compatibility.** A client authenticated with only a public key no longer receives
 fields that any `hidden_fields` entry names, and its `?where=` / `?order=` on such a field
