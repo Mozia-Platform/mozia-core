@@ -3,6 +3,7 @@
 namespace App\Support\Database;
 
 use App\Support\Database\Dialect\DialectResolver;
+use App\Support\Database\Dialect\Postgres\PostgresJsonSql;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Modules\Collections\app\Models\Collection;
@@ -15,6 +16,9 @@ use Modules\Collections\app\Models\Collection;
  */
 class SchemaIndexManager
 {
+    /** The suffix of a text index built on the D4 byte-order key (PGC-6). */
+    protected const TEXT_INDEX_VERSION = '_c';
+
     /**
      * D5: PostgreSQL only. On the MySQL family `indexed: true` is a documented no-op
      * (64 secondary indexes per InnoDB table, no functional indexes on MariaDB).
@@ -80,10 +84,11 @@ class SchemaIndexManager
                 continue;
             }
 
-            $indexName = $this->indexName($collectionId, $field['name']);
+            $type = $field['type'] ?? 'string';
+            $indexName = $this->indexName($collectionId, $field['name'], $type);
             $indexed[$indexName] = [
                 'field' => $field['name'],
-                'type' => $field['type'] ?? 'string',
+                'type' => $type,
             ];
         }
 
@@ -92,7 +97,7 @@ class SchemaIndexManager
 
     protected function createIndex(int $collectionId, string $field, string $type): void
     {
-        $indexName = $this->indexName($collectionId, $field);
+        $indexName = $this->indexName($collectionId, $field, $type);
         $expression = $this->indexExpression($field, $type);
 
         try {
@@ -113,6 +118,12 @@ class SchemaIndexManager
 
     /**
      * Build the appropriate expression for the index based on field type.
+     *
+     * [PG-CHANGE D4] (PGC-6): a text field is indexed on the record sort's own text key,
+     * JsonSql::textSortKey(), which is in COLLATE "C". The old `(data->>'f')` index was in
+     * the database collation, which the D4 byte-order sort and comparator no longer use,
+     * so it could not serve them. Field indexes exist only where the fieldIndexes capability
+     * says so -- PostgreSQL, whose catalog this class reads -- so the key is PostgreSQL's.
      */
     protected function indexExpression(string $field, string $type): string
     {
@@ -122,15 +133,28 @@ class SchemaIndexManager
             'number', 'integer' => "(({$path})::numeric)",
             'boolean' => "(({$path})::boolean)",
             'date' => "(({$path})::timestamp)",
-            default => "({$path})",
+            default => '('.(new PostgresJsonSql)->textSortKey($field).')',
         };
     }
 
-    public function indexName(int $collectionId, string $field): string
+    /**
+     * The index name for a field of $type. A text index carries the version suffix `_c`
+     * (PGC-6, Q5): its expression changed in 1.2.0, and a new name is what makes sync()
+     * replace an index built before -- the old name is no longer desired, so it is dropped,
+     * and the new one is created. Numeric, boolean and date indexes did not change and keep
+     * their names; so does a call without a type.
+     */
+    public function indexName(int $collectionId, string $field, ?string $type = null): string
     {
         $safeField = preg_replace('/[^a-zA-Z0-9_]/', '_', $field);
+        $version = $type === null || $this->isUnversionedType($type) ? '' : self::TEXT_INDEX_VERSION;
 
-        return "idx_records_c{$collectionId}_{$safeField}";
+        return "idx_records_c{$collectionId}_{$safeField}{$version}";
+    }
+
+    protected function isUnversionedType(string $type): bool
+    {
+        return in_array($type, ['number', 'integer', 'boolean', 'date'], true);
     }
 
     /**

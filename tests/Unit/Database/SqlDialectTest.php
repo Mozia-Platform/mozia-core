@@ -133,9 +133,7 @@ test('PostgreSQL JSON expressions are unchanged', function () {
         ->and($json->isJsonNull('a'))->toBe("(jsonb_typeof(data->'a') = 'null')")
         ->and($json->keyMissing('a'))->toBe("(data->'a' IS NULL)")
         ->and($json->textIsNull('a'))->toBe("(data->>'a' IS NULL)")
-        ->and($json->textAsNumeric('a'))->toBe("(data->>'a')::numeric")
-        ->and($json->stringComparisonValue('a'))->toBe($json->stringValue('a'))
-        ->and($json->textSortKey('a'))->toBe("data->>'a'");
+        ->and($json->textAsNumeric('a'))->toBe("(data->>'a')::numeric");
 
     $equals = $json->stringEquals('X', 'v');
 
@@ -144,11 +142,11 @@ test('PostgreSQL JSON expressions are unchanged', function () {
         ->and((new PostgresRegexSql)->matches('E'))->toBe('E ~ ?');
 });
 
-test('MySQL-family JSON expressions are unchanged', function () {
+test('MySQL-family JSON expressions are unchanged apart from the P2 path quoting', function () {
     $json = new MySqlFamilyJsonSql;
-    $a = "json_extract(data, '\$.a')";
+    $a = "json_extract(data, '\$.\"a\"')";
 
-    expect($json->textPath('author.name'))->toBe("json_extract(data, '\$.author.name')")
+    expect($json->textPath('author.name'))->toBe("json_extract(data, '\$.\"author\".\"name\"')")
         ->and($json->jsonPath('a'))->toBe($a)
         ->and($json->stringValue('a'))->toBe("(CASE WHEN JSON_TYPE({$a}) = 'STRING' THEN JSON_UNQUOTE({$a}) END)")
         ->and($json->booleanValue('a'))->toBe("(CASE WHEN JSON_TYPE({$a}) = 'BOOLEAN' THEN JSON_UNQUOTE({$a}) END)")
@@ -156,24 +154,24 @@ test('MySQL-family JSON expressions are unchanged', function () {
         ->and($json->isJsonNull('a'))->toBe("(JSON_TYPE({$a}) = 'NULL')")
         ->and($json->keyMissing('a'))->toBe("({$a} IS NULL)")
         ->and($json->textIsNull('a'))->toBe("({$a} IS NULL)")
-        ->and($json->textAsNumeric('a'))->toBe($a)
-        ->and($json->textSortKey('a'))->toBe($a);
+        ->and($json->textAsNumeric('a'))->toBe($a);
 
     $equals = $json->stringEquals('X', 'v');
 
-    expect($equals->sql)->toBe('(X IS NOT NULL AND X = ? AND CHAR_LENGTH(X) = CHAR_LENGTH(?))')
-        ->and($equals->bindings)->toBe(['v', 'v'])
+    // F-DB4-1: byte equality, one binding (SqlDialectJsonTest).
+    expect($equals->sql)->toBe('(X IS NOT NULL AND CAST(X AS BINARY) = CAST(? AS BINARY))')
+        ->and($equals->bindings)->toBe(['v'])
         ->and((new MySqlFamilyRegexSql)->matches('E'))->toBe('E REGEXP ?');
 });
 
 test('RecordQueryBuilder asks the dialect of the records connection', function (string $driver, string $string, string $missing) {
     expect(recordQuerySql($driver, 'jsonStringExpression', 'a'))->toBe($string)
         ->and(recordQuerySql($driver, 'jsonKeyMissingCheck', 'a'))->toBe($missing)
-        ->and(recordQuerySql($driver, 'typedEqualityPredicate', 'a', 'v')[1])->toBe($driver === 'pgsql' ? ['v'] : ['v', 'v']);
+        ->and(recordQuerySql($driver, 'typedEqualityPredicate', 'a', 'v')[1])->toBe(['v']);
 })->with([
     'PostgreSQL' => ['pgsql', "(CASE WHEN jsonb_typeof(data->'a') = 'string' THEN data->>'a' END)", "(data->'a' IS NULL)"],
-    'MySQL' => ['mysql', "(CASE WHEN JSON_TYPE(json_extract(data, '\$.a')) = 'STRING' THEN JSON_UNQUOTE(json_extract(data, '\$.a')) END)", "(json_extract(data, '\$.a') IS NULL)"],
-    'MariaDB' => ['mariadb', "(CASE WHEN JSON_TYPE(json_extract(data, '\$.a')) = 'STRING' THEN JSON_UNQUOTE(json_extract(data, '\$.a')) END)", "(json_extract(data, '\$.a') IS NULL)"],
+    'MySQL' => ['mysql', "(CASE WHEN JSON_TYPE(json_extract(data, '\$.\"a\"')) = 'STRING' THEN JSON_UNQUOTE(json_extract(data, '\$.\"a\"')) END)", "(json_extract(data, '\$.\"a\"') IS NULL)"],
+    'MariaDB' => ['mariadb', "(CASE WHEN JSON_TYPE(json_extract(data, '\$.\"a\"')) = 'STRING' THEN JSON_UNQUOTE(json_extract(data, '\$.\"a\"')) END)", "(json_extract(data, '\$.\"a\"') IS NULL)"],
 ]);
 
 test('PostgreSQL error codes keep their meaning', function (string $sqlState, ?QueryErrorKind $kind) {
@@ -295,4 +293,140 @@ test('DB-6: RecordReadScope has no model-evaluated path left', function () {
         ->and($source)->not->toContain('whereIntegerInRaw')
         ->and($source)->not->toContain('getDriverName')
         ->and($source)->not->toContain('grantingRoleLists');
+});
+
+/*
+|--------------------------------------------------------------------------
+| DB-4: query engine on the MySQL family, D4 byte order (PGC-4, PGC-5, PGC-6), P2, Q7, Q9, F-1
+|--------------------------------------------------------------------------
+*/
+
+describe('DB-4 query engine', function () {
+    test('PostgreSQL compares and sorts strings in byte order, and sorts only strings and booleans as text', function () {
+        $json = new PostgresJsonSql;
+
+        // [PG-CHANGE D4] PGC-4, and D4a PGC-5 for the sort key.
+        expect($json->stringComparisonValue('a'))
+            ->toBe("((CASE WHEN jsonb_typeof(data->'a') = 'string' THEN data->>'a' END) COLLATE \"C\")")
+            ->and($json->textSortKey('a'))
+            ->toBe("((CASE jsonb_typeof(data->'a') WHEN 'string' THEN data->>'a' WHEN 'boolean' THEN data->>'a' END) COLLATE \"C\")")
+            ->and($json->textSortKey('author.name'))
+            ->toBe("((CASE jsonb_typeof(data->'author'->'name') WHEN 'string' THEN data->'author'->>'name' WHEN 'boolean' THEN data->'author'->>'name' END) COLLATE \"C\")")
+            ->and($json->numericOperand())->toBe('?')
+            ->and($json->textSortOperand())->toBe('?');
+    });
+
+    test('the MySQL family quotes every path member, so digit-leading keys are object keys (P2)', function () {
+        $json = new MySqlFamilyJsonSql;
+
+        expect($json->textPath('10'))->toBe("json_extract(data, '\$.\"10\"')")
+            ->and($json->textPath('10.a'))->toBe("json_extract(data, '\$.\"10\".\"a\"')")
+            ->and($json->textPath('9lives'))->toBe("json_extract(data, '\$.\"9lives\"')")
+            ->and($json->jsonPath('meta.0'))->toBe("json_extract(data, '\$.\"meta\".\"0\"')");
+
+        expect(fn () => $json->textPath("a'b"))->toThrow(InvalidArgumentException::class)
+            ->and(fn () => $json->textPath('a..b'))->toThrow(InvalidArgumentException::class)
+            ->and(fn () => $json->textPath('a"b'))->toThrow(InvalidArgumentException::class);
+    });
+
+    test('the MySQL family compares and sorts in byte order, cuts the sort key and its operand alike, and binds numbers as DECIMAL', function () {
+        $json = new MySqlFamilyJsonSql;
+        $a = "json_extract(data, '\$.\"a\"')";
+
+        expect($json->stringComparisonValue('a'))
+            ->toBe("CAST((CASE WHEN JSON_TYPE({$a}) = 'STRING' THEN JSON_UNQUOTE({$a}) END) AS BINARY)")
+            ->and($json->textSortKey('a'))
+            ->toBe("LEFT(CAST((CASE JSON_TYPE({$a}) WHEN 'STRING' THEN JSON_UNQUOTE({$a}) WHEN 'BOOLEAN' THEN JSON_UNQUOTE({$a}) END) AS BINARY), 1024)")
+            ->and($json->textSortOperand())->toBe('LEFT(CAST(? AS BINARY), 1024)')
+            ->and($json->numericOperand())->toBe('CAST(? AS DECIMAL(65,30))')
+            ->and(MySqlFamilyJsonSql::SORT_KEY_BYTES)->toBe(1024);
+    });
+
+    test('every ordering but a declared number is the numeric key then the text key (D4a)', function (string $driver) {
+        $collection = new \Modules\Collections\app\Models\Collection(['schema' => ['fields' => [
+            ['name' => 'n', 'type' => 'number'],
+            ['name' => 'i', 'type' => 'integer'],
+            ['name' => 'title', 'type' => 'string'],
+            ['name' => 'done', 'type' => 'boolean'],
+        ]]]);
+        $json = (new DialectResolver)->for(connectionWithDriver($driver))->json();
+        $numeric = ['expr' => $json->numericValue('n'), 'numeric' => true, 'operand' => $json->numericOperand()];
+
+        expect(recordQuerySql($driver, 'sortKeys', 'n', $collection))->toBe([$numeric])
+            ->and(recordQuerySql($driver, 'sortKeys', 'i', $collection))->toHaveCount(1);
+
+        foreach (['title', 'done', 'undeclared'] as $field) {
+            expect(recordQuerySql($driver, 'sortKeys', $field, $collection))->toBe([
+                ['expr' => $json->numericValue($field), 'numeric' => true, 'operand' => $json->numericOperand()],
+                ['expr' => $json->textSortKey($field), 'numeric' => false, 'operand' => $json->textSortOperand()],
+            ]);
+        }
+    })->with(['pgsql', 'mysql', 'mariadb']);
+
+    test('a cursor value gives each key what that key holds for the same stored value (F-1, D4a)', function () {
+        $numeric = ['expr' => 'N', 'numeric' => true, 'operand' => '?'];
+        $text = ['expr' => 'T', 'numeric' => false, 'operand' => '?'];
+
+        // F-1: a boolean is 'true'/'false', as the text key holds it, not "1"/"".
+        expect(recordQuerySql('pgsql', 'sortKeyValue', $text, true))->toBe('true')
+            ->and(recordQuerySql('pgsql', 'sortKeyValue', $text, false))->toBe('false')
+            ->and(recordQuerySql('pgsql', 'sortKeyValue', $numeric, true))->toBeNull()
+            ->and(recordQuerySql('pgsql', 'sortKeyValue', $text, 'b'))->toBe('b')
+            ->and(recordQuerySql('pgsql', 'sortKeyValue', $text, ''))->toBe('')
+            ->and(recordQuerySql('pgsql', 'sortKeyValue', $numeric, 'b'))->toBeNull()
+            // D4a: a number has the numeric key only; nothing else has either key.
+            ->and(recordQuerySql('pgsql', 'sortKeyValue', $numeric, 10))->toBe(10)
+            ->and(recordQuerySql('pgsql', 'sortKeyValue', $numeric, 1.5))->toBe(1.5)
+            ->and(recordQuerySql('pgsql', 'sortKeyValue', $text, 10))->toBeNull()
+            ->and(recordQuerySql('pgsql', 'sortKeyValue', $text, 1.5))->toBeNull()
+            ->and(recordQuerySql('pgsql', 'sortKeyValue', $text, null))->toBeNull()
+            ->and(recordQuerySql('pgsql', 'sortKeyValue', $numeric, null))->toBeNull();
+    });
+
+    test('a numeric operand is bound through numericOperand() in equality (Q9)', function () {
+        [$pgSql, $pgBindings] = recordQuerySql('pgsql', 'typedEqualityPredicate', 'a', 0.1);
+        [$mySql, $myBindings] = recordQuerySql('mysql', 'typedEqualityPredicate', 'a', 0.1);
+
+        $pgNumeric = (new PostgresJsonSql)->numericValue('a');
+        $myNumeric = (new MySqlFamilyJsonSql)->numericValue('a');
+
+        // PostgreSQL is byte-identical to DB-2.
+        expect($pgSql)->toBe("({$pgNumeric} IS NOT NULL AND {$pgNumeric} = ?)")
+            ->and($pgBindings)->toBe([0.1])
+            ->and($mySql)->toBe("({$myNumeric} IS NOT NULL AND {$myNumeric} = CAST(? AS DECIMAL(65,30)))")
+            ->and($myBindings)->toBe([0.1]);
+    });
+
+    test('a text field index is built on the PostgreSQL sort key under a versioned name (PGC-6)', function () {
+        $manager = app(\App\Support\Database\SchemaIndexManager::class);
+        $expression = new ReflectionMethod($manager, 'indexExpression');
+
+        expect($manager->indexName(5, 'title', 'string'))->toBe('idx_records_c5_title_c')
+            ->and($manager->indexName(5, 'author.name', 'relation'))->toBe('idx_records_c5_author_name_c')
+            ->and($manager->indexName(5, 'price', 'number'))->toBe('idx_records_c5_price')
+            ->and($manager->indexName(5, 'qty', 'integer'))->toBe('idx_records_c5_qty')
+            ->and($manager->indexName(5, 'done', 'boolean'))->toBe('idx_records_c5_done')
+            ->and($manager->indexName(5, 'at', 'date'))->toBe('idx_records_c5_at')
+            ->and($manager->indexName(5, 'price'))->toBe('idx_records_c5_price')
+            ->and($expression->invoke($manager, 'title', 'string'))->toBe('('.(new PostgresJsonSql)->textSortKey('title').')')
+            ->and($expression->invoke($manager, 'price', 'number'))->toBe("((data->>'price')::numeric)");
+    });
+
+    test('the analytics day bucket moved behind the dialect unchanged', function () {
+        expect((new PostgresJsonSql)->calendarDate('created_at'))->toBe('created_at::date')
+            ->and((new MySqlFamilyJsonSql)->calendarDate('created_at'))->toBe('DATE(created_at)');
+    });
+
+    test('a NUL character in any query value is refused before SQL (O24)', function () {
+        $builder = app(RecordQueryBuilder::class);
+        $refuse = new ReflectionMethod($builder, 'refuseNulCharacters');
+        $conditions = (new App\Support\Query\RecordQueryParser)
+            ->parseFromArray(['$or' => [['a' => 'x'], ['b' => ['$in' => [1, "y\u{0000}"]]]]])->conditions;
+
+        expect(fn () => $refuse->invoke(null, $conditions))
+            ->toThrow(Illuminate\Validation\ValidationException::class, RecordQueryBuilder::NUL_IN_WHERE);
+
+        $refuse->invoke(null, (new App\Support\Query\RecordQueryParser)->parseFromArray(['a' => 'x', 'b' => ['$in' => [1, 'y']]])->conditions);
+        expect(true)->toBeTrue();
+    });
 });

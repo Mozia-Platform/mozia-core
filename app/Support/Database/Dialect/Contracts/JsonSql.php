@@ -46,9 +46,37 @@ interface JsonSql
      */
     public function stringEquals(string $stringExpr, string $value): SqlFragment;
 
-    /** The string operand side of `<`, `<=`, `>`, `>=` against a string (D4). */
+    /**
+     * The string operand side of `<`, `<=`, `>`, `>=` against a string (D4): the stored
+     * string compared byte for byte, which in UTF-8 is code point order, with trailing
+     * spaces significant. NULL for any other type.
+     */
     public function stringComparisonValue(string $field): string;
 
-    /** The text sort key of a non-numeric ordering (D4, P4). */
+    /**
+     * The text sort key of an ordering (D4, D4a, P4): the text of a stored string or
+     * boolean, in byte order. NULL for numbers, containers, JSON null and a missing key;
+     * numbers have their own key (numericValue), the rest sort with the missing group.
+     */
     public function textSortKey(string $field): string;
+
+    /**
+     * The placeholder a numeric operand is bound through (Q9): the engine has to compare
+     * it with numericValue() exactly, not as a double.
+     */
+    public function numericOperand(): string;
+
+    /**
+     * The placeholder a cursor value is bound through when it is compared with
+     * textSortKey(), so both sides are cut the same way when the key is (Q7).
+     */
+    public function textSortOperand(): string;
+
+    /**
+     * The calendar date of a timestamp column, for grouping by day. Not a JSON expression:
+     * the one temporal expression the query layer needs (analytics), kept here until a
+     * temporal concern is worth its own interface. Timestamps are stored in UTC on every
+     * engine (D6), so the date is the UTC date.
+     */
+    public function calendarDate(string $column): string;
 }
