@@ -16,7 +16,9 @@ use JsonSerializable;
  *   G1  top-level record `data` is a JSON object, on the wire and in storage
  *   G2  the `included` container is a JSON object, whatever the relation field names
  *   G3  below the top level, keys exactly 0..n-1 in any order are a list
- *   G5  -0.0 is stored as 0.0: PostgreSQL numeric has no negative zero
+ *   G5  -0.0 is stored as zero: PostgreSQL numeric has no negative zero, and MariaDB would
+ *       keep "-0" verbatim. Encoding has no JSON_PRESERVE_ZERO_FRACTION (as in 1.1.2), so
+ *       zero and any float with a zero fraction are written, and read back, as integers
  *
  * The A8 limitation stays (1.3 item): a nested `{}` is `[]`, and a nested map with keys
  * exactly 0..n-1 is a list.

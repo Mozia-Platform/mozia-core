@@ -199,5 +199,5 @@ test('the top-level list test is a JSON type check on every engine', function ()
     expect((new App\Support\Database\Dialect\Postgres\PostgresRecordShapeSql)->topLevelIsList('"records"."data"'))
         ->toBe("jsonb_typeof(\"records\".\"data\") = 'array'")
         ->and((new App\Support\Database\Dialect\MySql\MySqlFamilyRecordShapeSql)->topLevelIsList('`records`.`data`'))
-        ->toBe("JSON_TYPE(`records`.`data`) = 'ARRAY'");
+        ->toBe("CAST(JSON_TYPE(`records`.`data`) AS BINARY) = 'ARRAY'");
 });

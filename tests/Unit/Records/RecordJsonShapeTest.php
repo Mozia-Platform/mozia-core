@@ -23,9 +23,11 @@ test('keys exactly 0..n-1 in any order become the list, at any depth (G3)', func
 ]);
 
 test('negative zero is stored as zero; other scalars are untouched (G5)', function () {
-    $canonical = RecordJsonShape::canonical(['z' => -0.0, 'h' => 0.5, 'i' => 0, 's' => '-0.0', 'n' => null, 'b' => false]);
+    $canonical = RecordJsonShape::canonical(['z' => -0.0, 'h' => 0.5, 'f' => 100.0, 'i' => 0, 's' => '-0.0', 'n' => null, 'b' => false]);
 
-    expect(json_encode($canonical))->toBe('{"z":0.0,"h":0.5,"i":0,"s":"-0.0","n":null,"b":false}');
+    // Core encodes without JSON_PRESERVE_ZERO_FRACTION, as 1.1.2 did: -0.0 would be
+    // written "-0" (kept verbatim by MariaDB), 0.0 is written "0" and 100.0 "100" (G5).
+    expect(json_encode($canonical))->toBe('{"z":0,"h":0.5,"f":100,"i":0,"s":"-0.0","n":null,"b":false}');
 });
 
 test('top-level data encodes as an object, nested values keep their shapes (G1)', function (array $data, string $json) {
