@@ -102,8 +102,11 @@ inside the image refuses on MySQL 8.4 and names two routes:
   dump and restores the database; Core adopts the dump with
   `mozia:backup --database-dump=<file>` and finishes a restore with
   `mozia:restore --database-restored-externally`, checking each step
-  ([BACKUP_RESTORE.md](BACKUP_RESTORE.md#mysql-84-from-a-sidecar-or-another-host)). Take the
-  dump after `php artisan down`; restore into an empty database.
+  ([BACKUP_RESTORE.md](BACKUP_RESTORE.md#mysql-84-from-a-sidecar-or-another-host)). Core
+  records when `php artisan down` started the window and refuses a dump completed before it,
+  or one without a dump date. Dump one database with `--skip-add-drop-table` (never
+  `--databases`), in UTC (set `TZ=UTC` if the sidecar is not the official image), and
+  restore into an empty database.
 
 The database user needs `ALL` on the Mozia database; no `PROCESS` privilege.
 
@@ -122,6 +125,13 @@ Details: [BACKUP_RESTORE.md](BACKUP_RESTORE.md#mysql-and-mariadb-core-120-not-qu
   the target database, empty, and restore again; `mozia:restore` never drops anything.
 - **Same engine only, and not into an older server series.** Manifests from before 1.2.0
   count as PostgreSQL.
+- **Dumps are inspected in full.** Core refuses a dump containing `USE`, `CREATE` or `DROP`
+  `DATABASE`/`SCHEMA`, or `DROP TABLE` (also inside `/*!…*/` comments), one that does not
+  create exactly this database's tables, a table without a data section, and row counts that
+  differ from a consistent snapshot taken with the dump. Core's own dump uses
+  `--skip-add-drop-table` and never `--databases`.
+- **Row counts are checked on restore.** The manifest records each table's row count, and
+  `mozia:restore` refuses a restored database that does not hold them.
 - **`mozia:backup-verify`** refuses a truncated MySQL or MariaDB dump.
 - **The manifest** records the engine, the server and client versions, and whether the dump
   was made by Core or adopted from outside.

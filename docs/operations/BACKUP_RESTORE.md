@@ -222,9 +222,22 @@ without `--force` (workers) or `evenInMaintenanceMode` (scheduled tasks). During
 window, do not run them with those options, or stop the workers and the scheduler until
 `php artisan up`.
 
-**Verify.** `mozia:backup-verify` checks the dump's header and its `-- Dump completed`
-trailer on MySQL and MariaDB, so a truncated dump is refused even if its checksums were
-recomputed.
+**What Core accepts as a dump.** Every MySQL or MariaDB dump, whether Core made it or adopted
+it, is read in full and refused if:
+
+- it contains `USE`, `CREATE` or `DROP` `DATABASE`/`SCHEMA`, or `DROP TABLE`, also inside
+  executable `/*!…*/` comments (restoring it could touch another database or drop tables).
+  Core's own dump runs with `--skip-add-drop-table` and never with `--databases`;
+- it does not create exactly this database's tables;
+- a table has no data section (a `--no-data` dump), or its rows were cut with `--where`;
+- a table's row count differs from the count Core read in a consistent snapshot taken with
+  the dump (the `cache` and `cache_locks` tables need only be present).
+
+The per-table row counts are recorded in the manifest (`database.tables`), and
+`mozia:restore` checks the restored database against them.
+
+**Verify.** `mozia:backup-verify` also checks the dump's header and its `-- Dump completed`
+trailer, so a truncated dump is refused even if its checksums were recomputed.
 
 **Restore.**
 
@@ -233,6 +246,8 @@ recomputed.
 - **Not into an older server.** On MySQL and MariaDB, `mozia:restore` refuses a target
   server of an older series than the source.
 - **Empty target**, as on PostgreSQL. Nothing is ever dropped.
+- **Checked against the backup.** After the database is restored, `mozia:restore` checks that
+  it holds every table and the row counts recorded in the manifest.
 - **Not atomic.** MySQL and MariaDB commit DDL as they go, so a failed or interrupted restore
   can leave a partly restored database. `mozia:restore` then refuses that target
   ("recreate the target"): drop and recreate the database yourself, empty, and run the
@@ -244,60 +259,74 @@ For a Docker deployment on MySQL 8.4, the dump and the database restore run with
 `mysql:8.4` image as a sidecar, and Core adopts and checks the result. Core does not trust the
 dump: it verifies it.
 
+**The maintenance window.** Core records when the window starts, at `php artisan down`, and
+clears it at `php artisan up`. With `APP_MAINTENANCE_DRIVER=cache`, the start is known only
+if `php artisan down` ran on a Mozia 1.2.0 installation, because Mozia records it; with the
+file driver, the `down` marker is the fallback. Keep the window quiet, as described above.
+
 **`mozia:backup --database-dump=<file>`** (MySQL and MariaDB; refused on PostgreSQL, and
-together with `--online`) adopts the dump only if it is:
+together with `--online`) adopts the dump only if:
 
-- whole, made by this engine's client (its header and the `-- Dump completed` trailer);
-- of this database (`-- Host: … Database: <name>`);
-- from this server's series (`-- Server version`);
-- made by a client of that series or newer (`Distrib x.y.z`);
-- newer than the maintenance-mode marker (`storage/framework/down`), so no write from before
-  `php artisan down` can be missing.
+- it passes every check in [What Core accepts as a dump](#mysql-and-mariadb-core-120-not-qualified),
+  against this database as it is now;
+- it is of this database, from this server's series, made by a client of that series or newer;
+- its own `-- Dump completed on` time, read as UTC, is not before the window started. A dump
+  without a date (`--skip-dump-date`), or a window whose start is unknown, is refused.
 
-If a check fails, nothing is written. The file list is read in a consistent snapshot, and the
+Every check runs before the backup directory is created; if one fails, nothing is written. The
 manifest records `dump: external` with the client version.
 
 **`mozia:restore --database-restored-externally`** (MySQL and MariaDB) runs after you have
-restored `database.dump` into an **empty** database with the official client. Core checks that
-the database holds this backup (the same migrations and the same number of `files` rows; a
-partial or different database fails), then restores and verifies the files and the encrypted
-data as usual.
+restored `database.dump` into an **empty** database with the official client, with the same
+client options. Before any file is touched, Core checks that the database holds every table
+and row the backup counted; a partial or different database is refused. It then restores and
+verifies the files and the encrypted data as usual.
 
-Docker Compose example; adapt the network, volume, service and database names. The flags must
-stay as shown. The password goes in an option file mounted read-only, never on a command line.
+Docker Compose example; adapt the network, volume, service and database names. Keep the flags
+as shown: one database, never `--databases` or `--all-databases`, `--skip-add-drop-table`, and
+no `--skip-dump-date`. The password goes in an option file mounted read-only, never on a command
+line.
 
 ```sh
 # 0. One-time setup: a client option file readable only by you
 #    (mozia-client.cnf: [client] host=mysql user=mozia password="...").
 
-# 1. Stop writes
+# 1. Stop writes. Mozia records when the window began.
 docker compose exec app php artisan down
 
-# 2. Dump with the official client, into a volume the app container also mounts
+# 2. Dump with the official client: ONE database, never --databases/--all-databases,
+#    no DROP TABLE (--skip-add-drop-table), in UTC (the official image's default),
+#    keeping the dump date (no --skip-dump-date).
 docker run --rm --network mozia_default \
   -v "$PWD/mozia-client.cnf:/etc/mozia-client.cnf:ro" -v mozia-backups:/backups \
   mysql:8.4 mysqldump --defaults-extra-file=/etc/mozia-client.cnf \
     --single-transaction --routines --triggers --hex-blob --default-character-set=utf8mb4 \
-    --no-tablespaces --set-gtid-purged=OFF --result-file=/backups/mozia-db.sql mozia
+    --no-tablespaces --skip-add-drop-table --set-gtid-purged=OFF \
+    --result-file=/backups/mozia-db.sql mozia
 
-# 3. Record it in a Mozia backup, with the files, while still down
+# 3. Record it, while still down. Refused if the dump is not exactly this database now,
+#    or finished before step 1.
 docker compose exec app php artisan mozia:backup /backups --database-dump=/backups/mozia-db.sql
 docker compose exec app php artisan up
 docker compose exec app php artisan mozia:backup-verify /backups/mozia-backup-<timestamp>
 
-# Restore: an EMPTY database, then the official client, then Core for the files and checks
+# Restore: an EMPTY database, then the official client, then Core for the checks and the files
 docker run --rm -i --network mozia_default -v "$PWD/mozia-client.cnf:/etc/mozia-client.cnf:ro" \
   mysql:8.4 mysql --defaults-extra-file=/etc/mozia-client.cnf --default-character-set=utf8mb4 mozia \
   < /path/to/mozia-backup-<timestamp>/database.dump
 docker compose exec app php artisan mozia:restore /backups/mozia-backup-<timestamp> --yes --database-restored-externally
 ```
 
-- Take the dump only after `php artisan down`; Core refuses an older dump. Keep the window
-  quiet as described above: no queue worker run with `--force` and no scheduled task with
-  `evenInMaintenanceMode`, or stop them, until the Mozia backup in step 3 has finished.
-- The restore target must be empty before the official client runs.
-- As with any MySQL-family restore, a failed client restore can leave partial data: drop and
-  recreate the database, empty, and start the restore again.
+- **UTC.** The official `mysql:8.4` image runs in UTC. A sidecar or host that does not must run
+  the dump with `TZ=UTC`, or its dump time is misread against the window.
+- **Passwords** containing `"` or `\` are refused by `scripts/backup-restore.sh` and the
+  qualification gate scripts, which write them into option files; use another password for
+  the database account if you use those scripts.
+- Keep the window quiet until step 3 has finished: no queue worker run with `--force` and no
+  scheduled task with `evenInMaintenanceMode`, or stop them.
+- The restore target must be empty before the official client runs. As with any MySQL-family
+  restore, a failed client restore can leave partial data: drop and recreate the database,
+  empty, and start the restore again.
 
 ## Rehearsal evidence
 
