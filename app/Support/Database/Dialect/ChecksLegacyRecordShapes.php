@@ -2,6 +2,7 @@
 
 namespace App\Support\Database\Dialect;
 
+use App\Support\Database\Dialect\Contracts\RecordShapeSql;
 use Illuminate\Database\Connection;
 use Throwable;
 
@@ -19,11 +20,10 @@ use Throwable;
  */
 trait ChecksLegacyRecordShapes
 {
-    /**
-     * @param  string  $topLevelIsList  the engine's predicate over the wrapped `records.data` column
-     */
-    protected function legacyRecordShapesCheck(Connection $connection, string $topLevelIsList): RequirementCheck
+    protected function legacyRecordShapesCheck(Connection $connection, RecordShapeSql $shapes): RequirementCheck
     {
+        $topLevelIsList = $shapes->topLevelIsList($connection->getQueryGrammar()->wrap('records.data'));
+
         try {
             $legacy = $connection->table('records')->whereRaw($topLevelIsList)->count();
         } catch (Throwable $e) {

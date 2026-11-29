@@ -16,13 +16,16 @@ class PostgresRequirements implements EngineRequirements
 {
     use ChecksLegacyRecordShapes;
 
-    public function __construct(protected Connection $connection) {}
+    public function __construct(
+        protected Connection $connection,
+        protected PostgresDialect $dialect,
+    ) {}
 
     public function checks(): array
     {
         return [
             $this->unicodeCtype(),
-            $this->legacyRecordShapesCheck($this->connection, "jsonb_typeof({$this->connection->getQueryGrammar()->wrap('records.data')}) = 'array'"),
+            $this->legacyRecordShapesCheck($this->connection, $this->dialect->recordShapes()),
         ];
     }
 

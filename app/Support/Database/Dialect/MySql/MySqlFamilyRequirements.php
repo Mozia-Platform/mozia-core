@@ -36,7 +36,7 @@ class MySqlFamilyRequirements implements EngineRequirements
      * MySqlFamilyJsonSql::SORT_KEY_BYTES, contract Q7). ORDER BY compares only the first
      * `max_sort_length` bytes, so the server must keep at least this many.
      */
-    public const SORT_KEY_BYTES = 1024;
+    public const SORT_KEY_BYTES = MySqlFamilyJsonSql::SORT_KEY_BYTES;
 
     /** Supported server series, as major.minor (Core 1.2.0). */
     public const SUPPORTED_SERIES = [
@@ -77,7 +77,7 @@ class MySqlFamilyRequirements implements EngineRequirements
             $this->temporalColumns(),
             $this->compositeKey(),
             $this->fieldIndexes(),
-            $this->legacyRecordShapesCheck($this->connection, "JSON_TYPE({$this->connection->getQueryGrammar()->wrap('records.data')}) = 'ARRAY'"),
+            $this->legacyRecordShapesCheck($this->connection, $this->dialect->recordShapes()),
         ];
     }
 

@@ -98,7 +98,7 @@ class PostgresDialect implements SqlDialect
 
     public function requirements(): EngineRequirements
     {
-        return new PostgresRequirements($this->connection);
+        return new PostgresRequirements($this->connection, $this);
     }
 
     public function recordShapes(): RecordShapeSql
