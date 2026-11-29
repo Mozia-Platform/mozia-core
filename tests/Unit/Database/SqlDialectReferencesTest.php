@@ -33,7 +33,8 @@ const DB8_DATA = '"records"."data"';
 
 /*
 | PostgreSQL's SQL as DB-8 moved it, then PGC-11 (an object keyed exactly "0".."n-1" is
-| its list of values) and PGC-12 (the explicit whitespace class, a binding) on purpose.
+| its list of values), PGC-12 (the explicit whitespace class, a binding) and DB-8b (that
+| whitespace stripped before the numeric cast) on purpose.
 */
 const DB8_PG_IDS = 'FROM (SELECT "records"."data" -> CAST(? AS text) AS j) AS src '
     ."CROSS JOIN LATERAL jsonb_array_elements(CASE jsonb_typeof(src.j) WHEN 'array' THEN src.j "
@@ -42,7 +43,8 @@ const DB8_PG_IDS = 'FROM (SELECT "records"."data" -> CAST(? AS text) AS j) AS sr
     .'THEN (SELECT jsonb_agg(o.value) FROM jsonb_each(src.j) AS o) ELSE jsonb_build_array(src.j) END '
     .'ELSE jsonb_build_array(src.j) END) AS rel(e) '
     ."CROSS JOIN LATERAL (SELECT CASE jsonb_typeof(rel.e) WHEN 'number' THEN trunc(CAST(rel.e #>> '{}' AS numeric)) "
-    ."WHEN 'string' THEN CASE WHEN (rel.e #>> '{}') ~ CAST(? AS text) THEN trunc(CAST(rel.e #>> '{}' AS numeric)) END END AS n) AS ids";
+    ."WHEN 'string' THEN CASE WHEN (rel.e #>> '{}') ~ CAST(? AS text) "
+    ."THEN trunc(CAST(regexp_replace(rel.e #>> '{}', CAST(? AS text), '', 'g') AS numeric)) END END AS n) AS ids";
 
 test('the PostgreSQL reference and lock concerns are real SQL, not Pending', function () {
     $dialect = (new DialectResolver)->for(db8Connection('pgsql'));
@@ -55,17 +57,18 @@ test('the PostgreSQL reference and lock concerns are real SQL, not Pending', fun
 
 test('PostgreSQL reference SQL is the moved SQL with PGC-11 and PGC-12', function () {
     $pattern = LegacyRelationDeleteRules::NUMERIC_STRING_PATTERN;
+    $trim = LegacyRelationDeleteRules::NUMERIC_STRING_TRIM_PATTERN;
     $relations = new PostgresRelationReferenceSql;
 
     $byId = $relations->referencesId(DB8_DATA, 'customer', 42);
     $live = $relations->referencesLiveRecordIn(DB8_DATA, 'customer', 7, 9);
 
     expect($byId->sql)->toBe('EXISTS (SELECT 1 '.DB8_PG_IDS.' WHERE ids.n = CAST(? AS numeric))')
-        ->and($byId->bindings)->toBe(['customer', $pattern, 42])
+        ->and($byId->bindings)->toBe(['customer', $pattern, $trim, 42])
         ->and($live->sql)->toBe('EXISTS (SELECT 1 '.DB8_PG_IDS.' WHERE EXISTS ('
             .'SELECT 1 FROM records AS t WHERE t.app_id = ? AND t.collection_id = ? AND t.deleted_at IS NULL '
             .'AND t.id = CASE WHEN ids.n >= 1 AND ids.n <= 9223372036854775807 THEN CAST(ids.n AS bigint) END))')
-        ->and($live->bindings)->toBe(['customer', $pattern, 7, 9]);
+        ->and($live->bindings)->toBe(['customer', $pattern, $trim, 7, 9]);
 });
 
 test('the MySQL-family reference and lock concerns are real SQL, not Pending', function (string $driver) {
@@ -85,6 +88,17 @@ test('every engine reads the numeric-string pattern with PHP\'s whitespace, not 
         ->not->toContain('\s');
 });
 
+test('every engine strips the same whitespace before the numeric cast (DB-8b)', function () {
+    expect(LegacyRelationDeleteRules::NUMERIC_STRING_TRIM_PATTERN)
+        ->toBe('^[ \t\n\r\x0B\f]+|[ \t\n\r\x0B\f]+$');
+
+    // The strip pattern removes exactly what the match pattern allows around a number.
+    foreach (["\t\n5", "5 \r\n", " \x0B\f5\t"] as $value) {
+        expect(preg_replace('/'.LegacyRelationDeleteRules::NUMERIC_STRING_TRIM_PATTERN.'/', '', $value))->toBe('5')
+            ->and(preg_match('/'.LegacyRelationDeleteRules::NUMERIC_STRING_PATTERN.'/', $value))->toBe(1);
+    }
+});
+
 test('the MySQL family quotes the field as one JSON path member', function (string $field, string $path) {
     expect(MySqlFamilyRelationReferenceSql::memberPath($field))->toBe($path);
 })->with([
@@ -99,7 +113,8 @@ test('MySQL-family reference SQL reads scalars, lists and index-keyed objects, w
     $relations = new MySqlFamilyRelationReferenceSql;
     $path = '$."customer"';
     $pattern = MySqlFamilyRelationReferenceSql::numericStringPattern();
-    $number = [$path, $path, $path, $path, $pattern, $path];
+    $trim = LegacyRelationDeleteRules::NUMERIC_STRING_TRIM_PATTERN;
+    $number = [$path, $path, $path, $path, $pattern, $path, $trim];
     $indexKeyed = [$path, $path, $path, $path, $path];
 
     $byId = $relations->referencesId('`records`.`data`', 'customer', 42);
@@ -110,6 +125,8 @@ test('MySQL-family reference SQL reads scalars, lists and index-keyed objects, w
         ->and($byId->sql)->toContain("JSON_TABLE(CASE WHEN JSON_TYPE(JSON_EXTRACT(`records`.`data`, ?)) = 'ARRAY'")
         ->toContain("'\$[*]' COLUMNS (i FOR ORDINALITY)) AS g")
         ->toContain('TRUNCATE(CAST(JSON_UNQUOTE(')
+        ->toContain("TRUNCATE(CAST(REGEXP_REPLACE(JSON_UNQUOTE(JSON_EXTRACT(`records`.`data`, ?)), ?, '') AS DECIMAL(65,30)), 0)")
+        ->not->toContain('TRIM(')
         ->toContain('REGEXP ?')
         ->toContain('JSON_LENGTH(JSON_EXTRACT(`records`.`data`, ?)) = (SELECT COUNT(*) FROM JSON_TABLE(')
         ->toContain("WHERE JSON_CONTAINS_PATH(JSON_EXTRACT(`records`.`data`, ?), 'one', CONCAT('\$.\"', kk.ki - 1, '\"'))")

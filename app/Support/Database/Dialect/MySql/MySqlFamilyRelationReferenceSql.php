@@ -21,7 +21,8 @@ use App\Support\Schema\LegacyRelationDeleteRules;
  *
  * An element e names n(e):
  * - a JSON number: TRUNCATE(CAST(JSON_UNQUOTE(e) AS DECIMAL(65,30)), 0);
- * - a JSON string matching NUMERIC_STRING_PATTERN: the same cast of its trimmed text;
+ * - a JSON string matching NUMERIC_STRING_PATTERN: the same cast of its text, with the
+ *   pattern's whitespace stripped first (REGEXP_REPLACE; TRIM would remove spaces only);
  * - anything else (object, array, boolean, null, other strings): NULL.
  * DECIMAL(65,30) holds 35 integer digits, so every record id compares exactly; a larger
  * value (`1e9999`) saturates and names no record, as PHP's (int) cast names none either.
@@ -104,8 +105,12 @@ class MySqlFamilyRelationReferenceSql implements RelationReferenceSql
             "CASE WHEN JSON_TYPE({e}) IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL') "
             .'THEN TRUNCATE(CAST(JSON_UNQUOTE({e}) AS DECIMAL(65,30)), 0) '
             ."WHEN JSON_TYPE({e}) = 'STRING' AND JSON_UNQUOTE({e}) REGEXP {pattern} "
-            .'THEN TRUNCATE(CAST(TRIM(JSON_UNQUOTE({e})) AS DECIMAL(65,30)), 0) END',
-            ['e' => $e, 'pattern' => new SqlFragment('?', [self::numericStringPattern()])],
+            ."THEN TRUNCATE(CAST(REGEXP_REPLACE(JSON_UNQUOTE({e}), {trim}, '') AS DECIMAL(65,30)), 0) END",
+            [
+                'e' => $e,
+                'pattern' => new SqlFragment('?', [self::numericStringPattern()]),
+                'trim' => new SqlFragment('?', [LegacyRelationDeleteRules::NUMERIC_STRING_TRIM_PATTERN]),
+            ],
         );
     }
 
