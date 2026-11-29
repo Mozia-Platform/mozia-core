@@ -173,8 +173,24 @@ env_run() {
 }
 
 TABLES="users apps app_user app_roles app_users app_keys app_sessions app_plugins collections records record_versions files api_request_logs cloud_hooks migrations"
-# pgsql only, like the gates that use it (G7, G8).
-digest() { for t in $TABLES; do echo "$t $(psqlq "$1" "select count(*)||' '||md5(coalesce(string_agg(x::text,'|' order by x::text),'')) from $t x")"; done; }
+# Per table: rows and a digest of their content. pgsql: md5 over the rows' text. MySQL family:
+# CHECKSUM TABLE, comparable between two tables created by the same dump on the same server
+# (G8 compares a source and its restore).
+digest() {
+    local t
+    for t in $TABLES; do
+        if [ "$MOZQ_DB_ENGINE" = pgsql ]; then
+            echo "$t $(psqlq "$1" "select count(*)||' '||md5(coalesce(string_agg(x::text,'|' order by x::text),'')) from $t x")"
+        else
+            echo "$t $(myq "$1" "select count(*) from \`$t\`") $(myq "$1" "checksum table \`$t\`" | cut -d'|' -f2)"
+        fi
+    done
+}
+# tables_in <db> -- base tables in that database
+tables_in() {
+    if [ "$MOZQ_DB_ENGINE" = pgsql ]; then psqlq "$1" "select count(*) from pg_tables where schemaname='public'"
+    else myq "$1" "select count(*) from information_schema.tables where table_schema = database()"; fi
+}
 files_digest() { (cd "$1/app" && find private public -type f ! -name .gitignore -exec sha256sum {} + 2>/dev/null | sort -k2) || (cd "$1/app" && find private public -type f ! -name .gitignore -exec shasum -a 256 {} + | sort -k2); }
 now() { php -r 'echo microtime(true);'; }
 # `artisan serve` runs the server as a child `php -S`; stop both, by port.

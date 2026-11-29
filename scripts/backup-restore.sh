@@ -17,6 +17,9 @@ Usage:
 Notes:
   - restore is destructive and requires --force
   - Redis is treated as disposable and is not restored by this script
+  - the database follows DB_CONNECTION in .env.staging: PostgreSQL by default, or the
+    mysql / mariadb / mariadb1011 service named by DB_HOST (Core 1.2.0), dumped with that
+    container's own client
 TXT
 }
 
@@ -54,14 +57,43 @@ project_name="$(read_env COMPOSE_PROJECT_NAME)"
 db_name="$(read_env POSTGRES_DB)"
 db_user="$(read_env POSTGRES_USER)"
 
+# MySQL family: the service named by DB_HOST, and the client its image ships. The
+# credentials stay inside the container (its MYSQL_* / MARIADB_* environment).
+db_connection="$(read_env DB_CONNECTION)"
+case "${db_connection:-pgsql}" in
+    pgsql) db_service="" ;;
+    mysql | mariadb)
+        db_service="$(read_env DB_HOST)"
+        case "$db_service" in
+            mysql) dump_bin=mysqldump client_bin=mysql env_prefix=MYSQL collation=utf8mb4_0900_bin ;;
+            mariadb | mariadb1011) dump_bin=mariadb-dump client_bin=mariadb env_prefix=MARIADB collation=utf8mb4_nopad_bin ;;
+            *) fail "DB_HOST must name the mysql, mariadb or mariadb1011 service, got '$db_service'" ;;
+        esac
+        export COMPOSE_PROFILES="${COMPOSE_PROFILES:+$COMPOSE_PROFILES,}$db_service"
+        ;;
+    *) fail "DB_CONNECTION must be pgsql, mysql or mariadb" ;;
+esac
+
+# db_exec <shell command> -- run in the database container, with its credentials in MYSQL_PWD
+db_exec() {
+    compose exec -T "$db_service" sh -c "MYSQL_PWD=\"\$${env_prefix}_PASSWORD\" exec $1"
+}
+
 case "$command_name" in
     backup)
         timestamp="$(date '+%Y%m%d-%H%M%S')"
         backup_dir="${BACKUP_ROOT}/${timestamp}"
         mkdir -p "$backup_dir"
 
-        log "Creating PostgreSQL backup"
-        compose exec -T postgres pg_dump -U "$db_user" "$db_name" | gzip > "${backup_dir}/postgres.sql.gz"
+        if [ -z "$db_service" ]; then
+            log "Creating PostgreSQL backup"
+            compose exec -T postgres pg_dump -U "$db_user" "$db_name" | gzip > "${backup_dir}/postgres.sql.gz"
+            database_backup="postgres_backup=postgres.sql.gz"
+        else
+            log "Creating ${db_service} backup with ${dump_bin}"
+            db_exec "$dump_bin -u \"\$${env_prefix}_USER\" --single-transaction --routines --triggers --hex-blob --default-character-set=utf8mb4 --no-tablespaces \"\$${env_prefix}_DATABASE\"" | gzip > "${backup_dir}/database.sql.gz"
+            database_backup="database_backup=database.sql.gz (${db_service})"
+        fi
 
         log "Creating MinIO object storage backup"
         docker run --rm \
@@ -75,7 +107,7 @@ case "$command_name" in
         cat > "${backup_dir}/manifest.txt" <<EOF
 created_at=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
 project=${project_name}
-postgres_backup=postgres.sql.gz
+${database_backup}
 object_storage_backup=minio-data.tar.gz
 app_storage_backup=app-storage.tar.gz
 redis_backup=not_applicable_disposable_cache
@@ -107,14 +139,25 @@ EOF
 
         [ -n "$backup_dir" ] || fail "--backup-dir is required"
         [ -d "$backup_dir" ] || fail "Backup directory not found: $backup_dir"
-        [ -f "${backup_dir}/postgres.sql.gz" ] || fail "Missing ${backup_dir}/postgres.sql.gz"
+        if [ -z "$db_service" ]; then
+            database_file="${backup_dir}/postgres.sql.gz"
+        else
+            database_file="${backup_dir}/database.sql.gz"
+        fi
+        [ -f "$database_file" ] || fail "Missing ${database_file}"
         [ -f "${backup_dir}/minio-data.tar.gz" ] || fail "Missing ${backup_dir}/minio-data.tar.gz"
         [ -f "${backup_dir}/app-storage.tar.gz" ] || fail "Missing ${backup_dir}/app-storage.tar.gz"
         [ "$force" = "true" ] || fail "restore is destructive; re-run with --force"
 
-        log "Restoring PostgreSQL database"
-        compose exec -T postgres psql -U "$db_user" "$db_name" -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
-        gunzip -c "${backup_dir}/postgres.sql.gz" | compose exec -T postgres psql -U "$db_user" "$db_name"
+        if [ -z "$db_service" ]; then
+            log "Restoring PostgreSQL database"
+            compose exec -T postgres psql -U "$db_user" "$db_name" -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
+            gunzip -c "${backup_dir}/postgres.sql.gz" | compose exec -T postgres psql -U "$db_user" "$db_name"
+        else
+            log "Restoring ${db_service} database"
+            db_exec "$client_bin -u \"\$${env_prefix}_USER\" -e \"DROP DATABASE IF EXISTS \\\`\$${env_prefix}_DATABASE\\\`; CREATE DATABASE \\\`\$${env_prefix}_DATABASE\\\` CHARACTER SET utf8mb4 COLLATE ${collation}\""
+            gunzip -c "$database_file" | db_exec "$client_bin -u \"\$${env_prefix}_USER\" --default-character-set=utf8mb4 \"\$${env_prefix}_DATABASE\""
+        fi
 
         log "Restoring MinIO object storage"
         docker run --rm \
