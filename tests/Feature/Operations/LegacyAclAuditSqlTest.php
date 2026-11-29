@@ -557,20 +557,33 @@ it('backs up, dry-runs, applies idempotently and rolls back exactly the approved
 | not fail, and must return the same records on every engine.
 */
 
-/** The single SQL block of one migration step for this engine. */
-function d10SeparationSql(string $heading): string
+/** The SQL blocks of one migration step for this engine: one, or for step 3 the dry run and the update. */
+function d10SeparationSql(string $heading, int $count = 1): array|string
 {
     $blocks = d10SqlBlocks('docs/operations/ACL_PRINCIPAL_SEPARATION.md', $heading);
 
-    expect($blocks)->toHaveCount(1, "ACL_PRINCIPAL_SEPARATION.md \"{$heading}\" must have exactly one ".d10EngineName().' SQL block');
+    expect($blocks)->toHaveCount($count, "ACL_PRINCIPAL_SEPARATION.md \"{$heading}\" must have exactly {$count} ".d10EngineName().' SQL block(s)');
 
-    return $blocks[0];
+    return $count === 1 ? $blocks[0] : $blocks;
 }
 
 it('documents every legacy-users migration query for every engine', function (string $engine): void {
-    foreach (['### 1. Audit', '### 2. Classify', '### 2b. Field entries are not urgent, and are migrated for precision', '### 3. Rewrite, per record, by hand'] as $heading) {
-        expect(d10SqlBlocks('docs/operations/ACL_PRINCIPAL_SEPARATION.md', $heading, $engine))->toHaveCount(1, "{$engine}: {$heading}");
+    $steps = [
+        '### 1. Audit' => 1,
+        '### 2. Classify' => 1,
+        '### 2b. Field entries are not urgent, and are migrated for precision' => 1,
+        '### 3. Rewrite, per record, by hand' => 2,
+    ];
+
+    foreach ($steps as $heading => $count) {
+        expect(d10SqlBlocks('docs/operations/ACL_PRINCIPAL_SEPARATION.md', $heading, $engine))->toHaveCount($count, "{$engine}: {$heading}");
     }
+
+    [$dryRun, $update] = d10SqlBlocks('docs/operations/ACL_PRINCIPAL_SEPARATION.md', '### 3. Rewrite, per record, by hand', $engine);
+
+    expect($dryRun)->toMatch('/\bAS proposed_acl\b/')
+        ->and($update)->toStartWith('-- One record, one decision.')
+        ->and($update)->toContain('UPDATE records');
 })->with(['pgsql', 'mysql', 'mariadb']);
 
 it('finds, classifies and rewrites the same legacy-users records on this engine', function (): void {
@@ -583,6 +596,9 @@ it('finds, classifies and rewrites the same legacy-users records on this engine'
 
     $m = $member->id;
     $n = $stranger->id;
+    // Ids no user or member of this test has: the merge case must not depend on membership.
+    $seven = 900000007;
+    $nine = 900000009;
 
     // label => [stored ACL, audit, classify, collision]
     $layout = [
@@ -595,6 +611,13 @@ it('finds, classifies and rewrites the same legacy-users records on this engine'
         'readonly users stranger' => ["{\"field_access\": {\"readonly_fields\": {\"users\": {\"{$n}\": [\"x\"]}}}}", true, false, false],
         'typed only' => ["{\"read\": {\"app_users\": [{$m}], \"dashboard_users\": [{$m}]}}", false, false, false],
         'no acl' => [null, false, false, false],
+        // R5-F1: the field part of step 1 is exact on every engine.
+        'hidden list holding users' => ['{"field_access": {"hidden_fields": ["users"]}}', true, false, false],
+        'hidden string users' => ['{"field_access": {"hidden_fields": "users"}}', true, false, false],
+        'hidden nested list holding users' => ['{"field_access": {"hidden_fields": [["users"]]}}', false, false, false],
+        // R5-F2: step 3 adds to an existing app_users list, de-duplicated, existing first.
+        'app_users and legacy users' => ["{\"read\": {\"app_users\": [{$seven}], \"users\": [{$nine}, {$seven}]}}", true, false, false],
+        'app_users object and legacy users' => ["{\"read\": {\"app_users\": {\"x\": {$seven}}, \"users\": [{$nine}]}}", true, false, false],
     ];
 
     $ids = [];
@@ -619,18 +642,41 @@ it('finds, classifies and rewrites the same legacy-users records on this engine'
         ->and($selected('### 2. Classify'))->toBe($expected(2))
         ->and($selected('### 2b. Field entries are not urgent, and are migrated for precision'))->toBe($expected(3));
 
-    // 3. Rewrite one reviewed record: read.users moves to read.app_users, nothing else.
-    $rewrite = d10SeparationSql('### 3. Rewrite, per record, by hand');
+    // 3. Rewrite one reviewed record: read.users is added to read.app_users, nothing else.
+    [$dryRun, $rewrite] = d10SeparationSql('### 3. Rewrite, per record, by hand', 2);
 
-    expect(d10Placeholders($rewrite))->toBe([':record_id']);
+    expect(d10Placeholders($dryRun))->toBe([':record_id'])
+        ->and(d10Placeholders($rewrite))->toBe([':record_id']);
 
-    $run = fn (int $id): int => DB::update(d10Prepare(preg_replace('/:record_id\b/', (string) $id, $rewrite)));
+    $bind = fn (string $sql, int $id): string => d10Prepare(preg_replace('/:record_id\b/', (string) $id, $sql));
+    $proposed = fn (int $id): ?string => ($row = DB::selectOne($bind($dryRun, $id))) === null ? null : d10Jsonb($row->proposed_acl);
+    $stored = fn (int $id): ?string => DB::selectOne('SELECT '.d10Normalized('acl').' AS acl FROM records WHERE id = ?', [$id])->acl;
+    $run = fn (int $id): int => DB::update($bind($rewrite, $id));
 
-    expect($run($ids['read users member']))->toBe(1)
-        ->and(d10Jsonb(DB::selectOne('SELECT '.d10Normalized('acl').' AS acl FROM records WHERE id = ?', [$ids['read users member']])->acl))
-        ->toBe(d10Jsonb("{\"read\": {\"app_users\": [{$m}]}}"))
-        ->and($run($ids['typed only']))->toBe(0)
-        ->and($run($ids['read users member']))->toBe(0);
+    $cases = [
+        'read users member' => "{\"read\": {\"app_users\": [{$m}]}}",
+        // app user 7 keeps access: [7] + legacy [9, 7] is [7, 9], not [9].
+        'app_users and legacy users' => "{\"read\": {\"app_users\": [{$seven}, {$nine}]}}",
+    ];
 
-    expect($selected('### 1. Audit'))->toBe(array_values(array_diff($expected(1), [$ids['read users member']])));
+    foreach ($cases as $label => $acl) {
+        $before = $stored($ids[$label]);
+
+        expect($proposed($ids[$label]))->toBe(d10Jsonb($acl), "dry run of {$label}")
+            ->and($stored($ids[$label]))->toBe($before, "the dry run of {$label} writes nothing")
+            ->and($run($ids[$label]))->toBe(1, $label)
+            ->and($stored($ids[$label]))->toBe(d10Jsonb($acl), "rewritten {$label}")
+            ->and($run($ids[$label]))->toBe(0, "{$label} a second time");
+    }
+
+    // A target that is not a list is left alone, and so is a record with no legacy list.
+    foreach (['app_users object and legacy users', 'typed only'] as $label) {
+        $before = $stored($ids[$label]);
+
+        expect($proposed($ids[$label]))->toBeNull($label)
+            ->and($run($ids[$label]))->toBe(0, $label)
+            ->and($stored($ids[$label]))->toBe($before, $label);
+    }
+
+    expect($selected('### 1. Audit'))->toBe(array_values(array_diff($expected(1), [$ids['read users member'], $ids['app_users and legacy users']])));
 });

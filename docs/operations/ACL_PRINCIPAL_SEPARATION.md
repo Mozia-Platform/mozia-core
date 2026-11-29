@@ -150,10 +150,9 @@ WHERE r.acl IS NOT NULL
 ORDER BY r.app_id, r.id;
 ```
 
-MySQL 8.4 and MariaDB. PostgreSQL's `?` also matches a `hidden_fields` or
-`readonly_fields` that is a list holding the string `"users"`, or that string itself;
-`JSON_CONTAINS` keeps those rows too (it also looks into nested lists, which PostgreSQL
-does not):
+MySQL 8.4 and MariaDB. PostgreSQL's `?` matches a `hidden_fields` or `readonly_fields`
+that is an object with a `users` key, a list holding the string `"users"` at its top
+level, or that string itself; the block below tests exactly those three forms:
 
 ```sql mysql
 SELECT r.id,
@@ -167,9 +166,17 @@ WHERE r.acl IS NOT NULL
        JSON_TYPE(JSON_EXTRACT(r.acl, '$."read"."users"'))  = 'ARRAY'
     OR JSON_TYPE(JSON_EXTRACT(r.acl, '$."write"."users"')) = 'ARRAY'
     OR JSON_CONTAINS_PATH(r.acl, 'one', '$."field_access"."hidden_fields"."users"')
+    OR CAST(JSON_UNQUOTE(JSON_EXTRACT(r.acl, '$."field_access"."hidden_fields"')) AS BINARY) = 'users'
+    OR (JSON_TYPE(JSON_EXTRACT(r.acl, '$."field_access"."hidden_fields"')) = 'ARRAY' AND EXISTS (
+          SELECT 1
+          FROM JSON_TABLE(JSON_EXTRACT(r.acl, '$."field_access"."hidden_fields"'), '$[*]' COLUMNS (i FOR ORDINALITY)) AS e
+          WHERE CAST(JSON_UNQUOTE(JSON_EXTRACT(r.acl, CONCAT('$."field_access"."hidden_fields"[', e.i - 1, ']'))) AS BINARY) = 'users'))
     OR JSON_CONTAINS_PATH(r.acl, 'one', '$."field_access"."readonly_fields"."users"')
-    OR JSON_CONTAINS(JSON_EXTRACT(r.acl, '$."field_access"."hidden_fields"'), '"users"')
-    OR JSON_CONTAINS(JSON_EXTRACT(r.acl, '$."field_access"."readonly_fields"'), '"users"')
+    OR CAST(JSON_UNQUOTE(JSON_EXTRACT(r.acl, '$."field_access"."readonly_fields"')) AS BINARY) = 'users'
+    OR (JSON_TYPE(JSON_EXTRACT(r.acl, '$."field_access"."readonly_fields"')) = 'ARRAY' AND EXISTS (
+          SELECT 1
+          FROM JSON_TABLE(JSON_EXTRACT(r.acl, '$."field_access"."readonly_fields"'), '$[*]' COLUMNS (i FOR ORDINALITY)) AS e
+          WHERE CAST(JSON_UNQUOTE(JSON_EXTRACT(r.acl, CONCAT('$."field_access"."readonly_fields"[', e.i - 1, ']'))) AS BINARY) = 'users'))
   )
 ORDER BY r.app_id, r.id;
 ```
@@ -290,9 +297,17 @@ FROM records r
 WHERE r.acl IS NOT NULL
   AND (
        JSON_CONTAINS_PATH(r.acl, 'one', '$."field_access"."hidden_fields"."users"')
+    OR CAST(JSON_UNQUOTE(JSON_EXTRACT(r.acl, '$."field_access"."hidden_fields"')) AS BINARY) = 'users'
+    OR (JSON_TYPE(JSON_EXTRACT(r.acl, '$."field_access"."hidden_fields"')) = 'ARRAY' AND EXISTS (
+          SELECT 1
+          FROM JSON_TABLE(JSON_EXTRACT(r.acl, '$."field_access"."hidden_fields"'), '$[*]' COLUMNS (i FOR ORDINALITY)) AS e
+          WHERE CAST(JSON_UNQUOTE(JSON_EXTRACT(r.acl, CONCAT('$."field_access"."hidden_fields"[', e.i - 1, ']'))) AS BINARY) = 'users'))
     OR JSON_CONTAINS_PATH(r.acl, 'one', '$."field_access"."readonly_fields"."users"')
-    OR JSON_CONTAINS(JSON_EXTRACT(r.acl, '$."field_access"."hidden_fields"'), '"users"')
-    OR JSON_CONTAINS(JSON_EXTRACT(r.acl, '$."field_access"."readonly_fields"'), '"users"')
+    OR CAST(JSON_UNQUOTE(JSON_EXTRACT(r.acl, '$."field_access"."readonly_fields"')) AS BINARY) = 'users'
+    OR (JSON_TYPE(JSON_EXTRACT(r.acl, '$."field_access"."readonly_fields"')) = 'ARRAY' AND EXISTS (
+          SELECT 1
+          FROM JSON_TABLE(JSON_EXTRACT(r.acl, '$."field_access"."readonly_fields"'), '$[*]' COLUMNS (i FOR ORDINALITY)) AS e
+          WHERE CAST(JSON_UNQUOTE(JSON_EXTRACT(r.acl, CONCAT('$."field_access"."readonly_fields"[', e.i - 1, ']'))) AS BINARY) = 'users'))
   )
   AND EXISTS (
     SELECT 1
@@ -320,30 +335,99 @@ WHERE r.acl IS NOT NULL
 Move each reviewed entry to the key for the principal you meant. Take a backup of
 `records.acl` first — this is the destructive step.
 
+The entries are **added** to the target list, never written over it: a record that already
+has `app_users: [7]` and the legacy `users: [9]` ends with `app_users: [7, 9]`. Existing
+entries come first, and a value already in the list is not added twice. To move the
+entries to `dashboard_users` instead, replace `app_users` with `dashboard_users` everywhere
+in the statement. A record whose target is present but not a list (an object, a number,
+`null`) is not changed: rewrite that ACL through the record API instead.
+
+Look at the proposed ACL first; the dry run writes nothing. Then run the update and check
+that it reports one row. PostgreSQL:
+
+```sql
+-- Dry run for one reviewed record.
+SELECT id, acl AS current_acl,
+       jsonb_set(
+         acl #- '{read,users}',
+         '{read,app_users}',
+         COALESCE((SELECT jsonb_agg(d.v ORDER BY d.n)
+                   FROM (SELECT DISTINCT ON (e.v::text) e.v, e.n
+                         FROM jsonb_array_elements(COALESCE(acl -> 'read' -> 'app_users', '[]'::jsonb)
+                                                   || (acl -> 'read' -> 'users')) WITH ORDINALITY AS e(v, n)
+                         ORDER BY e.v::text, e.n) AS d), '[]'::jsonb)
+       ) AS proposed_acl
+FROM records
+WHERE id = :record_id
+  AND jsonb_typeof(acl -> 'read' -> 'users') = 'array'
+  AND (acl -> 'read' -> 'app_users' IS NULL OR jsonb_typeof(acl -> 'read' -> 'app_users') = 'array');
+```
+
 ```sql
 -- One record, one decision. Repeat per reviewed id; never run this unfiltered.
 UPDATE records
 SET acl = jsonb_set(
-      acl #- '{read,users}',
-      '{read,app_users}',           -- or '{read,dashboard_users}'
-      acl -> 'read' -> 'users'
-    )
+         acl #- '{read,users}',
+         '{read,app_users}',
+         COALESCE((SELECT jsonb_agg(d.v ORDER BY d.n)
+                   FROM (SELECT DISTINCT ON (e.v::text) e.v, e.n
+                         FROM jsonb_array_elements(COALESCE(acl -> 'read' -> 'app_users', '[]'::jsonb)
+                                                   || (acl -> 'read' -> 'users')) WITH ORDINALITY AS e(v, n)
+                         ORDER BY e.v::text, e.n) AS d), '[]'::jsonb)
+       )
 WHERE id = :record_id
-  AND jsonb_typeof(acl -> 'read' -> 'users') = 'array';
+  AND jsonb_typeof(acl -> 'read' -> 'users') = 'array'
+  AND (acl -> 'read' -> 'app_users' IS NULL OR jsonb_typeof(acl -> 'read' -> 'app_users') = 'array');
 ```
 
-MySQL 8.4 and MariaDB (type the record id in place of `:record_id`):
+MySQL 8.4 and MariaDB (type the record id in place of `:record_id`). Values are compared
+as JSON text, so `7` and `7.0` both stay (`7.0` grants nobody):
+
+```sql mysql
+-- Dry run for one reviewed record.
+SELECT id, acl AS current_acl,
+       JSON_SET(
+         JSON_REMOVE(acl, '$."read"."users"'),
+         '$."read"."app_users"',
+         COALESCE((
+           SELECT JSON_ARRAYAGG(JSON_EXTRACT(JSON_MERGE_PRESERVE(COALESCE(JSON_EXTRACT(acl, '$."read"."app_users"'), JSON_ARRAY()), JSON_EXTRACT(acl, '$."read"."users"')), CONCAT('$[', e.n - 1, ']')))
+           FROM JSON_TABLE(JSON_MERGE_PRESERVE(COALESCE(JSON_EXTRACT(acl, '$."read"."app_users"'), JSON_ARRAY()), JSON_EXTRACT(acl, '$."read"."users"')), '$[*]' COLUMNS (n FOR ORDINALITY)) AS e
+           WHERE NOT EXISTS (
+             SELECT 1
+             FROM JSON_TABLE(JSON_MERGE_PRESERVE(COALESCE(JSON_EXTRACT(acl, '$."read"."app_users"'), JSON_ARRAY()), JSON_EXTRACT(acl, '$."read"."users"')), '$[*]' COLUMNS (n FOR ORDINALITY)) AS f
+             WHERE f.n < e.n
+               AND CAST(JSON_EXTRACT(JSON_MERGE_PRESERVE(COALESCE(JSON_EXTRACT(acl, '$."read"."app_users"'), JSON_ARRAY()), JSON_EXTRACT(acl, '$."read"."users"')), CONCAT('$[', f.n - 1, ']')) AS CHAR)
+                 = CAST(JSON_EXTRACT(JSON_MERGE_PRESERVE(COALESCE(JSON_EXTRACT(acl, '$."read"."app_users"'), JSON_ARRAY()), JSON_EXTRACT(acl, '$."read"."users"')), CONCAT('$[', e.n - 1, ']')) AS CHAR))
+         ), JSON_ARRAY())
+       ) AS proposed_acl
+FROM records
+WHERE id = :record_id
+  AND JSON_TYPE(JSON_EXTRACT(acl, '$."read"."users"')) = 'ARRAY'
+  AND (JSON_EXTRACT(acl, '$."read"."app_users"') IS NULL
+       OR JSON_TYPE(JSON_EXTRACT(acl, '$."read"."app_users"')) = 'ARRAY');
+```
 
 ```sql mysql
 -- One record, one decision. Repeat per reviewed id; never run this unfiltered.
 UPDATE records
 SET acl = JSON_SET(
-      JSON_REMOVE(acl, '$."read"."users"'),
-      '$."read"."app_users"',       -- or '$."read"."dashboard_users"'
-      JSON_EXTRACT(acl, '$."read"."users"')
-    )
+         JSON_REMOVE(acl, '$."read"."users"'),
+         '$."read"."app_users"',
+         COALESCE((
+           SELECT JSON_ARRAYAGG(JSON_EXTRACT(JSON_MERGE_PRESERVE(COALESCE(JSON_EXTRACT(acl, '$."read"."app_users"'), JSON_ARRAY()), JSON_EXTRACT(acl, '$."read"."users"')), CONCAT('$[', e.n - 1, ']')))
+           FROM JSON_TABLE(JSON_MERGE_PRESERVE(COALESCE(JSON_EXTRACT(acl, '$."read"."app_users"'), JSON_ARRAY()), JSON_EXTRACT(acl, '$."read"."users"')), '$[*]' COLUMNS (n FOR ORDINALITY)) AS e
+           WHERE NOT EXISTS (
+             SELECT 1
+             FROM JSON_TABLE(JSON_MERGE_PRESERVE(COALESCE(JSON_EXTRACT(acl, '$."read"."app_users"'), JSON_ARRAY()), JSON_EXTRACT(acl, '$."read"."users"')), '$[*]' COLUMNS (n FOR ORDINALITY)) AS f
+             WHERE f.n < e.n
+               AND CAST(JSON_EXTRACT(JSON_MERGE_PRESERVE(COALESCE(JSON_EXTRACT(acl, '$."read"."app_users"'), JSON_ARRAY()), JSON_EXTRACT(acl, '$."read"."users"')), CONCAT('$[', f.n - 1, ']')) AS CHAR)
+                 = CAST(JSON_EXTRACT(JSON_MERGE_PRESERVE(COALESCE(JSON_EXTRACT(acl, '$."read"."app_users"'), JSON_ARRAY()), JSON_EXTRACT(acl, '$."read"."users"')), CONCAT('$[', e.n - 1, ']')) AS CHAR))
+         ), JSON_ARRAY())
+       )
 WHERE id = :record_id
-  AND JSON_TYPE(JSON_EXTRACT(acl, '$."read"."users"')) = 'ARRAY';
+  AND JSON_TYPE(JSON_EXTRACT(acl, '$."read"."users"')) = 'ARRAY'
+  AND (JSON_EXTRACT(acl, '$."read"."app_users"') IS NULL
+       OR JSON_TYPE(JSON_EXTRACT(acl, '$."read"."app_users"')) = 'ARRAY');
 ```
 
 Entries you cannot account for should be **deleted rather than guessed** (`acl #-
