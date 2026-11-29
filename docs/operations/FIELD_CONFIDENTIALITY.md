@@ -190,10 +190,10 @@ fields from records the key could already read.
 a public key now finds them absent. `MoziaRecord.acl`, `created_by` and `is_owner` are
 already optional in `@mozia/js`, and the SDK documents them as returned only to principals
 that may change the ACL. A client that needs ownership signs the user in and reads
-`is_owner`. A server that needs the ACL reads it with a secret key. Since 1.1.2 a secret
-key holding both `records.read` and `records.update` reads every record of its app, including
-the ones app users create; the `read` key and keys scoped without `records.update` still read
-only records with no `read` grant (see [APP_KEYS.md](../APP_KEYS.md)).
+`is_owner`. A server that needs the ACL reads it with a secret key, but only on records a
+secret key can read: a non-master secret key reads only records with no `read` grant, which
+since 1.1.1 excludes every record an app user creates, so for those it needs the master key
+(see [APP_KEYS.md](../APP_KEYS.md)).
 
 ## Hidden fields and public keys (N4)
 
@@ -247,6 +247,5 @@ fields that any `hidden_fields` entry names, and its `?where=` / `?order=` on su
 is refused with 422 — including fields hidden only from a specific app user or dashboard
 role. A client that needs a field hidden from someone else signs the user in, so the
 user's own field ACL applies. A server that needs every field reads with a secret key, which
-sees all fields of the records it can read; for records created by app users that is a
-secret key holding both `records.read` and `records.update`, or the master key (see
-[APP_KEYS.md](../APP_KEYS.md)).
+sees all fields of the records it can read; for records created by app users that is only
+the master key (see [APP_KEYS.md](../APP_KEYS.md)).

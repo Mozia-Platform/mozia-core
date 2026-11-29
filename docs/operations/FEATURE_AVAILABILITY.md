@@ -177,17 +177,21 @@ for policies Core does not enforce itself. What 1.1.2 changed is in
 
 ### Keys
 
-- **Some keys read only records with no `read` grant.** Public keys, the read-only `read`
-  key and secret keys scoped without `records.update` read only records whose ACL has
-  **no** `read` grant. Since 1.1.1 (F4) every record an app user creates carries one, so
-  these keys get `404` for every app-user-created record. The master key, and since 1.1.2
-  a secret key holding both `records.read` and `records.update` (`rest_api_key`, `write`
-  and `admin` unless scoped otherwise), read every record of their app. Details:
-  [APP_KEYS.md](../APP_KEYS.md).
-- **Those keys do not read `read.public: true` over REST, but receive it over realtime.**
-  REST, listing, search and `?include=` hide an explicitly public record from public keys,
-  the `read` key and keys scoped without `records.update`. Their realtime subscriptions,
-  however, are delivered records with `read.public: true`.
+- **Non-master keys read only records with no `read` grant.** Public keys and every
+  secret key except the master key read only records whose ACL has **no** `read` grant.
+  Since 1.1.1 (F4) every record an app user creates carries one, so these keys get `404`
+  for every app-user-created record. Only the master key reads them, and it also manages
+  the app's keys, roles, sessions, settings and billing. There is no least-privilege key
+  that reads every record. Details: [APP_KEYS.md](../APP_KEYS.md).
+- **The read rule does not hold against a key that can write.** A `rest_api_key`, `write`
+  or `admin` key (unless scoped without `records.update` and `records.delete`) may update
+  or delete any record of its app whatever its ACL, including records it gets `404` for,
+  and the update response returns the full record. The read rule stops passive and bulk
+  reads by such a key, not access to the data.
+- **Keys do not read `read.public: true` over REST, but receive it over realtime.** REST,
+  listing, search and `?include=` hide an explicitly public record from public and
+  non-master keys. Their realtime subscriptions, however, are delivered records with
+  `read.public: true`.
 - **`webhook_key` does nothing.** It is a key type with no capabilities; there is no
   outbound webhook feature.
 

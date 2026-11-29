@@ -324,20 +324,17 @@ never reads as public. Clients should still omit `acl` to leave it unchanged.
 with no `read` grant (or none at all) and keep the public-to-app-users meaning.
 `Record::canPrincipalRead()` is unchanged, so no stored row is reinterpreted.
 
-**Most keys do not read `read.public: true`.** "Public" in this section means public to
-app users. A public key, the read-only `read` key, and a secret key scoped without
-`records.update` read a record only when it carries **no** `read` grant at all
-(`RecordAuthorizationService::canKeyRead()`); an explicit `read.public: true` is a grant,
-so these keys get 404 for it (SEC-ACL-06). The master key, and since 1.1.2 a secret key
-holding both `records.read` and `records.update` (`keyReadsEveryRecord()`), read every
-record of their app whatever its ACL, so neither this rule nor F4 limits them
-([APP_KEYS.md](../APP_KEYS.md)). Two consequences of F4 for the other keys:
+**Keys do not read `read.public: true`.** "Public" in this section means public to app
+users. A public key, and a server key other than the master key, reads a record only when
+it carries **no** `read` grant at all (`RecordAuthorizationService::canKeyRead()`); an
+explicit `read.public: true` is a grant, so keys get 404 for it (SEC-ACL-06). This is
+unchanged in 1.1.2 ([APP_KEYS.md](../APP_KEYS.md)). Two consequences of F4:
 
 - A public key on a public-read collection loses access to records an app user creates
   with no reader (`write` only, `field_access` only, `read: null`). Those rows are now
   owner-only, and used to be readable by the key only because they named no reader.
-- Setting `read.public: true` does not give that access back. The only rows such a key
-  reads are rows with no `read` grant, which an app user can no longer create or set.
+- Setting `read.public: true` does not give that access back. The only rows a key reads
+  are rows with no `read` grant, which an app user can no longer create or set.
 
 An app whose client reads with a public key and no session must keep those records
 key-written. This inversion of "explicitly public" and "no grant" is pre-existing; it is
@@ -364,6 +361,5 @@ was meant to be public. To close one, the record's creator or a master key sets 
 explicit ACL through the record API, for example
 `{"read": {"app_users": [<creator>]}, "write": {"app_users": [<creator>]}}`, or
 `{"read": {"public": true}}` to keep it public to app users on purpose. Note that the
-second form also ends access to the row for public keys, the `read` key and keys scoped
-without `records.update` (see above): a row that those keys must keep reading has to stay
-without a `read` grant until ADR #33 section 6 lands.
+second form also ends key access to the row (see above): a row that public or server keys
+must keep reading has to stay without a `read` grant until ADR #33 section 6 lands.

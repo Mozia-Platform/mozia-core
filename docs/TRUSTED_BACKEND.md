@@ -114,16 +114,20 @@ Each limit below is a property of Core 1.1.2; plan for it.
   creator and to keys, and a key write leaves it null anyway. Your backend must stamp the
   author into `data` from the identity `GET /auth/me` returned. Readers can trust that
   field only because no client can write the collection.
-- **Scoped credentials.** The records this pattern writes carry a `read` grant, as does
-  every record an app user creates. Since 1.1.2 a secret key that holds both
-  `records.read` and `records.update` (a `rest_api_key` or `write` key, unless its `scopes`
-  leave either out) reads every record of its app, so a backend that must **read or list**
-  them (for example to find every message of a conversation before rewriting its ACLs) no
-  longer needs the master key ([APP_KEYS.md](APP_KEYS.md)). Such a key is still a powerful
-  server credential: it reads and rewrites every record of the app, so keep it on your
-  server and never ship it in a client. Keep the master key, which also manages keys and
-  roles and can delete the app, for administration. A key scoped without
-  `records.update`, and the `read` key, still read only records with no `read` grant.
+- **Scoped credentials.** A non-master key reads only records with no `read` grant, in
+  1.1.2 as in 1.1.1 ([APP_KEYS.md](APP_KEYS.md)). The records this pattern writes carry a
+  `read` grant, as does every record an app user creates, so a backend that must **read or
+  list** them (for example to find every message of a conversation before rewriting its
+  ACLs) needs the **master key**, or must keep its own index of record ids. The master key
+  is scoped to the app but also manages its keys, roles, sessions, settings and billing,
+  and its `scopes` are ignored: treat it as highly privileged, keep it on your server and
+  use it only for the reads that need it. There is no least-privilege read credential in
+  1.1.2.
+- **The read rule does not contain a key that can write.** The `rest_api_key`, `write` and
+  `admin` keys (unless scoped without `records.update` and `records.delete`) may update or
+  delete any record of the app whatever its ACL, including records they get `404` for on
+  `GET`, and the update response returns the full record. A backend holding such a key can
+  therefore reach every record of the app; protect it as you would the data itself.
 - **Keys skip the relation readability check.** Your backend must itself validate any
   parent or related id it writes.
 - **Your backend is in the write path.** Core cannot notify it of client writes (no hooks,

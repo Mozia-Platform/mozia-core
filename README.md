@@ -158,9 +158,9 @@ keep working, and backups taken before the upgrade can contain their values.
 - Only the public client key belongs in a browser or mobile app. Server, master, webhook and
   file keys are **server-side only**: anything shipped in an app bundle can be read out of it.
 - Keep `APP_KEY` in your secrets backup, apart from database backups: a restore needs it.
-- What each key type may read and write: [App keys](docs/APP_KEYS.md). A server key that may
-  update records also reads every record of its app, so keep it server-side; the read-only
-  `read` key reads only records with no `read` grant.
+- What each key type may read and write: [App keys](docs/APP_KEYS.md). A non-master server
+  key cannot read records created by app users, but a server key that can write records may
+  update or delete any record of its app and gets the full record back from an update.
 - Core enforces collection grants, record ACLs and field privacy. Memberships, workflows and
   other app policy are yours: see [Developer responsibilities and trusted backends](docs/TRUSTED_BACKEND.md).
 

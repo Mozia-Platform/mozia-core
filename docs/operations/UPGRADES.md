@@ -82,10 +82,9 @@ Follow the procedure above; `migrate` reports nothing to run. What changes is be
   again after deploying, as for any code change: the search route's rate limits and the
   Dashboard password-route throttles are attached to routes, and a route cache built from
   1.1.1 does not have them.
-- **Server keys now read more.** A `rest_api_key`, `write` or `admin` key (any secret key
-  holding `records.read` and `records.update`) reads every record of its app. Check where
-  those keys are stored, and replace a key that must not read user data with one scoped
-  without `records.update`, or with a `read` key ([APP_KEYS.md](../APP_KEYS.md)).
+- **Keys read what they read in 1.1.1.** A non-master key still reads only records with no
+  `read` grant, so a backend that reads records created by app users still needs the
+  master key ([APP_KEYS.md](../APP_KEYS.md)).
 - **Stored `on_delete` values** stay in the database, are no longer returned, and are
   dropped the next time the collection's schema is saved. Nothing is rewritten on upgrade.
 
@@ -136,9 +135,7 @@ After deploying:
 Core 1.1.0, 1.1.1 and 1.1.2 treat such a record as public by omission. It is readable by:
 - every app user the collection lets read (`app_user_permissions.read`);
 - every non-master secret key of the app (`rest_api_key` and the `admin`, `read` and
-  `write` API keys), which in 1.1.0 and 1.1.1 read exactly the records that carry no
-  `read` grant (from 1.1.2 a key holding `records.update` reads every record anyway, and
-  the `read` key still reads these);
+  `write` API keys), which read exactly the records that carry no `read` grant;
 - where the collection grants public-key read (`public_key_permissions.read`), anyone
   holding the app's public client key, without signing in.
 
@@ -222,13 +219,12 @@ collection list.
    **Idempotent:** a row that already has a `read` grant is never changed, so running it again
    changes nothing. `write` and `field_access` are kept.
 4. **After applying:**
-   - **No cache action is needed.** Record reads by app users, public keys, the `read`
-     key, keys scoped without `records.update` and dashboard members without full access
-     are never served from the query cache: their results depend on the ACL, so Core
-     computes them on every request. Only results for callers that read every record
-     whatever the ACL (the master key, from 1.1.2 a secret key holding `records.read` and
-     `records.update`, the app owner, a super admin) are cached, for at most 60 seconds,
-     and only on a cache store that supports tags. For those callers a listing can show
+   - **No cache action is needed.** Record reads by app users, public keys, non-master
+     secret keys and dashboard members without full access are never served from the
+     query cache: their results depend on the ACL, so Core computes them on every request.
+     Only results for callers that read every record whatever the ACL (the master key, the
+     app owner, a super admin) are cached, for at most 60 seconds, and only on a cache
+     store that supports tags. For those callers a listing can show
      the previous `acl` value for up to a minute; which records they see does not change.
    - **Do not run `php artisan cache:clear` for this.** The cache also holds the realtime
      subscription registry, realtime delivery claims and rate-limit counters. Clearing it
