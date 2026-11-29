@@ -212,6 +212,12 @@ function warLocks(array $statements): array
     return $locks;
 }
 
+/** $name (a table or column) as this connection's grammar quotes it, lowercased. */
+function warQ(string $name): string
+{
+    return strtolower(DB::connection()->getQueryGrammar()->wrap($name));
+}
+
 /** Index of the first statement containing every needle, or null. */
 function warFirst(array $statements, string ...$needles): ?int
 {
@@ -447,7 +453,7 @@ test('an app-user update locks its record, then its collection, before it writes
     $f = warFixture();
 
     $statements = warCapture(fn () => warWrite($f, $method)->assertOk());
-    $updatedAt = warFirst($statements, 'update "records"');
+    $updatedAt = warFirst($statements, 'update '.warQ('records'));
 
     expect(warLocks($statements))->toBe(['records:update', 'collections:share'])
         ->and($updatedAt)->not->toBeNull()
@@ -458,7 +464,7 @@ test('an app-user delete locks its record, then its collection, before it delete
     $f = warFixture();
 
     $statements = warCapture(fn () => warWrite($f, 'DELETE', $f['mine'])->assertOk());
-    $deletedAt = warFirst($statements, 'update "records"', '"deleted_at"');
+    $deletedAt = warFirst($statements, 'update '.warQ('records'), warQ('deleted_at'));
 
     expect(warLocks($statements))->toBe(['records:update', 'collections:share'])
         ->and($deletedAt)->not->toBeNull()
@@ -469,7 +475,7 @@ test('an app-user create locks its collection before the insert', function (): v
     $f = warFixture();
 
     $statements = warCapture(fn () => warWrite($f, 'POST')->assertCreated());
-    $insertedAt = warFirst($statements, 'insert into "records"');
+    $insertedAt = warFirst($statements, 'insert into '.warQ('records'));
 
     expect(warLocks($statements))->toBe(['collections:share'])
         ->and($insertedAt)->not->toBeNull()
@@ -498,8 +504,8 @@ test('a collection permission change locks the collection row before it changes 
         ])
         ->assertOk());
 
-    $lockedAt = warFirst($statements, 'from "collections"', ' for update');
-    $updatedAt = warFirst($statements, 'update "collections"');
+    $lockedAt = warFirst($statements, 'from '.warQ('collections'), ' for update');
+    $updatedAt = warFirst($statements, 'update '.warQ('collections'));
 
     expect(warLocks($statements))->toContain('collections:update')
         ->and($lockedAt)->not->toBeNull()
