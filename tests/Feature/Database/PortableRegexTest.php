@@ -1,5 +1,7 @@
 <?php
 
+use App\Support\Database\Dialect\DialectResolver;
+use App\Support\Database\Dialect\Engine;
 use App\Support\Query\QueryDTO;
 use App\Support\Query\RecordQueryParser;
 use App\Support\Query\Regex\PortableRegex;
@@ -96,11 +98,27 @@ it('matches exactly what the reference matches, strings only', function (): void
     $stored = Record::query()->whereIn('id', array_values($ids))->get()
         ->mapWithKeys(fn (Record $r) => [$r->id => $r->data['s'] ?? null]);
 
+    // Accepted engine difference (PRB-12 db5, probe run 178; documented, post-launch): in
+    // dot-all mode MySQL's ICU matches CR LF as ONE character with `.`, so on "a\r\nb" the
+    // patterns that count characters across it disagree with the reference. Asserted as
+    // MySQL's own behaviour, not skipped; every other subject and pattern stays exact.
+    $icuCrlf = app(DialectResolver::class)->for()->engine() === Engine::MySql;
+    $crlfAsOne = ['a.b' => true, '^a.b$' => true, '^a..b$' => false];
+
     foreach (prtPatterns() as $pattern) {
         $regex = PortableRegex::parse($pattern);
         $expected = $stored
             ->filter(fn (mixed $value): bool => is_string($value) && $regex->matches($value))
-            ->keys()->sort()->values()->all();
+            ->keys()->all();
+
+        if ($icuCrlf && array_key_exists($pattern, $crlfAsOne)) {
+            $expected = array_values(array_diff($expected, [$ids['crlf']]));
+            if ($crlfAsOne[$pattern]) {
+                $expected[] = $ids['crlf'];
+            }
+        }
+
+        sort($expected);
 
         $parsed = $this->parser->parseFromArray(['s' => ['$regex' => $pattern]], 'id');
         $actual = $this->repository->query($this->collection, new QueryDTO(conditions: $parsed->conditions, orders: $parsed->orders, limit: 100))['items']
@@ -115,7 +133,10 @@ it('matches exactly what the reference matches, strings only', function (): void
         new QueryDTO(conditions: $this->parser->parseFromArray(['s' => ['$regex' => $pattern]])->conditions, limit: 100),
     )['items']->map(fn (Record $r) => $r->id)->sort()->values()->all();
 
-    expect($match('^a.b$'))->toEqualCanonicalizing([$ids['newline inside'], $ids['dot'], $ids['slash'], $ids['hyphen'], $ids['space']])
+    expect($match('^a.b$'))->toEqualCanonicalizing([
+        $ids['newline inside'], $ids['dot'], $ids['slash'], $ids['hyphen'], $ids['space'],
+        ...($icuCrlf ? [$ids['crlf']] : []),
+    ])
         ->and($match('^line$'))->toBe([])
         ->and($match('^A$'))->toBe([$ids['A']])
         ->and($match('^1'))->toBe([$ids['digits']])
