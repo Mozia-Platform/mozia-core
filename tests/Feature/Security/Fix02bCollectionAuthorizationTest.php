@@ -921,9 +921,9 @@ test('search counts only readable matches, even when the match set is large', fu
         ]);
     }
 
-    // Never the pre-ACL count of 3. A1: the record ACL is now part of the query, so the
-    // count is exact whatever the size of the raw match set; the bound applies only to
-    // records whose matches need a hidden-field re-check (SearchAuthorizationTest).
+    // Never the pre-ACL count of 3. A1: the record ACL and the hidden-field check are now
+    // part of the query, so the count is exact whatever the size of the raw match set, and
+    // `max_exact_total` (set low above) no longer bounds anything (A1SearchAuthorizationTest).
     $this->getJson("/api/apps/{$app->id}/search?q=NEEDLE", fix02bSession($app, $user))
         ->assertOk()
         ->assertJsonPath('data', [])
