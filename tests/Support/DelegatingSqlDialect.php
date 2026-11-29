@@ -8,6 +8,7 @@ use App\Support\Database\Dialect\Contracts\JsonSql;
 use App\Support\Database\Dialect\Contracts\LockingSql;
 use App\Support\Database\Dialect\Contracts\QueryErrorClassifier;
 use App\Support\Database\Dialect\Contracts\RecordAclSql;
+use App\Support\Database\Dialect\Contracts\RecordShapeSql;
 use App\Support\Database\Dialect\Contracts\RegexSql;
 use App\Support\Database\Dialect\Contracts\RelationReferenceSql;
 use App\Support\Database\Dialect\Contracts\SearchSql;
@@ -76,5 +77,10 @@ class DelegatingSqlDialect implements SqlDialect
     public function requirements(): EngineRequirements
     {
         return $this->real->requirements();
+    }
+
+    public function recordShapes(): RecordShapeSql
+    {
+        return $this->real->recordShapes();
     }
 }
