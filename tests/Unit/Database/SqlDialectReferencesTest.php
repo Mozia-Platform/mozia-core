@@ -132,7 +132,7 @@ test('MySQL-family reference SQL reads scalars, lists and index-keyed objects, w
         ->and(substr_count($byId->sql, '?'))->toBe(count($byId->bindings))
         ->and($byId->sql)->toContain("JSON_TABLE(CASE WHEN CAST(JSON_TYPE(JSON_EXTRACT(`records`.`data`, ?)) AS BINARY) = 'ARRAY' THEN JSON_EXTRACT(`records`.`data`, ?) ELSE JSON_ARRAY() END")
         ->toContain("'\$[*]' COLUMNS (i FOR ORDINALITY)) AS g")
-        ->toContain('TRUNCATE(CAST(JSON_UNQUOTE(')
+        ->toContain('TRUNCATE(CAST(CONVERT(JSON_UNQUOTE(')
         ->toContain("TRUNCATE(CAST(REGEXP_REPLACE(CONVERT(JSON_UNQUOTE(JSON_EXTRACT(`records`.`data`, ?)) USING utf8mb4) COLLATE utf8mb4_bin, ?, '') AS DECIMAL(65,30)), 0)")
         ->toContain("CAST(TRUNCATE(CAST(REGEXP_REPLACE(CONVERT(JSON_UNQUOTE(JSON_EXTRACT(`records`.`data`, ?)) USING utf8mb4) COLLATE utf8mb4_bin, ?, '') AS DOUBLE), 0) AS DECIMAL(65,30))")
         ->not->toContain('TRIM(')
