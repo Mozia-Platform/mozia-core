@@ -27,6 +27,8 @@ class RecordSchemaValidator
      */
     public function validateForCreate(array $data, Collection $collection, array $nameableAppUserIds = []): void
     {
+        $this->refuseNul($data);
+
         $schema = $collection->schema;
 
         if (! $schema || empty($schema['fields'] ?? [])) {
@@ -86,6 +88,8 @@ class RecordSchemaValidator
      */
     public function validateForUpdate(array $data, Collection $collection, array $nameableAppUserIds = []): void
     {
+        $this->refuseNul($data);
+
         $schema = $collection->schema;
 
         if (! $schema || empty($schema['fields'] ?? [])) {
@@ -121,6 +125,59 @@ class RecordSchemaValidator
         if (! empty($errors)) {
             throw ValidationException::withMessages($errors);
         }
+    }
+
+    /**
+     * O24 (Core 1.2.0): refuse a NUL character (U+0000) anywhere in record data -- in a
+     * field name or a string value, at any depth -- on every engine, with or without a
+     * schema.
+     *
+     * PostgreSQL's jsonb cannot store it (22P05), and the write failed as a 500. MySQL and
+     * MariaDB stored it, so the same request made a record on one engine and not on another.
+     * It runs before every other check, so the value never reaches a query: PostgreSQL also
+     * refuses a NUL in a bound text parameter. The error names the top-level field the NUL
+     * is under (`data` when it is in a top-level field name), never the value.
+     *
+     * @param  array<array-key, mixed>  $data
+     *
+     * @throws ValidationException
+     */
+    protected function refuseNul(array $data): void
+    {
+        $errors = [];
+
+        foreach ($data as $key => $value) {
+            if (is_string($key) && str_contains($key, "\0")) {
+                $errors['data'] = ['Field names must not contain the NUL character (\\u0000).'];
+
+                continue;
+            }
+
+            if (self::containsNul($value)) {
+                $errors["data.{$key}"] = ["The {$key} field must not contain the NUL character (\\u0000)."];
+            }
+        }
+
+        if ($errors !== []) {
+            throw ValidationException::withMessages($errors);
+        }
+    }
+
+    protected static function containsNul(mixed $value): bool
+    {
+        if (is_string($value)) {
+            return str_contains($value, "\0");
+        }
+
+        if (is_array($value)) {
+            foreach ($value as $key => $item) {
+                if ((is_string($key) && str_contains($key, "\0")) || self::containsNul($item)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**

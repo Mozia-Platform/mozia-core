@@ -16,9 +16,12 @@ use App\Listeners\RecordVersionHistory;
 use App\Listeners\TrackEventAnalytics;
 use App\Models\User;
 use App\Realtime\RealtimeEventBroadcaster;
+use App\Rules\NoNulCharacter;
 use App\Services\NullQuotaService;
 use App\Services\NullQuotaUsageTracker;
 use App\Support\Database\Dialect\DialectResolver;
+use App\Support\Database\MySql\MoziaMariaDbConnection;
+use App\Support\Database\MySql\MoziaMySqlConnection;
 use App\Support\Plugins\PluginManager;
 use App\Support\PrincipalDTO;
 use App\Support\Security\AppKeyCapabilityRegistry;
@@ -26,6 +29,7 @@ use App\Support\Security\CliTokens;
 use App\Support\Security\HostedDistributionGuard;
 use Carbon\CarbonImmutable;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Database\Connection;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
@@ -33,8 +37,10 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
+use Illuminate\Validation\Validator as ValidationValidator;
 use Laravel\Sanctum\PersonalAccessToken;
 use Laravel\Sanctum\Sanctum;
 use Plugins\RateLimit\RateLimitPlugin;
@@ -48,6 +54,12 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->app->singleton(PluginManager::class);
         $this->app->singleton(DialectResolver::class);
+
+        // D6: on MySQL and MariaDB, `timestamp` columns are created as DATETIME (no 2038
+        // limit, no session time-zone conversion). Laravel builds connections lazily, so
+        // these are in place before the first one is made.
+        Connection::resolverFor('mysql', fn ($pdo, $database, $prefix, $config) => new MoziaMySqlConnection($pdo, $database, $prefix, $config));
+        Connection::resolverFor('mariadb', fn ($pdo, $database, $prefix, $config) => new MoziaMariaDbConnection($pdo, $database, $prefix, $config));
 
         // Bind quota interfaces to null implementations when mozia-cloud has not already bound them.
         if (! $this->app->bound(QuotaServiceInterface::class)) {
@@ -99,6 +111,7 @@ class AppServiceProvider extends ServiceProvider
         $this->configureRateLimiting();
         $this->configureEvents();
         $this->configurePlugins();
+        $this->configureValidation();
 
         // A mozia-cli token without an expiry is never accepted (CliTokens::acceptable).
         Sanctum::authenticateAccessTokensUsing(
@@ -107,6 +120,20 @@ class AppServiceProvider extends ServiceProvider
 
         // Hosted builds must not fall back to the OSS no-op quota services.
         app(HostedDistributionGuard::class)->enforce($this->app);
+    }
+
+    /**
+     * O24: a NUL character in any string a validator has a rule for is a 422 naming the
+     * field, on every engine, instead of a PostgreSQL 500 (NoNulCharacter).
+     */
+    protected function configureValidation(): void
+    {
+        Validator::resolver(function ($translator, array $data, array $rules, array $messages, array $attributes): ValidationValidator {
+            $validator = new ValidationValidator($translator, $data, $rules, $messages, $attributes);
+            $validator->after(fn (ValidationValidator $validator) => NoNulCharacter::reportStrings($validator));
+
+            return $validator;
+        });
     }
 
     /**

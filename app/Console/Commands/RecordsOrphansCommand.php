@@ -4,16 +4,19 @@ namespace App\Console\Commands;
 
 use App\Support\Database\RecordIntegrity;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\DB;
 
 /**
- * REL-07A: list the records that would stop the foreign-key migration, and change nothing.
+ * REL-07A / P8: list the records that would stop a foreign-key migration, and change nothing.
  *
  * On PostgreSQL, records had no foreign keys between 2026_02_14_000007 and REL-07A, so an
- * installation that deleted collections in that window kept their records. The migration
- * that restores the keys refuses while such rows exist. This prints how many there are and
- * which ones (ids only, never record data) so the operator can decide -- after a backup --
- * whether to delete them or reassign them. It never does either itself.
+ * installation that deleted collections in that window kept their records. On MySQL and
+ * MariaDB, records never had the composite (collection_id, app_id) key until
+ * 2026_12_01_000001, so a record could name another app's collection. Both migrations refuse
+ * while such rows exist. This prints how many there are and which ones (ids only, never
+ * record data) so the operator can decide -- after a backup -- whether to delete them or
+ * reassign them. It never does either itself.
+ *
+ * The queries (RecordIntegrity) are portable SQL, so this runs on every engine.
  */
 class RecordsOrphansCommand extends Command
 {
@@ -24,16 +27,10 @@ class RecordsOrphansCommand extends Command
 
     public function handle(RecordIntegrity $integrity): int
     {
-        if (DB::getDriverName() !== 'pgsql') {
-            $this->info('Only PostgreSQL lost the records foreign keys; this database kept them. Nothing to report.');
-
-            return self::SUCCESS;
-        }
-
         $violations = $integrity->violations();
 
         if ($violations === []) {
-            $this->info('No orphaned records. The REL-07A foreign keys can be added (`php artisan migrate`).');
+            $this->info('No orphaned records. The records foreign keys can be added (`php artisan migrate`).');
 
             return self::SUCCESS;
         }

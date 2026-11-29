@@ -1,5 +1,6 @@
 <?php
 
+use App\Support\Database\Dialect\DialectResolver;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -138,4 +139,42 @@ it('reports the driver-specific shape of the records table', function (): void {
 })->skip(
     fn (): bool => ! Schema::hasTable('records'),
     'records table absent; install did not reach it',
+);
+
+it('installs the 1.2.0 integrity and temporal shape: composite collection key, and no MySQL-family timestamp', function (): void {
+    // P8 and D6 (DB-10). PostgreSQL gets the composite key from REL-07A and keeps its
+    // `timestamp` columns; the MySQL family gets the key from 2026_12_01_000001 and only
+    // DATETIME columns, from Core's connection grammar.
+    $engine = app(DialectResolver::class)->for()->engine();
+    $composite = collect(InstallReport::foreignKeysOf('records'))->contains(
+        fn (array $fk): bool => $fk['columns'] === ['collection_id', 'app_id']
+            && $fk['foreign_table'] === 'collections' && $fk['foreign_columns'] === ['id', 'app_id'],
+    );
+
+    $timestampColumns = [];
+
+    if ($engine->isMySqlFamily()) {
+        $database = DB::connection()->getDatabaseName();
+
+        foreach (DB::connection()->getSchemaBuilder()->getTables($database) as $table) {
+            foreach (DB::connection()->getSchemaBuilder()->getColumns($table['name']) as $column) {
+                if (strtolower((string) $column['type_name']) === 'timestamp') {
+                    $timestampColumns[] = "{$table['name']}.{$column['name']}";
+                }
+            }
+        }
+    }
+
+    InstallReport::note('integrity_temporal', [
+        'engine' => $engine->value,
+        'records_composite_collection_key' => $composite,
+        'mysql_family_timestamp_columns' => $timestampColumns,
+    ]);
+
+    expect($composite)->toBeTrue('records lacks the (collection_id, app_id) -> collections (id, app_id) key')
+        ->and($timestampColumns)->toBe([]);
+})->skip(
+    fn (): bool => ! Schema::hasTable('migrations') || InstallReport::installIncomplete()
+        || ! app(DialectResolver::class)->for()->engine()->isSupported(),
+    'install did not complete, or the engine is not supported',
 );
