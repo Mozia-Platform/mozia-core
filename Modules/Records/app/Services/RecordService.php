@@ -310,8 +310,12 @@ class RecordService
                 unset($newData[$field]);
             }
 
-            // Merge with existing data
-            $updateData['data'] = array_merge($record->data ?? [], $newData);
+            // Merge with existing data, key by key. array_merge() renumbers integer keys,
+            // and PHP turns a JSON key like "10" into one: `{"10": "a"}` updated with
+            // `{"20": "b"}` was stored as `["a", "b"]`, and `{"name": "n", "7": "x"}` came
+            // back with "7" renamed to "0". array_replace() treats every key alike, which
+            // is what array_merge() already did for string keys.
+            $updateData['data'] = array_replace($record->data ?? [], $newData);
             $writtenData = $newData;
         }
 
