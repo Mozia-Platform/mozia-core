@@ -271,7 +271,10 @@ together with `--online`) adopts the dump only if:
   against this database as it is now;
 - it is of this database, from this server's series, made by a client of that series or newer;
 - its own `-- Dump completed on` time, read as UTC, is not before the window started. A dump
-  without a date (`--skip-dump-date`), or a window whose start is unknown, is refused.
+  without a date (`--skip-dump-date`), or a window whose start is unknown, is refused;
+- that completion time is not more than 5 minutes after the current time (UTC). A later time
+  means the client ran ahead of UTC; Core refuses the dump, writes nothing, and tells you to
+  run the dump client with `TZ=UTC`.
 
 Every check runs before the backup directory is created; if one fails, nothing is written. The
 manifest records `dump: external` with the client version.
@@ -317,8 +320,13 @@ docker run --rm -i --network mozia_default -v "$PWD/mozia-client.cnf:/etc/mozia-
 docker compose exec app php artisan mozia:restore /backups/mozia-backup-<timestamp> --yes --database-restored-externally
 ```
 
-- **UTC.** The official `mysql:8.4` image runs in UTC. A sidecar or host that does not must run
-  the dump with `TZ=UTC`, or its dump time is misread against the window.
+- **UTC is required.** The dump's completion time carries no time zone, and Core reads it as
+  UTC. The window check is therefore exact only when the dump client runs in UTC, as the
+  official images do. A client set ahead of UTC can make an older dump, one taken before
+  `php artisan down`, look as if it finished inside the window, and such a dump passes.
+  Core refuses a completion time more than 5 minutes in the future, but it cannot tell a
+  shifted time that falls inside the window from a real one. Run every dump client that is
+  not the official image with `TZ=UTC`.
 - **Passwords** containing `"` or `\` are refused by `scripts/backup-restore.sh` and the
   qualification gate scripts, which write them into option files; use another password for
   the database account if you use those scripts.

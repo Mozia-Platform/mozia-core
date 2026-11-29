@@ -104,9 +104,13 @@ inside the image refuses on MySQL 8.4 and names two routes:
   `mozia:restore --database-restored-externally`, checking each step
   ([BACKUP_RESTORE.md](BACKUP_RESTORE.md#mysql-84-from-a-sidecar-or-another-host)). Core
   records when `php artisan down` started the window and refuses a dump completed before it,
-  or one without a dump date. Dump one database with `--skip-add-drop-table` (never
-  `--databases`), in UTC (set `TZ=UTC` if the sidecar is not the official image), and
-  restore into an empty database.
+  or one without a dump date, and a dump completed more than 5 minutes after the current
+  time (UTC), with a message to run the client with `TZ=UTC`. Dump one database with
+  `--skip-add-drop-table` (never `--databases`) and restore into an empty database.
+  **Running the dump client in UTC is required:** the dump's completion time carries no
+  zone and is read as UTC, so the window check is exact only in UTC (the official images
+  are), and an older dump from a client set ahead of UTC can still pass. Set `TZ=UTC` for
+  any client that is not the official image.
 
 The database user needs `ALL` on the Mozia database; no `PROCESS` privilege.
 
