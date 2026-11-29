@@ -278,9 +278,22 @@ class RecordQueryParser
     protected function validateOperatorValue(Operators $operator, mixed $value, string $field): void
     {
         match ($operator) {
-            Operators::In, Operators::Nin => ! is_array($value) ? throw ValidationException::withMessages([
-                'where' => ["{$operator->value} for {$field} requires an array value."],
-            ]) : null,
+            // R-4c-1: the DB-4c operand rules, here so that every caller of the parser --
+            // the records listing, realtime subscribe and DevTools EXPLAIN -- refuses them
+            // alike, with the same 422 under `errors.where`. RecordQueryBuilder keeps the
+            // same checks for a QueryDTO built without the parser.
+            Operators::Gt, Operators::Gte, Operators::Lt, Operators::Lte => ! (is_int($value) || is_float($value) || is_string($value))
+                ? throw ValidationException::withMessages([
+                    'where' => ["{$operator->value} for {$field} requires a number or a string."],
+                ]) : null,
+            Operators::Eq, Operators::Ne => is_array($value) ? throw self::containerOperand($field) : null,
+            Operators::In, Operators::Nin => match (true) {
+                ! is_array($value) => throw ValidationException::withMessages([
+                    'where' => ["{$operator->value} for {$field} requires an array value."],
+                ]),
+                array_filter($value, 'is_array') !== [] => throw self::containerOperand($field),
+                default => null,
+            },
             Operators::Exists => ! is_bool($value) ? throw ValidationException::withMessages([
                 'where' => ["\$exists for {$field} requires a boolean value."],
             ]) : null,
@@ -376,6 +389,14 @@ class RecordQueryParser
 
         throw ValidationException::withMessages([
             'cursor' => ['Cursor pagination currently supports a single explicit ordering field.'],
+        ]);
+    }
+
+    /** The refusal RecordQueryBuilder gives an array or object equality operand (DB-4c). */
+    protected static function containerOperand(string $field): ValidationException
+    {
+        return ValidationException::withMessages([
+            'where' => ["Comparing {$field} with an array or an object is not supported; use \$in for a list of values."],
         ]);
     }
 
