@@ -24,6 +24,19 @@ abstract class BasePlugin implements PluginInterface
         return [];
     }
 
+    /**
+     * Validation rules for this plugin's settings, keyed by setting name, applied to the
+     * `config` a request stores or updates. A setting the plugin enforces declares here
+     * what it can enforce, so an out-of-range value is refused instead of being stored
+     * with no effect.
+     *
+     * @return array<string, array<int, mixed>>
+     */
+    public function configRules(): array
+    {
+        return [];
+    }
+
     public function boot(Application $app): void {}
 
     public function routes(): void {}

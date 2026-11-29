@@ -121,6 +121,93 @@ rate limit.
 The response shape, `limit` (default 1000, at most 5000) and the plugin-disabled body are
 unchanged.
 
+### Analytics list, summary and Dashboard page require `analytics.read` (RC2)
+
+The same issue (MZ-2026-008) on the analytics module: `GET /api/apps/{app}/analytics`,
+`GET /api/apps/{app}/analytics/summary` and the Dashboard page `/apps/{app}/analytics` were
+authorized on membership, so a Dashboard member whose custom role lacks `analytics.read`
+read the app's events. Keys already needed `analytics.read` and app users were already
+refused. Now:
+
+- **Dashboard members** need the `analytics.read` role permission, as for the export.
+- **App-user sessions are refused** by principal, even when the request also carries a
+  Dashboard login.
+- **The list's `limit` is clamped to 1–1000** (the records listing's maximum) and `skip` to
+  0 or more. A negative `limit` used to remove the limit, so `?limit=-1` returned every
+  event of the app in one page. `meta.limit` and `meta.skip` report the values applied.
+- Tracking events (`POST /analytics`) grants no read; see the next section for who may
+  track.
+
+### Analytics ingestion requires `analytics.write` and validates events (RC2)
+
+`POST /api/apps/{app}/analytics` is the client ingestion endpoint: keys holding
+`analytics.write`, public client keys included, send events. Dashboard members were
+admitted on membership, so a viewer could write events into the app's analytics. Now:
+
+- **Dashboard members** need the `analytics.write` role permission. The owner and the admin
+  role hold it; the editor and viewer roles do not.
+- **Authorization runs before validation**, so a refused caller gets `403`, never a `422`.
+- **Names starting with `platform.` are refused** (`422`): they are reserved for the events
+  Core records itself, whose `app_user_id` comes from the server. A client could send one
+  with any `app_user_id` before.
+- **Limits** (`422`): `event` is 1–255 printable characters; `payload` has at most 100
+  top-level fields, 5 levels of nesting and 16384 bytes of JSON. Until 1.1.1 a payload
+  was limited only by the request size.
+- Unchanged: keys still need `analytics.write`, app-user sessions are still refused, the
+  event's app comes from the route, and nothing records who sent an event
+  ([FEATURE_AVAILABILITY.md](FEATURE_AVAILABILITY.md#analytics-events-are-not-attributed-to-a-user)).
+
+### DevTools return logged bodies and record data only to readers entitled to them (RC2)
+
+DevTools are off by default (`MOZIA_DEVTOOLS_ENABLED=false`); this applies where an operator
+turned them on. `devtools.read` alone was enough to read data that the records and
+analytics routes refuse the same member:
+
+- **Request logs** (`GET devtools/api-logs`, the API debugger page, replay) returned the
+  stored request and response bodies of every caller: an app user's private record, a
+  field hidden from the reader. The bodies are now returned only to a reader who may manage
+  the app's keys (`keys.manage`: the owner and the admin role), who could read the same data
+  with a master key. Other readers get `null` bodies and `bodies_withheld: true`.
+  `limit` is clamped to 1–200; a negative `limit` returned every stored request.
+- **Record diagnostics** (record versions, records by collection, query explain) also need
+  `records.read`. Record ACL and field privacy were already applied.
+- **The event log page** also needs `analytics.read`.
+
+Credentials were already redacted everywhere and still are
+([FEATURE_AVAILABILITY.md](FEATURE_AVAILABILITY.md#devtools-conditional)).
+
+### Payment amounts are validated before the provider is called (RC2)
+
+`create-intent` accepted any integer from 50 up, any three-character currency and any
+metadata, and passed them to the provider. It now refuses with `422`, before the provider
+is called: an amount that is not a whole number of the currency's smallest unit (floats such
+as `500.0` included), above 99999999 (Stripe's eight-digit maximum), or not ending in 0 in a
+three-decimal currency; a currency that is not an ISO 4217 code of a circulating currency;
+metadata over Stripe's limits (50 keys with Core's `app_id`, 40-character names, 500-character
+values, no nesting). The currency is sent lowercase. The floor of 50 is unchanged. See
+[FEATURE_AVAILABILITY.md](FEATURE_AVAILABILITY.md#payments-not-included-opt-in).
+
+### Payments and rate-limit plugin routes are rate-limited (RC2)
+
+`POST /api/apps/{app}/payments/create-intent`, `GET /api/apps/{app}/payments/config` (payments
+is off by default) and `GET /api/apps/{app}/rate-limit/config` ran without any rate limit, so
+any principal of the app, a public client key included, could create PaymentIntents at the
+provider as fast as it could send requests. They now run the SDK stack, as search and the
+export do ([RATE_LIMITS.md](RATE_LIMITS.md#plugin-routes)). Authorization is unchanged
+(`payments.create`, `payments.read`, `app.read` for keys). A refused or throttled request
+never reaches the payment provider. A key of another app gets `403` instead of `401`, and a
+super admin who is not a member of the app is admitted.
+
+### The rate-limit plugin's setting is enforced (RC2)
+
+The "Per-App Rate Limit" plugin stored `requests_per_minute` and reported it, but nothing
+enforced it. It now lowers the per-principal SDK limit of its app
+([RATE_LIMITS.md](RATE_LIMITS.md#per-app-limit-rate-limit-plugin)); it can never raise it.
+Saving a value that is not a whole number from 1 up to the server's
+`MOZIA_RATE_LIMIT_SDK_REQUESTS` (120 by default) is refused with `422`. A value stored
+before 1.1.2 above the server's limit, or unusable, is ignored: the server's limit applies,
+and `GET /rate-limit/config` reports the limit actually enforced.
+
 ### `resend-verification` no longer tells which addresses have an account (#41)
 
 `POST /api/apps/{app}/auth/resend-verification` is public. It answered an unknown address,
@@ -262,6 +349,20 @@ These correct documents shipped with 1.1.1. No behaviour changes with them.
 | Analytics export with a key of another app | `401` | `403 FORBIDDEN` | none |
 | Analytics export by a super admin who is not a member of the app | `403` | answered | none |
 | Analytics export over budget | no limit | `429 RATE_LIMIT`; spends the caller's SDK budget | raise the SDK limits |
+| Analytics list or summary, or the Dashboard analytics page, by a member whose role lacks `analytics.read` | answered | `403 FORBIDDEN` | grant `analytics.read` to the role |
+| Analytics list with `limit` below 1 or above 1000 | below 0: every event; 0: none; above: as asked | clamped to 1–1000, reported in `meta.limit` | page with `skip`, or use the export |
+| Payments `create-intent` and `config`, `rate-limit/config` over budget | no limit | `429 RATE_LIMIT`; spends the caller's SDK budget | raise the SDK limits |
+| Payments and `rate-limit/config` with a key of another app | `401` | `403 FORBIDDEN` | none |
+| `POST /analytics` by a member whose role lacks `analytics.write` (editor, viewer) | recorded | `403 FORBIDDEN` | grant `analytics.write` to the role |
+| `POST /analytics` with an invalid body by a caller who may not track | `422` | `403 FORBIDDEN` | none |
+| `POST /analytics` with an event name starting with `platform.` | recorded | `422 VALIDATION_ERROR` on `event` | use another name |
+| `POST /analytics` with control characters in `event`, or a payload over 100 top-level fields, 5 levels or 16384 bytes | recorded | `422 VALIDATION_ERROR` | shorten the payload |
+| DevTools request logs and replay, for a reader without `keys.manage` | bodies returned | `request_body`/`response_body` `null`, `bodies_withheld: true` | grant `keys.manage` (it can create a master key) |
+| DevTools `api-logs` with `limit` below 1 or above 200 | below 0: every request; above: as asked | clamped to 1–200 | none |
+| DevTools record diagnostics without `records.read`; event log page without `analytics.read` | answered | `403` | grant the permission |
+| Payments `create-intent` with an integral float amount (`500.0`), above 99999999, a non-ISO 4217 currency, a three-decimal amount not ending in 0, or metadata over Stripe's limits | sent to the provider | `422 VALIDATION_ERROR` | none |
+| Rate-limit plugin `requests_per_minute` | stored, not enforced | lowers the app's per-principal SDK limit | disable the plugin or clear the setting |
+| Saving a rate-limit plugin `requests_per_minute` above the server's limit, below 1, or not a whole number | stored | `422 VALIDATION_ERROR` on `config.requests_per_minute` | none |
 | `resend-verification` for a verified or an unverified address | "Email is already verified." / "Verification link has been sent." | the same message as for an unknown address | none |
 | Dashboard `POST /forgot-password`, `/reset-password`, `/user/confirm-password`, 7th request within a minute | answered | `429` | none |
 | Collection create or update with a new or changed non-null `on_delete` | stored | `422` on `schema.fields.N.on_delete` | none; send `null`, leave it out, or send the stored value unchanged |
@@ -364,11 +465,8 @@ The full list is in [FEATURE_AVAILABILITY.md](FEATURE_AVAILABILITY.md#known-limi
   an email address. It is now limited to 6 requests a minute per address.
 - **Some routes have no SDK rate limit:** `POST /apps/{app}/auth/logout`,
   `GET /apps/{app}/auth/me`, the app management API under `/apps`, `GET /api/user`,
-  `DELETE /api/cli/token`, the plugin route `GET /apps/{app}/rate-limit/config` and, when
-  payments are enabled (off by default), `/apps/{app}/payments/*`, and `GET /api/plugins`.
-  Put edge rate limits in front of them.
-- **The rate-limit plugin's `requests_per_minute` is not enforced.** It is stored and
-  reported, nothing more.
+  `DELETE /api/cli/token`, and the static plugin catalog `GET /api/plugins`. Put edge rate
+  limits in front of them.
 - **Search** can hide more than the record body does (dotted or malformed hidden-field
   entries), its timing is not addressed, and only PostgreSQL is certified.
 - **Relations are never cascaded or cleared.** Stored delete rules are enforced only as

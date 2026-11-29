@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Pages;
 
+use App\Http\Controllers\Api\DevtoolsController;
 use App\Models\ApiRequestLog;
 use App\Models\CloudFunction;
 use App\Models\CloudHook;
@@ -163,6 +164,9 @@ class PlatformPageController extends Controller
     public function eventLogs(App $app): InertiaResponse
     {
         $this->authorize('viewDevtools', $app);
+        // The page lists the app's analytics events: the same data as GET /analytics,
+        // which needs `analytics.read`. `devtools.read` alone does not grant it.
+        $this->authorize('viewAnalytics', $app);
 
         $events = Analytic::where('app_id', $app->id)
             ->orderByDesc('created_at')
@@ -228,11 +232,15 @@ class PlatformPageController extends Controller
     {
         $this->authorize('viewDevtools', $app);
 
+        // Same contract as GET devtools/api-logs: bodies only for a reader who can read
+        // all of the app's data anyway (DevtoolsController::canReadLoggedBodies).
+        $showBodies = DevtoolsController::canReadLoggedBodies($app);
+
         $logs = ApiRequestLog::where('app_id', $app->id)
             ->orderByDesc('created_at')
-            ->limit(200)
+            ->limit(DevtoolsController::MAX_LOG_LIMIT)
             ->get()
-            ->map(fn (ApiRequestLog $log): mixed => $this->redactor->redact($log->toArray()));
+            ->map(fn (ApiRequestLog $log): array => DevtoolsController::presentLog($log, $this->redactor, $showBodies));
 
         return Inertia::render('apps/devtools/api-debugger', [
             'app' => new AppResource($app),

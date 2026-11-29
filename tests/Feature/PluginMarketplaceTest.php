@@ -16,8 +16,9 @@ test('app owner can enable plugin for app', function () {
     $user = User::factory()->create();
     $app = App::factory()->create(['owner_id' => $user->id]);
     $app->users()->attach($user->id, ['role' => 'admin']);
+    // The per-app limit can only lower the server's (120 by default); see PluginRoutesSecurityTest.
     $response = $this->actingAs($user, 'sanctum')
-        ->postJson("/api/apps/{$app->id}/plugins", ['plugin_id' => 'rate-limit', 'config' => ['requests_per_minute' => 200]]);
+        ->postJson("/api/apps/{$app->id}/plugins", ['plugin_id' => 'rate-limit', 'config' => ['requests_per_minute' => 60]]);
     $response->assertCreated();
     $this->assertDatabaseHas('app_plugins', ['app_id' => $app->id, 'plugin_id' => 'rate-limit']);
 });

@@ -98,6 +98,20 @@ trait UsesSqliteTestDatabase
 
             $table->unique(['app_id', 'name']);
         });
+
+        // Mirrors 2026_03_15_021449_create_app_plugins_table. Since 1.1.2 every
+        // authenticated SDK request reads it: the `sdk` limiter asks the rate-limit
+        // plugin for the app's setting (AppServiceProvider::perPrincipalSdkLimit).
+        Schema::create('app_plugins', function (Blueprint $table): void {
+            $table->id();
+            $table->foreignId('app_id')->constrained('apps')->cascadeOnDelete();
+            $table->string('plugin_id', 64)->index();
+            $table->json('config')->nullable();
+            $table->boolean('enabled')->default(true);
+            $table->timestamps();
+
+            $table->unique(['app_id', 'plugin_id']);
+        });
     }
 
     /**
