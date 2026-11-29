@@ -51,6 +51,7 @@ class PostgresDialect implements SqlDialect
             sqlRecordAcl: true,
             sqlSearch: true,
             sqlRelationReferences: true,
+            temporalType: 'timestamp',
         );
     }
 

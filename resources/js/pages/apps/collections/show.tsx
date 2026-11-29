@@ -1,6 +1,7 @@
 import { Head, Link, router } from '@inertiajs/react';
 import { Check, Pencil, Plus, Trash2 } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
+import { FieldIndexNotice } from '@/components/mozia/field-index-notice';
 import AppLayout from '@/layouts/app-layout';
 import { collectionsApi } from '@/services/api';
 import type {
@@ -168,6 +169,7 @@ export default function CollectionShow({
                     <LegacyDeleteRules
                         fields={collectionData.schema?.fields ?? []}
                     />
+                    <FieldIndexNotice />
                     {collectionData.schema?.fields &&
                     collectionData.schema.fields.length > 0 ? (
                         <div className="overflow-x-auto rounded-xl border bg-card">
@@ -447,6 +449,7 @@ export default function CollectionShow({
                                 </div>
                             ))}
                         </div>
+                        <FieldIndexNotice />
                         <Button
                             type="button"
                             variant="outline"

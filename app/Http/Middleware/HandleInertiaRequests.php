@@ -3,7 +3,9 @@
 namespace App\Http\Middleware;
 
 use App\Services\Push\PushService;
+use App\Support\Database\Dialect\DialectResolver;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Inertia\Middleware;
 use Modules\Apps\app\Models\App;
 
@@ -63,6 +65,24 @@ class HandleInertiaRequests extends Middleware
                 'cloudCode' => false,
                 'devtools' => (bool) config('mozia.devtools.enabled'),
             ],
+            // Stage 2 (D5, D7): the engine and what it can do, so the Dashboard can say
+            // where `indexed` creates no index. Deployment metadata: signed-in users only,
+            // and never part of the public API.
+            'database' => fn (): ?array => $user ? $this->databaseProfile() : null,
+        ];
+    }
+
+    /**
+     * @return array{engine: string, label: string, capabilities: array<string, bool>}
+     */
+    protected function databaseProfile(): array
+    {
+        $dialect = app(DialectResolver::class)->for(DB::connection());
+
+        return [
+            'engine' => $dialect->engine()->value,
+            'label' => $dialect->engine()->label(),
+            'capabilities' => $dialect->capabilities()->toArray(),
         ];
     }
 

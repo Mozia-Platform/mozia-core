@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\ApiRequestLog;
 use App\Models\RecordVersion;
+use App\Support\Database\Dialect\DialectResolver;
 use App\Support\PrincipalDTO;
 use App\Support\Query\RecordQueryBuilder;
 use App\Support\Query\RecordQueryParser;
@@ -231,6 +232,8 @@ class DevtoolsController extends Controller
         return response()->json([
             'success' => true,
             'data' => [
+                // The plan's shape is the engine's own; say which engine produced it.
+                'engine' => app(DialectResolver::class)->for(DB::connection())->engine()->value,
                 'sql' => $sql,
                 'bindings' => $this->redactor->redactBindings($bindings),
                 'explain' => $explain,
@@ -311,6 +314,18 @@ class DevtoolsController extends Controller
         $rows = 0;
 
         foreach ($explain as $row) {
+            // MySQL and MariaDB answer EXPLAIN with one row per table and named columns
+            // (type, key, rows) rather than PostgreSQL's plan text.
+            if (array_key_exists('key', $row) && array_key_exists('rows', $row)) {
+                if (is_string($row['key']) && $row['key'] !== '') {
+                    $index = $row['key'];
+                }
+
+                $rows += (int) $row['rows'];
+
+                continue;
+            }
+
             $plan = implode(' ', array_values($row));
 
             if (preg_match('/Index Scan|Index Only Scan|Bitmap Index Scan/i', $plan)) {

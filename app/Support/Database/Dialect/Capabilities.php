@@ -27,6 +27,12 @@ final class Capabilities
         public readonly bool $sqlSearch,
         /** The A2 relation reference check is a WHERE clause on this engine. */
         public readonly bool $sqlRelationReferences,
+        /**
+         * D6: the column type behind `timestamp()` columns. `datetime` on the MySQL family,
+         * where TIMESTAMP ends in 2038 and converts through the session time zone; the
+         * values are UTC on every engine.
+         */
+        public readonly string $temporalType = 'timestamp',
     ) {}
 
     /**
@@ -39,7 +45,7 @@ final class Capabilities
     }
 
     /**
-     * @return array<string, bool>
+     * @return array<string, bool|string>
      */
     public function toArray(): array
     {
@@ -51,6 +57,7 @@ final class Capabilities
             'sql_record_acl' => $this->sqlRecordAcl,
             'sql_search' => $this->sqlSearch,
             'sql_relation_references' => $this->sqlRelationReferences,
+            'temporal_type' => $this->temporalType,
         ];
     }
 }

@@ -28,6 +28,7 @@ class UnsupportedDialect extends MySqlFamilyDialect
             sqlRecordAcl: false,
             sqlSearch: false,
             sqlRelationReferences: false,
+            temporalType: 'timestamp',
         );
     }
 }

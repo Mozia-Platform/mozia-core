@@ -70,6 +70,9 @@ class MySqlFamilyDialect implements SqlDialect
             sqlRecordAcl: ! $this->recordAcl() instanceof Pending,
             sqlSearch: ! $this->search() instanceof Pending,
             sqlRelationReferences: ! $this->relations() instanceof Pending,
+            // D6: DB-10's connection grammar maps timestamp() to DATETIME; deployment-check
+            // verifies that no TIMESTAMP column remains.
+            temporalType: 'datetime',
         );
     }
 
