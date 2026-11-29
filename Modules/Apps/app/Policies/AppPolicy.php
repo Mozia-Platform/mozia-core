@@ -117,11 +117,12 @@ class AppPolicy
     }
 
     /**
-     * Determine if the user can export the app's analytics events.
+     * Determine if the user can read the app's analytics events.
      *
      * MZ-2026-008: the analytics export plugin returned the app's events to anyone the
-     * app context admitted. Membership alone is not enough for a bulk export: the role
-     * must carry `analytics.read`, which every system role (admin, editor, viewer) has.
+     * app context admitted, and the module list, summary and Dashboard page admitted any
+     * member. Membership alone is not enough to read analytics: the role must carry
+     * `analytics.read`, which every system role (admin, editor, viewer) has.
      */
     public function viewAnalytics(User $user, App $app): bool
     {

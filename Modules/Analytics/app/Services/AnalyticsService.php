@@ -8,13 +8,37 @@ use Modules\Apps\app\Models\App;
 
 class AnalyticsService
 {
+    public const DEFAULT_LIST_LIMIT = 20;
+
+    /**
+     * The largest page the event list returns: the records listing's maximum
+     * (RecordQueryParser::MAX_LIMIT). Bulk reads beyond it are the export plugin's job,
+     * which has its own cap (5000).
+     */
+    public const MAX_LIST_LIMIT = 1000;
+
+    /**
+     * The page size actually applied for a requested one.
+     *
+     * The caller's `limit` used to reach take() as sent. A negative value makes the query
+     * builder drop the LIMIT clause altogether, so `?limit=-1` returned every event of
+     * the app in one response, as did any very large value.
+     */
+    public static function clampListLimit(int $limit): int
+    {
+        return max(1, min($limit, self::MAX_LIST_LIMIT));
+    }
+
     /**
      * List paginated analytics for an app with optional event filter.
      *
      * @return array{items: \Illuminate\Database\Eloquent\Collection, total: int}
      */
-    public function listForApp(App $app, int $limit = 20, int $skip = 0, ?string $event = null): array
+    public function listForApp(App $app, int $limit = self::DEFAULT_LIST_LIMIT, int $skip = 0, ?string $event = null): array
     {
+        $limit = self::clampListLimit($limit);
+        $skip = max(0, $skip);
+
         $query = Analytic::query()
             ->where('app_id', $app->id);
 
