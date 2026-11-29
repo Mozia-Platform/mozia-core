@@ -53,11 +53,19 @@ return [
             'password' => env('DB_PASSWORD', ''),
             'unix_socket' => env('DB_SOCKET', ''),
             'charset' => env('DB_CHARSET', 'utf8mb4'),
-            'collation' => env('DB_COLLATION', 'utf8mb4_unicode_ci'),
+            // Core 1.2.0 connection contract (SQL_DIALECT_CONTRACT.md 4.7). Laravel applies
+            // it to every session, so no server setting is needed, and
+            // `mozia:deployment-check` fails a session without it: a binary NO PAD
+            // collation, so identity lookups and unique keys compare bytes as on
+            // PostgreSQL (P6); READ COMMITTED, which the A2 delete guard relies on (P5);
+            // UTC, so DATETIME values are never converted (D6/P7); strict mode; InnoDB.
+            'collation' => env('DB_COLLATION', 'utf8mb4_0900_bin'),
             'prefix' => '',
             'prefix_indexes' => true,
-            'strict' => true,
-            'engine' => null,
+            'strict' => env('DB_STRICT', true),
+            'engine' => env('DB_ENGINE', 'InnoDB'),
+            'isolation_level' => env('DB_ISOLATION_LEVEL', 'READ COMMITTED'),
+            'timezone' => env('DB_TIMEZONE', '+00:00'),
             'options' => extension_loaded('pdo_mysql') ? array_filter([
                 (PHP_VERSION_ID >= 80500 ? \Pdo\Mysql::ATTR_SSL_CA : \PDO::MYSQL_ATTR_SSL_CA) => env('MYSQL_ATTR_SSL_CA'),
             ]) : [],
@@ -73,11 +81,16 @@ return [
             'password' => env('DB_PASSWORD', ''),
             'unix_socket' => env('DB_SOCKET', ''),
             'charset' => env('DB_CHARSET', 'utf8mb4'),
-            'collation' => env('DB_COLLATION', 'utf8mb4_unicode_ci'),
+            // Core 1.2.0 connection contract (SQL_DIALECT_CONTRACT.md 4.7), as for `mysql`.
+            // The collation is utf8mb4_nopad_bin because MariaDB's utf8mb4_bin pads
+            // trailing spaces, so 'a' and 'a ' would collide in identity lookups (P6).
+            'collation' => env('DB_COLLATION', 'utf8mb4_nopad_bin'),
             'prefix' => '',
             'prefix_indexes' => true,
-            'strict' => true,
-            'engine' => null,
+            'strict' => env('DB_STRICT', true),
+            'engine' => env('DB_ENGINE', 'InnoDB'),
+            'isolation_level' => env('DB_ISOLATION_LEVEL', 'READ COMMITTED'),
+            'timezone' => env('DB_TIMEZONE', '+00:00'),
             'options' => extension_loaded('pdo_mysql') ? array_filter([
                 (PHP_VERSION_ID >= 80500 ? \Pdo\Mysql::ATTR_SSL_CA : \PDO::MYSQL_ATTR_SSL_CA) => env('MYSQL_ATTR_SSL_CA'),
             ]) : [],

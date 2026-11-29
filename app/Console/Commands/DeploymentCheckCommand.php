@@ -4,6 +4,11 @@ namespace App\Console\Commands;
 
 use App\Models\CloudHook;
 use App\Models\User;
+use App\Support\Database\Dialect\Capabilities;
+use App\Support\Database\Dialect\DialectResolver;
+use App\Support\Database\Dialect\Engine;
+use App\Support\Database\Dialect\RequirementCheck;
+use App\Support\Database\Dialect\SqlDialect;
 use App\Support\Database\PartitionManager;
 use App\Support\Realtime\RealtimeAvailability;
 use App\Support\Retention\RetentionPruner;
@@ -44,6 +49,12 @@ class DeploymentCheckCommand extends Command
 
     protected bool $verbose = false;
 
+    /** The default connection's dialect, once connected. */
+    protected ?SqlDialect $dialect = null;
+
+    /** @var array<int, array{capability: string, state: string, severity: string, detail: string}>|null */
+    protected ?array $requirementRows = null;
+
     public function handle(RealtimeAvailability $realtime): int
     {
         // CI logs are public and this command runs precisely when something failed.
@@ -60,6 +71,7 @@ class DeploymentCheckCommand extends Command
             $this->checkDebug(),
             $this->checkAppKey(),
             $database,
+            ...$this->checkEngine(),
             $this->checkEncryptedData($databaseUp),
             $this->checkPartitions($databaseUp),
             $this->checkWritablePaths(),
@@ -258,6 +270,7 @@ class DeploymentCheckCommand extends Command
         }
 
         return match (true) {
+            $missing === null && $this->dialect?->engine()->isMySqlFamily() => $this->check('partitions', 'INFO', 'Records are not partitioned on MySQL/MariaDB (capability difference, D7).'),
             $missing === null => $this->check('partitions', 'INFO', 'Not PostgreSQL: records are not partitioned.'),
             $missing === 0 => $this->check('partitions', 'OK', 'Every collection has its own records partition.'),
             default => $this->check('partitions', 'WARN', "{$missing} collection(s) have no partition of their own; their records live in records_default and stay readable and writable. See the log for why each was not created."),
@@ -459,20 +472,127 @@ class DeploymentCheckCommand extends Command
     protected function checkDatabase(): array
     {
         try {
-            DB::connection()->getPdo();
-            $driver = DB::connection()->getDriverName();
+            $connection = DB::connection();
+            $connection->getPdo();
+            $this->dialect = app(DialectResolver::class)->for($connection);
+            $engine = $this->dialect->engine();
 
-            // PostgreSQL is the engine every suite runs against; anything else is
-            // unverified rather than forbidden, and should say so.
-            if ($driver !== 'pgsql') {
-                return $this->check('database', 'WARN', "Connected ({$driver}). Only pgsql is covered by the test suites.");
+            if ($engine === Engine::Postgres) {
+                return $this->postgresVersionCheck((int) DB::selectOne('SHOW server_version_num')->server_version_num);
             }
 
-            return $this->postgresVersionCheck((int) DB::selectOne('SHOW server_version_num')->server_version_num);
+            if (! $engine->isSupported()) {
+                return $this->unsupportedEngineCheck($connection->getDriverName());
+            }
+
+            // MySQL and MariaDB: the version row is one of the engine's own checks.
+            foreach ($this->requirementRows($this->dialect) as $row) {
+                if ($row['capability'] === 'database') {
+                    return $row;
+                }
+            }
+
+            return $this->check('database', 'FAIL', "Connected ({$engine->label()}), but its version was not checked.");
         } catch (Throwable $e) {
             // The database is not optional. Nothing works without it.
             return $this->check('database', 'FAIL', 'Cannot connect. '.$this->cause($e));
         }
+    }
+
+    /**
+     * Core 1.2.0 runs on PostgreSQL, MySQL and MariaDB. Any other driver (SQLite in unit
+     * tests) keeps working outside production, but no security path runs as SQL there, so
+     * production refuses it.
+     */
+    protected function unsupportedEngineCheck(string $driver): array
+    {
+        return $this->isProduction()
+            ? $this->check('database', 'FAIL', "Connected ({$driver}), which Core 1.2.0 does not support in production. Use PostgreSQL 16, MySQL 8.4 or MariaDB 10.11 / 11.4.")
+            : $this->check('database', 'WARN', "Connected ({$driver}). Core 1.2.0 supports PostgreSQL, MySQL and MariaDB; this engine is refused in production.");
+    }
+
+    /**
+     * The engine's own lines (contract 4.6), after the `database` row: session settings,
+     * schema shape and capability notes from EngineRequirements, plus the security-path
+     * line. Nothing when the database is down; its row already fails.
+     *
+     * @return array<int, array{capability: string, state: string, severity: string, detail: string}>
+     */
+    protected function checkEngine(): array
+    {
+        return $this->dialect === null ? [] : $this->engineChecks($this->dialect);
+    }
+
+    /**
+     * @return array<int, array{capability: string, state: string, severity: string, detail: string}>
+     */
+    protected function engineChecks(SqlDialect $dialect): array
+    {
+        $engine = $dialect->engine();
+
+        // The `database` row already refuses (production) or warns about this engine.
+        if (! $engine->isSupported()) {
+            return [];
+        }
+
+        $rows = array_values(array_filter(
+            $this->requirementRows($dialect),
+            static fn (array $row): bool => $row['capability'] !== 'database',
+        ));
+
+        $capabilities = $dialect->capabilities();
+
+        // PostgreSQL's output keeps its shape: it gets this line only if it ever failed.
+        if ($engine->isMySqlFamily() || ! $capabilities->securityPathsInSql()) {
+            $rows[] = $this->securityPathsCheck($engine, $capabilities);
+        }
+
+        return $rows;
+    }
+
+    /**
+     * Owner decision: the record read ACL, search and the A2 reference check run as SQL on
+     * every engine, with no in-memory fallback. Where one has no SQL yet, Core refuses those
+     * requests, so the deployment must not serve traffic: FAIL, in every environment.
+     */
+    protected function securityPathsCheck(Engine $engine, Capabilities $capabilities): array
+    {
+        $missing = array_keys(array_filter([
+            'record read ACL' => ! $capabilities->sqlRecordAcl,
+            'search' => ! $capabilities->sqlSearch,
+            'relation reference check' => ! $capabilities->sqlRelationReferences,
+        ]));
+
+        return $missing === []
+            ? $this->check('database_security_paths', 'OK', "The record read ACL, search and the relation reference check run as SQL on {$engine->label()}.")
+            : $this->check('database_security_paths', 'FAIL', 'Not every security path runs as SQL on '.$engine->label().': '.implode(', ', $missing).' has no SQL translation in this build. Core refuses those requests rather than filter in PHP, so this deployment must not serve traffic.');
+    }
+
+    /**
+     * EngineRequirements::checks() as rows, read once per dialect.
+     *
+     * @return array<int, array{capability: string, state: string, severity: string, detail: string}>
+     */
+    protected function requirementRows(SqlDialect $dialect): array
+    {
+        if ($dialect === $this->dialect && $this->requirementRows !== null) {
+            return $this->requirementRows;
+        }
+
+        try {
+            $rows = array_map(
+                fn (RequirementCheck $c): array => $this->check($c->capability, $c->state, $c->detail),
+                $dialect->requirements()->checks(),
+            );
+        } catch (Throwable $e) {
+            $rows = [$this->check('database_requirements', 'FAIL', 'The engine requirements could not be checked. '.$this->cause($e))];
+        }
+
+        if ($dialect === $this->dialect) {
+            $this->requirementRows = $rows;
+        }
+
+        return $rows;
     }
 
     /**

@@ -3,6 +3,8 @@
 use App\Console\Commands\DeploymentCheckCommand;
 use App\Models\CloudHook;
 use App\Models\User;
+use App\Support\Database\Dialect\DialectResolver;
+use App\Support\Database\Dialect\Engine;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Modules\Apps\app\Models\App;
@@ -32,6 +34,31 @@ function dcsRun(): array
     return [$code, array_column($checks, null, 'capability'), $raw];
 }
 
+/**
+ * The critical rows the engine itself contributes on this build, whatever the
+ * configuration: the security-path line while a security path has no SQL translation on
+ * this engine yet (Stage 2: the MySQL family until DB-6..DB-8). Empty on PostgreSQL.
+ *
+ * @return list<string>
+ */
+function dcsEngineCriticals(): array
+{
+    $dialect = app(DialectResolver::class)->for();
+
+    return $dialect->engine()->isSupported() && ! $dialect->capabilities()->securityPathsInSql()
+        ? ['database_security_paths']
+        : [];
+}
+
+/**
+ * @param  array<string, array{severity: string}>  $checks
+ * @return list<string>
+ */
+function dcsCriticals(array $checks): array
+{
+    return collect($checks)->where('severity', 'critical')->keys()->all();
+}
+
 /** A production-shaped configuration with nothing wrong in it. */
 function dcsHealthyProduction(): void
 {
@@ -50,8 +77,8 @@ test('a healthy production configuration passes with no critical finding', funct
 
     [$code, $checks] = dcsRun();
 
-    expect($code)->toBe(0)
-        ->and(collect($checks)->where('severity', 'critical')->keys()->all())->toBe([])
+    expect($code)->toBe(dcsEngineCriticals() === [] ? 0 : 1)
+        ->and(dcsCriticals($checks))->toBe(dcsEngineCriticals())
         ->and($checks['environment']['state'])->toBe('OK')
         ->and($checks['debug']['state'])->toBe('OK')
         ->and($checks['app_key']['state'])->toBe('OK')
@@ -120,11 +147,11 @@ test('open Dashboard registration in production is reported', function (): void 
     dcsHealthyProduction();
     config(['mozia.registration.enabled' => true]);
 
-    [$code, $checks] = dcsRun();
+    [, $checks] = dcsRun();
 
     expect($checks['registration']['state'])->toBe('WARN')
         ->and($checks['registration']['detail'])->toContain('OPEN')
-        ->and($code)->toBe(0);
+        ->and(dcsCriticals($checks))->toBe(dcsEngineCriticals());
 });
 
 test('a sample account is a critical failure in production and expected in development', function (): void {
@@ -208,16 +235,23 @@ test('the PostgreSQL check reports the exact version and never claims certificat
 });
 
 test('the deployment check names the connected server version', function (): void {
-    $num = (int) DB::selectOne('SHOW server_version_num')->server_version_num;
-    $expected = 'PostgreSQL '.intdiv($num, 10000).'.'.($num % 10000);
+    $engine = app(DialectResolver::class)->for()->engine();
 
-    Artisan::call('mozia:deployment-check', ['--json' => true]);
-    $raw = Artisan::output();
-    $checks = array_column(json_decode(substr($raw, 0, strpos($raw, "\n]") + 2), true), null, 'capability');
+    if ($engine === Engine::Postgres) {
+        $num = (int) DB::selectOne('SHOW server_version_num')->server_version_num;
+        $expected = 'PostgreSQL '.intdiv($num, 10000).'.'.($num % 10000);
+    } elseif (! $engine->isSupported()) {
+        $expected = DB::connection()->getDriverName();
+    } else {
+        preg_match('/^\d+\.\d+\.\d+/', (string) DB::selectOne('select version() as v')->v, $m);
+        $expected = $engine->label().' '.$m[0];
+    }
+
+    [, $checks] = dcsRun();
 
     expect($checks['database']['detail'])->toContain($expected)
         ->and(stripos($checks['database']['detail'], 'certified'))->toBeFalse();
-})->skip(fn (): bool => DB::connection()->getDriverName() !== 'pgsql', 'PostgreSQL only');
+});
 
 test('payments claimed without the Stripe SDK is a critical failure', function (): void {
     expect(class_exists(\Stripe\Stripe::class))->toBeFalse('this test assumes stripe/stripe-php is absent');
@@ -242,10 +276,10 @@ test('push credentials are reported as unused without being printed', function (
     dcsHealthyProduction();
     config(['mozia.push.fcm.server_key' => 'dcs-fcm-server-key-value']);
 
-    [$code, $checks, $raw] = dcsRun();
+    [, $checks, $raw] = dcsRun();
 
     expect($checks['push']['state'])->toBe('WARN')
-        ->and($code)->toBe(0)
+        ->and(dcsCriticals($checks))->toBe(dcsEngineCriticals())
         ->and(str_contains($raw, 'dcs-fcm-server-key-value'))->toBeFalse('credential printed');
 });
 
@@ -263,11 +297,11 @@ test('active hooks that block writes are reported with the command that reviews 
         'active' => true,
     ]);
 
-    [$code, $checks] = dcsRun();
+    [, $checks] = dcsRun();
 
     expect($checks['cloud_code']['state'])->toBe('WARN')
         ->and($checks['cloud_code']['detail'])->toContain('mozia:cloud-code-hooks')
-        ->and($code)->toBe(0);
+        ->and(dcsCriticals($checks))->toBe(dcsEngineCriticals());
 });
 
 test('DevTools enabled in production are a warning, and fine in development', function (): void {
