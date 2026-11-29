@@ -26,6 +26,20 @@ const FIELD_INDEX_SYNC = [
     'D5: `indexed: true` creates no index on the MySQL family; the no-op is asserted in AdvancedArchitectureTest.',
 ];
 
+/** D9's composite collection keys: the migration's own work is MySQL-family only, its no-op is pg only. */
+const COMPOSITE_FK = 'tests/Feature/Database/CompositeForeignKeyMigrationTest.php';
+
+const COMPOSITE_FK_MYSQL_FAMILY = [
+    [COMPOSITE_FK, 'a re-run on the MySQL family finds the keys in place and changes nothing', 'PostgreSQL already had the composite key; the migration is a no-op there, asserted by "the migration does nothing on PostgreSQL".'],
+    [COMPOSITE_FK, 'over a violating row the MySQL-family migration refuses before any DDL, and orphans names the row', 'PostgreSQL runs no DDL in this migration, so there is no refusal to test; the orphans report itself runs on every engine.'],
+];
+
+const COMPOSITE_FK_PG = [
+    COMPOSITE_FK,
+    'the migration does nothing on PostgreSQL',
+    'The pg no-op; on the MySQL family the migration\'s work is asserted by the re-run and violating-row tests.',
+];
+
 /**
  * engine => list of [file, test name or null for every test in the file, reason]; '*' applies to every engine.
  *
@@ -39,10 +53,10 @@ const ALLOWED = [
             'scripts/stripe-rehearsal.sh ships with the private operations repository, not public core.',
         ],
     ],
-    'pgsql' => [],
-    'mysql' => [FIELD_INDEX_SYNC],
-    'mariadb1011' => [FIELD_INDEX_SYNC],
-    'mariadb114' => [FIELD_INDEX_SYNC],
+    'pgsql' => COMPOSITE_FK_MYSQL_FAMILY,
+    'mysql' => [FIELD_INDEX_SYNC, COMPOSITE_FK_PG],
+    'mariadb1011' => [FIELD_INDEX_SYNC, COMPOSITE_FK_PG],
+    'mariadb114' => [FIELD_INDEX_SYNC, COMPOSITE_FK_PG],
 ];
 
 [$junit, $engine] = [$argv[1] ?? '', $argv[2] ?? ''];
@@ -72,7 +86,8 @@ function testFile(SimpleXMLElement $case): string
     $file = str_replace('\\', '/', (string) ($case['file'] ?? ''));
 
     if ($file !== '' && ($at = strpos($file, 'tests/')) !== false) {
-        return substr($file, $at);
+        // Pest writes `<file>::<test name>` here: keep the file only, or no file rule matches.
+        return explode('::', substr($file, $at), 2)[0];
     }
 
     // Pest names its generated class P\Tests\<Dir>\<File>.
