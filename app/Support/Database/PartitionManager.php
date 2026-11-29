@@ -2,6 +2,7 @@
 
 namespace App\Support\Database;
 
+use App\Support\Database\Dialect\DialectResolver;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Modules\Collections\app\Models\Collection;
@@ -15,9 +16,13 @@ use Modules\Collections\app\Models\Collection;
  */
 class PartitionManager
 {
+    /**
+     * D7: PostgreSQL only. On the MySQL family InnoDB partitioned tables cannot carry the
+     * foreign keys that are the integrity guarantee, so records stay unpartitioned there.
+     */
     public function isSupported(): bool
     {
-        return DB::getDriverName() === 'pgsql';
+        return app(DialectResolver::class)->for(DB::connection())->capabilities()->partitioning;
     }
 
     /**
