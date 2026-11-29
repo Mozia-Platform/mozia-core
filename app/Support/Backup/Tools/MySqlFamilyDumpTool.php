@@ -24,6 +24,12 @@ use Throwable;
  * Credentials reach the client in a temporary option file (mode 0600, removed afterwards),
  * never on the command line, where `ps` would show them.
  *
+ * Where no compatible client can run here -- MySQL 8.4 in the official image, which is
+ * musl-based while Oracle's client needs glibc (owner decision on Q7) -- the dump is made
+ * outside, by the official client on a host or in a sidecar, and adopt() takes it in: it is
+ * checked to be a whole dump of this database by a client of the server's series, made
+ * after maintenance mode began (the command checks that), and recorded like any other.
+ *
  * Two differences from PostgreSQL, both stated where they matter:
  *  - the dump takes its own InnoDB snapshot, which cannot be shared, so the file list is read
  *    in a separate consistent snapshot just before it. That is exact only when nothing
@@ -35,6 +41,9 @@ abstract class MySqlFamilyDumpTool implements DatabaseDumpTool
 {
     /** @var array{dump: string, client: string, version: string}|null */
     protected ?array $tools = null;
+
+    /** The client version a dump made outside named in its header, once adopted. */
+    protected ?string $adoptedClientVersion = null;
 
     public function __construct(protected Connection $connection) {}
 
@@ -58,6 +67,9 @@ abstract class MySqlFamilyDumpTool implements DatabaseDumpTool
 
     /** Whether the first lines of a dump are this engine's dump header. */
     abstract public function isDumpHeader(string $head): bool;
+
+    /** The client version (x.y.z) a dump's header names, or null. */
+    abstract public function headerClientVersion(string $head): ?string;
 
     /**
      * Options only this engine's dump client takes.
@@ -101,21 +113,7 @@ abstract class MySqlFamilyDumpTool implements DatabaseDumpTool
     public function capture(string $file, Closure $read): mixed
     {
         $tools = $this->tools();
-
-        // Read in one consistent snapshot. Not inside an open transaction: START
-        // TRANSACTION would commit it.
-        if ($this->connection->transactionLevel() === 0) {
-            $this->connection->statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
-            $this->connection->statement('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
-
-            try {
-                $result = $read();
-            } finally {
-                $this->connection->statement('ROLLBACK');
-            }
-        } else {
-            $result = $read();
-        }
+        $result = $this->readInSnapshot($read);
 
         $this->withOptionFile(fn (string $options): string => $this->run(
             $this->dumpCommand($tools['dump'], $options, $file),
@@ -123,6 +121,98 @@ abstract class MySqlFamilyDumpTool implements DatabaseDumpTool
         ));
 
         return $result;
+    }
+
+    /**
+     * Take in a dump made outside, by this engine's official client (a host or sidecar),
+     * instead of running a client here: check it, run $read in a consistent snapshot, and
+     * copy the dump to $file. Nothing is written to $file unless every check passes.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $read
+     * @return T
+     */
+    public function adopt(string $source, string $file, Closure $read): mixed
+    {
+        $this->verifyArchive($source);
+        $head = $this->head($source);
+        $label = $this->engine()->label();
+
+        $database = preg_match('/^-- Host: .*\bDatabase: (\S+)/m', $head, $m) === 1 ? $m[1] : null;
+
+        if ($database !== $this->database()) {
+            throw new RuntimeException('The dump is of database '.($database ?? '(not named in its header)').", not {$this->database()}.");
+        }
+
+        $server = $this->series($this->serverVersion());
+        $dumped = preg_match('/^-- Server version\s+(\S+)/m', $head, $m) === 1 ? $this->series($m[1]) : null;
+
+        if ($dumped !== $server) {
+            throw new RuntimeException("The dump comes from a {$label} ".($dumped ?? 'unknown')." server; this one is {$server}. Dump this server.");
+        }
+
+        $client = $this->headerClientVersion($head);
+
+        if ($client === null || version_compare($this->series($client) ?? '0', (string) $server, '<')) {
+            throw new RuntimeException('The dump was made by '.($client === null ? 'an unknown client' : "client {$client}").", not a {$label} client of the {$server} series or newer. ".$this->installAdvice());
+        }
+
+        $result = $this->readInSnapshot($read);
+
+        if (! @copy($source, $file)) {
+            throw new RuntimeException("Cannot copy {$source} into the backup.");
+        }
+
+        $this->adoptedClientVersion = $client;
+
+        return $result;
+    }
+
+    /**
+     * Run $read in one consistent snapshot. Not inside an open transaction: START
+     * TRANSACTION would commit it.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $read
+     * @return T
+     */
+    protected function readInSnapshot(Closure $read): mixed
+    {
+        if ($this->connection->transactionLevel() > 0) {
+            return $read();
+        }
+
+        $this->connection->statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        $this->connection->statement('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
+
+        try {
+            return $read();
+        } finally {
+            $this->connection->statement('ROLLBACK');
+        }
+    }
+
+    /** The first lines of a dump, where its client writes the header. */
+    protected function head(string $file, int $lines = 8): string
+    {
+        $handle = @fopen($file, 'rb');
+
+        if ($handle === false) {
+            throw new RuntimeException("Cannot read {$file}.");
+        }
+
+        try {
+            $head = '';
+            for ($i = 0; $i < $lines && ($line = fgets($handle)) !== false; $i++) {
+                $head .= $line;
+            }
+
+            return $head;
+        } finally {
+            fclose($handle);
+        }
     }
 
     /**
@@ -162,12 +252,15 @@ abstract class MySqlFamilyDumpTool implements DatabaseDumpTool
 
     public function manifest(string $serverVersion): array
     {
+        $external = $this->adoptedClientVersion !== null;
+
         return [
             'driver' => $this->connection->getDriverName(),
             'engine' => $this->engine()->value,
             'server_version' => $serverVersion,
             'client' => $this->dumpBinary(),
-            'client_version' => $this->tools()['version'],
+            'client_version' => $external ? $this->adoptedClientVersion : $this->tools()['version'],
+            'dump' => $external ? 'external' : 'local',
             'format' => 'sql',
         ];
     }
@@ -187,10 +280,7 @@ abstract class MySqlFamilyDumpTool implements DatabaseDumpTool
         }
 
         try {
-            $head = '';
-            for ($i = 0; $i < 3 && ($line = fgets($handle)) !== false; $i++) {
-                $head .= $line;
-            }
+            $head = $this->head($file, 3);
 
             if (! $this->isDumpHeader($head)) {
                 throw new RuntimeException('The database archive is not a '.$this->engine()->label().' dump (its header is not one '.$this->dumpBinary().' writes). Nothing was restored.');

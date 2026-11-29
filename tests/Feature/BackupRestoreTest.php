@@ -314,6 +314,49 @@ test('backup refuses clearly when no compatible client is present, and writes no
     expect(File::glob("{$destination}/mozia-backup-*"))->toBe([]);
 });
 
+// --- MySQL 8.4 from a host or sidecar (owner decision on Q7) ------------------------------
+
+test('a dump made outside is taken in on MySQL and MariaDB only, and only if made after the site went down', function (): void {
+    $dump = brDir().'/sidecar.sql';
+    file_put_contents($dump, "-- MySQL dump\n");
+    touch($dump, time() - 3600);
+    $this->artisan('down');
+
+    try {
+        $expected = brEngine()->isMySqlFamily()
+            ? 'older than maintenance mode'
+            : '--database-dump is for MySQL and MariaDB';
+
+        $this->artisan('mozia:backup', ['destination' => brDir(), '--database-dump' => $dump])
+            ->expectsOutputToContain($expected)
+            ->assertExitCode(1);
+    } finally {
+        $this->artisan('up');
+    }
+});
+
+test('a database restored outside is accepted only when it holds the backup', function (): void {
+    brTools();
+
+    if (! brEngine()->isMySqlFamily()) {
+        $this->artisan('mozia:restore', ['backup' => brBackup(), '--yes' => true, '--database-restored-externally' => true])
+            ->expectsOutputToContain('--database-restored-externally is for MySQL and MariaDB')
+            ->assertExitCode(1);
+
+        return;
+    }
+
+    // The test database is migrated and has no files: it "holds" a backup of the same
+    // schema with no file rows, and not one with five.
+    $this->artisan('mozia:restore', ['backup' => brBackup(['files' => ['rows' => 5, 'objects' => 0, 'missing' => 0, 'bytes' => 0, 'disks' => [], 'object_storage' => 'included']]), '--yes' => true, '--database-restored-externally' => true])
+        ->expectsOutputToContain('This database does not hold this backup: 0 file row(s) here, 5 in the backup')
+        ->assertExitCode(1);
+
+    $this->artisan('mozia:restore', ['backup' => brBackup(), '--yes' => true, '--database-restored-externally' => true])
+        ->expectsOutputToContain('Restore complete and verified.')
+        ->assertExitCode(0);
+});
+
 // --- the deployment check sees a wrong key ----------------------------------------------
 
 test('the deployment check fails when stored secrets do not decrypt with this key', function (): void {

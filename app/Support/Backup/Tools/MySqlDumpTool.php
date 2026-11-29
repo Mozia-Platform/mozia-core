@@ -56,6 +56,12 @@ class MySqlDumpTool extends MySqlFamilyDumpTool
      * GTID metadata would make the restore try to set gtid_purged on the target, which fails
      * on a server that has executed any transaction.
      */
+    /** "-- MySQL dump 10.13  Distrib 8.4.3, for Linux (x86_64)" */
+    public function headerClientVersion(string $head): ?string
+    {
+        return $this->isDumpHeader($head) && preg_match('/^-- MySQL dump .*\bDistrib (\d+\.\d+\.\d+)/m', $head, $m) === 1 ? $m[1] : null;
+    }
+
     protected function engineDumpOptions(): array
     {
         return ['--set-gtid-purged=OFF'];

@@ -252,3 +252,60 @@ test('each engine has its dump tool, and no other engine has one', function (): 
         ->and($tools->for(Engine::MariaDb, btConnection('mariadb'))->name())->toBe('mariadb-dump')
         ->and(fn () => $tools->for(Engine::Unsupported, btConnection('pgsql')))->toThrow(BackupToolUnavailable::class);
 });
+
+// --- MySQL 8.4 from a host or sidecar (owner decision on Q7) ------------------------------
+
+/** A MySqlDumpTool on an 8.4 server that reads without opening a connection. */
+function btAdopter(): MySqlDumpTool
+{
+    return new class(btConnection('mysql')) extends MySqlDumpTool
+    {
+        public function serverVersion(): string
+        {
+            return '8.4.3';
+        }
+
+        protected function readInSnapshot(Closure $read): mixed
+        {
+            return $read();
+        }
+    };
+}
+
+/** A mysqldump-shaped file with the given header values. */
+function btDump(string $dir, string $name, string $distrib = '8.4.3', string $database = 'mozia_prod', string $server = '8.4.3', bool $whole = true): string
+{
+    $file = "{$dir}/{$name}";
+    file_put_contents($file, "-- MySQL dump 10.13  Distrib {$distrib}, for Linux (x86_64)\n--\n-- Host: db    Database: {$database}\n-- ------------------------------------------------------\n-- Server version\t{$server}\n\nCREATE TABLE `apps` (\n  `id` bigint\n);\n".($whole ? "\n-- Dump completed on 2026-11-29 10:00:00\n" : ''));
+
+    return $file;
+}
+
+test('a whole dump of this database by an 8.4 client made outside is taken in and recorded as external', function (): void {
+    $dir = btDir();
+    $tool = btAdopter();
+
+    $read = $tool->adopt(btDump($dir, 'sidecar.sql'), "{$dir}/database.dump", fn (): string => 'read in the snapshot');
+
+    expect($read)->toBe('read in the snapshot')
+        ->and(file_get_contents("{$dir}/database.dump"))->toBe(file_get_contents("{$dir}/sidecar.sql"))
+        ->and($tool->manifest('8.4.3'))->toMatchArray(['engine' => 'mysql', 'client' => 'mysqldump', 'client_version' => '8.4.3', 'dump' => 'external']);
+});
+
+test('a dump made outside is refused unless it is whole, of this database, from this server series, by a recent client', function (string $file, string $reason): void {
+    $dir = btDir();
+    $source = match ($file) {
+        'other database' => btDump($dir, 'd.sql', database: 'someone_else'),
+        'other series' => btDump($dir, 'd.sql', server: '8.0.36'),
+        'old client' => btDump($dir, 'd.sql', distrib: '8.0.36'),
+        'truncated' => btDump($dir, 'd.sql', whole: false),
+    };
+
+    expect(fn () => btAdopter()->adopt($source, "{$dir}/database.dump", fn () => null))->toThrow(RuntimeException::class, $reason)
+        ->and(is_file("{$dir}/database.dump"))->toBeFalse();
+})->with([
+    'another database' => ['other database', 'is of database someone_else'],
+    'another server series' => ['other series', 'MySQL 8.0 server'],
+    'an older client' => ['old client', 'client 8.0.36'],
+    'a truncated dump' => ['truncated', 'truncated'],
+]);

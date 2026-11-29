@@ -34,12 +34,19 @@ use Throwable;
  * the result is verified: every file row has its object with the recorded checksum, and
  * the encrypted data decrypts. It never drops, truncates or overwrites anything; a failure
  * after the database step says exactly what is where.
+ *
+ * Where the official client cannot run in this container (MySQL 8.4 in the official image),
+ * the operator restores database.dump into an empty database on a host or in a sidecar,
+ * then runs this with --database-restored-externally: the database step is skipped, the
+ * database is checked to hold this backup (its migrations and file rows), and the files are
+ * restored and everything verified as usual.
  */
 class RestoreCommand extends Command
 {
     protected $signature = 'mozia:restore
                             {backup : The backup directory (the one containing manifest.json)}
-                            {--yes : Do not ask for confirmation}';
+                            {--yes : Do not ask for confirmation}
+                            {--database-restored-externally : MySQL/MariaDB: database.dump was already restored into this (previously empty) database with the official client; restore and verify the files}';
 
     protected $description = 'Restore a mozia:backup into an empty database and empty storage, verifying it end to end';
 
@@ -66,6 +73,12 @@ class RestoreCommand extends Command
             return $this->refuse("The target database must be {$source->label()}: a backup restores only into the engine it was taken from. Nothing was restored.");
         }
 
+        $restoredExternally = (bool) $this->option('database-restored-externally');
+
+        if ($restoredExternally && ! $source->isMySqlFamily()) {
+            return $this->refuse('--database-restored-externally is for MySQL and MariaDB. mozia:restore restores PostgreSQL itself, in one transaction. Nothing was restored.');
+        }
+
         $expected = $manifest['app_key']['fingerprint'] ?? null;
         $actual = BackupManifest::currentFingerprint();
 
@@ -81,16 +94,22 @@ class RestoreCommand extends Command
             return $this->refuse('The backup was taken from a newer schema than this code knows ('.count($unknown).' unknown migration(s), e.g. '.$unknown[0].'). Restore it with the Mozia version it came from. Nothing was restored.');
         }
 
-        [$tables, $where] = $tool->targetTables();
+        if ($restoredExternally) {
+            if (($mismatch = $this->externalRestoreMismatch($manifest)) !== null) {
+                return $this->refuse("This database does not hold this backup: {$mismatch}. Restore its database.dump into an EMPTY database with the official client first, then run this again. Nothing was restored.");
+            }
+        } else {
+            [$tables, $where] = $tool->targetTables();
 
-        if ($tables > 0) {
-            return $this->refuse("The target database is not empty ({$tables} table(s) {$where}). mozia:restore never restores over existing data: create an empty database for it. Nothing was restored.");
-        }
+            if ($tables > 0) {
+                return $this->refuse("The target database is not empty ({$tables} table(s) {$where}). mozia:restore never restores over existing data: create an empty database for it. Nothing was restored.");
+            }
 
-        try {
-            $tool->ensureRestorable($manifest);
-        } catch (Throwable $e) {
-            return $this->refuse($e->getMessage().' Nothing was restored.');
+            try {
+                $tool->ensureRestorable($manifest);
+            } catch (Throwable $e) {
+                return $this->refuse($e->getMessage().' If this container cannot run the client, restore database.dump with the official client on a host or in a sidecar and pass --database-restored-externally (see BACKUP_RESTORE.md). Nothing was restored.');
+            }
         }
 
         $disks = $manifest['files']['disks'] ?? [];
@@ -132,7 +151,9 @@ class RestoreCommand extends Command
 
         // --- the database (one transaction on PostgreSQL) -------------------------------
         try {
-            $tool->restore($directory.'/database.dump');
+            if (! $restoredExternally) {
+                $tool->restore($directory.'/database.dump');
+            }
         } catch (Throwable $e) {
             $this->discardStaging($staging);
 
@@ -183,6 +204,31 @@ class RestoreCommand extends Command
             : '  Next: `php artisan mozia:deployment-check`, then `php artisan up` if the source was left in maintenance mode.');
 
         return self::SUCCESS;
+    }
+
+    /**
+     * Why the connected database is not the backup restored by hand, or null when it is: the
+     * same migrations and the same number of file rows. A partial or different database
+     * differs in one of them.
+     *
+     * @param  array<string, mixed>  $manifest
+     */
+    protected function externalRestoreMismatch(array $manifest): ?string
+    {
+        try {
+            $migrations = DB::table('migrations')->pluck('migration')->sort()->values()->all();
+            $rows = DB::table('files')->count();
+        } catch (Throwable) {
+            return 'its migrations or files table cannot be read';
+        }
+
+        $expected = collect($manifest['migrations'] ?? [])->sort()->values()->all();
+
+        return match (true) {
+            $migrations !== $expected => count($migrations).' migration(s) recorded here, '.count($expected).' in the backup',
+            $rows !== ($manifest['files']['rows'] ?? null) => "{$rows} file row(s) here, ".($manifest['files']['rows'] ?? 0).' in the backup',
+            default => null,
+        };
     }
 
     /**

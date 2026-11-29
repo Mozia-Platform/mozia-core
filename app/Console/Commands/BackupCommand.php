@@ -6,6 +6,7 @@ use App\Support\Backup\BackupManifest;
 use App\Support\Backup\Tools\BackupToolUnavailable;
 use App\Support\Backup\Tools\DatabaseDumpTool;
 use App\Support\Backup\Tools\DumpTools;
+use App\Support\Backup\Tools\MySqlFamilyDumpTool;
 use App\Support\Database\Dialect\DialectResolver;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -22,7 +23,10 @@ use Throwable;
  * read inside that same snapshot, so the list of objects the backup must contain is exactly
  * the list in the dump -- not "roughly at the same time". On MySQL and MariaDB the dump
  * (mysqldump / mariadb-dump) takes its own snapshot, which cannot be shared, so those
- * backups always run in maintenance mode, where nothing writes in between.
+ * backups always run in maintenance mode, where nothing writes in between. Where the
+ * official client cannot run in this container (MySQL 8.4 in the official image), it runs
+ * on a host or in a sidecar while the site is down, and `--database-dump` takes that dump
+ * in, checked, instead of running a client here (docs/operations/BACKUP_RESTORE.md).
  * Each local disk is then archived and every object a row references is hashed. If any is
  * missing, the backup is written but marked INCOMPLETE and exits non-zero; mozia:restore
  * refuses an incomplete backup.
@@ -40,6 +44,7 @@ class BackupCommand extends Command
     protected $signature = 'mozia:backup
                             {destination : Directory to create the backup in (a new sub-directory is made)}
                             {--online : Do not require maintenance mode (PostgreSQL only)}
+                            {--database-dump= : MySQL/MariaDB: a dump of this database made outside this container by the official client, during this maintenance window; recorded instead of running a client here}
                             {--external-object-storage : Files live on S3-compatible storage that is backed up separately}';
 
     protected $description = 'Back up the database (PostgreSQL, MySQL or MariaDB) and uploaded files, with checksums and a manifest';
@@ -58,21 +63,47 @@ class BackupCommand extends Command
 
         $tool = $tools->for($engine);
 
+        $external = $this->option('database-dump');
+
+        if ($external !== null) {
+            if (! $tool instanceof MySqlFamilyDumpTool) {
+                return $this->refuse('--database-dump is for MySQL and MariaDB, whose official client may have to run outside this container. On PostgreSQL mozia:backup runs pg_dump itself.');
+            }
+
+            if ($this->option('online')) {
+                return $this->refuse('--database-dump needs maintenance mode: the dump and the file list must come from the same quiet window. Drop --online.');
+            }
+
+            if (! is_file($external) || ! is_readable($external)) {
+                return $this->refuse("Cannot read the database dump {$external}.");
+            }
+
+            // The maintenance-mode marker's age is when the window began. A dump older than
+            // it may miss writes made before the site went down.
+            $down = storage_path('framework/down');
+
+            if (is_file($down) && filemtime($external) < filemtime($down)) {
+                return $this->refuse("The database dump {$external} is older than maintenance mode: writes made before `php artisan down` may be missing from it. Make the dump after `php artisan down`, then run mozia:backup again. Nothing was written.");
+            }
+        }
+
         if ($this->option('online') && ! $tool->supportsOnline()) {
             return $this->refuse("--online is available on PostgreSQL only: {$tool->name()} takes its own snapshot, which the list of files cannot share, so a {$engine->label()} backup needs maintenance mode. Run `php artisan down` and back up without --online.");
         }
 
         $disks = $this->disks();
-        $external = array_filter($disks, fn (string $disk): bool => config("filesystems.disks.{$disk}.driver") !== 'local');
+        $externalDisks = array_filter($disks, fn (string $disk): bool => config("filesystems.disks.{$disk}.driver") !== 'local');
 
-        if ($external !== [] && ! $this->option('external-object-storage')) {
-            return $this->refuse('Files are stored on non-local disk(s) ('.implode(', ', $external).'). A database backup without its files is incomplete: back those up with your storage provider and pass --external-object-storage to record that.');
+        if ($externalDisks !== [] && ! $this->option('external-object-storage')) {
+            return $this->refuse('Files are stored on non-local disk(s) ('.implode(', ', $externalDisks).'). A database backup without its files is incomplete: back those up with your storage provider and pass --external-object-storage to record that.');
         }
 
         try {
-            $tool->ensureUsable();
+            if ($external === null) {
+                $tool->ensureUsable();
+            }
         } catch (BackupToolUnavailable $e) {
-            return $this->refuse($e->getMessage().' Nothing was written.');
+            return $this->refuse($e->getMessage().' If this container cannot run the client, make the dump on a host or in a sidecar with the official client and pass it with --database-dump (see BACKUP_RESTORE.md). Nothing was written.');
         }
 
         $root = rtrim((string) $this->argument('destination'), '/');
@@ -83,7 +114,7 @@ class BackupCommand extends Command
         }
 
         try {
-            $manifest = $this->capture($tool, $directory, array_values(array_diff($disks, $external)), $external !== []);
+            $manifest = $this->capture($tool, $directory, array_values(array_diff($disks, $externalDisks)), $externalDisks !== [], $external);
         } catch (Throwable $e) {
             // Whatever was written stays for inspection; without a manifest it cannot be restored.
             return $this->refuse('Backup FAILED: '.$e->getMessage()." Partial output left in {$directory}; it has no manifest and cannot be restored.");
@@ -107,15 +138,18 @@ class BackupCommand extends Command
      * @param  list<string>  $localDisks
      * @return array<string, mixed>
      */
-    protected function capture(DatabaseDumpTool $tool, string $directory, array $localDisks, bool $externalStorage): array
+    protected function capture(DatabaseDumpTool $tool, string $directory, array $localDisks, bool $externalStorage, ?string $externalDump = null): array
     {
         $connection = DB::connection();
-
-        [$rows, $migrations, $serverVersion] = $tool->capture($directory.'/database.dump', fn (): array => [
+        $read = fn (): array => [
             $connection->table('files')->orderBy('id')->get(['id', 'disk', 'path']),
             $connection->table('migrations')->orderBy('id')->pluck('migration')->all(),
             $tool->serverVersion(),
-        ]);
+        ];
+
+        [$rows, $migrations, $serverVersion] = $externalDump !== null && $tool instanceof MySqlFamilyDumpTool
+            ? $tool->adopt($externalDump, $directory.'/database.dump', $read)
+            : $tool->capture($directory.'/database.dump', $read);
 
         $artifacts = ['database.dump' => BackupManifest::describe($directory.'/database.dump')];
 

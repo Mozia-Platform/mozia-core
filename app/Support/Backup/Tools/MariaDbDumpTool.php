@@ -55,6 +55,11 @@ class MariaDbDumpTool extends MySqlFamilyDumpTool
             || preg_match('/^-- MySQL dump .*MariaDB/m', $head) === 1;
     }
 
+    public function headerClientVersion(string $head): ?string
+    {
+        return $this->isDumpHeader($head) ? $this->clientVersion($head) : null;
+    }
+
     protected function engineDumpOptions(): array
     {
         return [];
