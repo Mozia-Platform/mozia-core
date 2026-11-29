@@ -47,11 +47,10 @@ class PaymentsController extends Controller
             return $this->forbiddenResponse('Payments plugin not enabled.');
         }
 
-        $request->validate([
-            'amount' => ['required', 'integer', 'min:50'],
-            'currency' => ['sometimes', 'string', 'size:3'],
-            'metadata' => ['sometimes', 'array'],
-        ]);
+        // Amount (whole number of the smallest unit, 50 to 99999999, three-decimal
+        // currencies ending in 0), ISO 4217 currency and metadata limits: 422 before the
+        // provider is called. See PaymentIntentRules.
+        $request->validate(PaymentIntentRules::rules($request->input('currency')));
 
         // REL-06: an unavailable integration is a 501/503 with a code, not a 500. The
         // operator-facing cause (which package or key) goes to mozia:deployment-check.
@@ -66,8 +65,8 @@ class PaymentsController extends Controller
 
         try {
             $intent = $payments->create($secretKey, [
-                'amount' => $request->input('amount'),
-                'currency' => $request->input('currency', 'usd'),
+                'amount' => PaymentIntentRules::amount($request->input('amount')),
+                'currency' => PaymentIntentRules::currency($request->input('currency')),
                 'metadata' => array_merge($request->input('metadata', []), ['app_id' => (string) $app->id]),
             ]);
 
