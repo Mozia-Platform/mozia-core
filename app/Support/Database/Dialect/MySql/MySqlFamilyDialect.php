@@ -115,6 +115,6 @@ class MySqlFamilyDialect implements SqlDialect
 
     public function requirements(): EngineRequirements
     {
-        return new MySqlFamilyRequirements;
+        return new MySqlFamilyRequirements($this->connection, $this);
     }
 }

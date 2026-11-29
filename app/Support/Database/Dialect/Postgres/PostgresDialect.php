@@ -96,6 +96,6 @@ class PostgresDialect implements SqlDialect
 
     public function requirements(): EngineRequirements
     {
-        return new PostgresRequirements;
+        return new PostgresRequirements($this->connection);
     }
 }
