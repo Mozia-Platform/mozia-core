@@ -99,6 +99,30 @@ needs the app permission `devtools.read` (replay: `devtools.replay`); payloads, 
 and bindings are redacted. "Replay" returns the stored, redacted request and re-sends
 nothing. `mozia:deployment-check` warns when DevTools are on in production.
 
+Who can read what (since 1.1.2):
+
+- **Only Dashboard members.** No app key type carries `devtools.read` or
+  `devtools.replay`, so every key, the master key included, gets `403`. The owner and the
+  admin role hold both permissions; the editor and viewer roles hold neither.
+- **Credentials never leave.** Every response passes the redactor: API and app keys (any
+  `mz_…` value), session and bearer tokens, cookies, passwords, secrets, private keys,
+  credentials and email addresses, wherever they appear. Key, session-token and password
+  hashes are hidden from every API response, so they never reach the request log, and no
+  configuration (`.env`) value is stored where DevTools reads.
+- **Record diagnostics** (record versions, records by collection, query explain) also need
+  `records.read`. Each record passes its read ACL and loses the fields hidden from the
+  reader, as on the records API; query explain refuses a hidden field with `422`.
+- **Request logs** (`GET devtools/api-logs`, the API debugger page, replay) return method,
+  endpoint, status, duration, client address and redacted headers to anyone with
+  `devtools.read`. The stored request and response bodies are other callers' traffic, which
+  no record ACL or field privacy filtered for the reader, so they are returned only to a
+  reader who can read all of the app's data anyway: one who may manage the app's keys
+  (`keys.manage`, so the owner and the admin role), since such a member can create a master
+  key. For anyone else they are `null` and `bodies_withheld` is `true`. `limit` is clamped
+  to 1–200 (default 100); up to 1.1.1 a negative `limit` returned every stored request.
+- **The event log page** lists the app's analytics events, so it also needs
+  `analytics.read`.
+
 ### Push (disabled)
 
 The bundled providers cannot deliver. One uses the legacy FCM HTTP API, which Google has
@@ -141,6 +165,22 @@ and the Dashboard does not offer it; stored plugin configuration is kept. When i
 without the SDK, `create-intent` answers **501 `PAYMENTS_UNAVAILABLE`**; without an app
 secret key, **503 `PAYMENTS_NOT_CONFIGURED`**. Neither answer is a 500 or names the missing
 piece. `mozia:deployment-check` fails when payments are enabled but the SDK is missing.
+
+The app sets the price; Core checks only what the provider could never accept, and answers
+it with **422 `VALIDATION_ERROR` before the provider is called** (since 1.1.2):
+
+| Field | Accepted |
+|---|---|
+| `amount` | A whole number in the currency's smallest unit: a JSON integer, or a string of digits. `500` is $5.00 in `usd` and ¥500 in `jpy`. Fractions, floats (`500.0` too), booleans, signs and exponents are refused. |
+| | From 50 (Core's floor since 1.0: $0.50, ¥50) to 99999999 (Stripe's eight-digit maximum, $999,999.99). |
+| | In the three-decimal currencies `bhd`, `jod`, `kwd`, `omr` and `tnd`, the last digit must be 0 (Stripe's rule). |
+| `currency` | Optional, default `usd`. A three-letter ISO 4217 code of a circulating currency, in either case; it is sent lowercase. Zero-decimal currencies (`bif`, `clp`, `djf`, `gnf`, `jpy`, `kmf`, `krw`, `mga`, `pyg`, `rwf`, `ugx`, `vnd`, `vuv`, `xaf`, `xof`, `xpf`) take whole units. |
+| `metadata` | Optional object of at most 49 keys (Core adds `app_id`, replacing any sent, for Stripe's 50), names of 1–40 characters without `[` or `]`, values that are strings or numbers of up to 500 characters. |
+
+The provider still decides whether the account can charge in a currency and any
+per-currency minimum above 50 (for example HKD 4.00); a refusal there is the existing
+`400` "Payment provider rejected the request." These limits come from Stripe's documented
+PaymentIntent rules; Core does not query Stripe for them.
 
 ### Billing (not included)
 
@@ -313,23 +353,46 @@ What remains:
 ### Routes without an SDK rate limit
 
 Besides those listed in the 1.1.1 release notes (`auth/logout`, `auth/me`, the `/apps`
-management API, `GET /api/user`, `DELETE /api/cli/token`): the plugin route
-`GET /apps/{app}/rate-limit/config`, and, when the payments plugin is enabled (it is off by
-default), `POST /apps/{app}/payments/create-intent` and `GET /apps/{app}/payments/config`;
-and the public plugin catalog `GET /api/plugins`. Put edge rate limits in front of them.
+management API, `GET /api/user`, `DELETE /api/cli/token`): the public plugin catalog
+`GET /api/plugins`, which is static (plugin names and versions, no app data). Put edge rate
+limits in front of them.
 
-Since 1.1.2, `GET /apps/{app}/search` and the analytics export
-`GET /apps/{app}/analytics/export` run the SDK rate limits
-([RATE_LIMITS.md](RATE_LIMITS.md#analytics-export)), and the Dashboard's
+Since 1.1.2, `GET /apps/{app}/search`, the analytics export
+`GET /apps/{app}/analytics/export`, the payments routes `POST /apps/{app}/payments/create-intent`
+and `GET /apps/{app}/payments/config`, and `GET /apps/{app}/rate-limit/config` run the SDK
+rate limits ([RATE_LIMITS.md](RATE_LIMITS.md#plugin-routes)), and the Dashboard's
 `POST /forgot-password`, `POST /reset-password` and `POST /user/confirm-password` are
 limited to 6 requests a minute each, per client address for guests and per user once
 signed in ([RATE_LIMITS.md](RATE_LIMITS.md#dashboard-password-routes)).
 
-### The rate-limit plugin does not limit anything
+### Analytics events are not attributed to a user
 
-The "Per-App Rate Limit" plugin stores a `requests_per_minute` value and reports it at
-`GET /apps/{app}/rate-limit/config`, but nothing enforces it. Requests are limited only by
-the SDK limits in [RATE_LIMITS.md](RATE_LIMITS.md), which are set per installation.
+`POST /apps/{app}/analytics` is a client ingestion endpoint. Keys holding `analytics.write`
+(the public client keys, and the rest, write, admin and master keys) and, since 1.1.2,
+Dashboard members whose role holds `analytics.write` may send events; until 1.1.1 any
+member could. Sending grants no read.
+
+- **App users cannot send events.** A request with an app-user session is refused with
+  `403`, as before; a signed-in client sends events with its app key alone. Signup needs no
+  key, so admitting sessions would let anyone who knows the app id write events.
+- **Nothing records who sent an event.** An event holds the app (from the authenticated
+  route, never from the body), its name and its payload. A `user_id` or similar field in
+  the payload is whatever the client sent; Core never reads it as an identity. Treat
+  events from public keys as untrusted input.
+- **`platform.` names are Core's own.** Events whose name starts with `platform.` (any
+  case) are recorded only by Core, with server-side ids; a client sending one gets `422`.
+- **Limits (since 1.1.2, `422` otherwise):** `event` is 1–255 printable characters (no
+  control characters); `payload` is an object or list of at most 100 top-level fields, 5
+  levels of nesting and 16384 bytes of JSON. Ingestion runs the SDK rate limits.
+
+### The rate-limit plugin can only lower the limit
+
+Since 1.1.2 the "Per-App Rate Limit" plugin's `requests_per_minute` is enforced as the
+per-principal SDK limit of its app, and only where it is lower than the server's
+`MOZIA_RATE_LIMIT_SDK_REQUESTS`. It cannot raise that limit or change the app ceiling or the
+unauthenticated limit; a value it cannot enforce is refused when saved. Up to 1.1.1 it was
+stored and reported but enforced nowhere. See
+[RATE_LIMITS.md](RATE_LIMITS.md#per-app-limit-rate-limit-plugin).
 
 ## Error contract
 

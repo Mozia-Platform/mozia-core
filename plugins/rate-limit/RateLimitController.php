@@ -11,13 +11,20 @@ class RateLimitController extends Controller
 {
     use ApiResponse;
 
-    public function config(App $app): JsonResponse
+    /**
+     * GET /api/apps/{app}/rate-limit/config
+     *
+     * `requests_per_minute` is the per-principal SDK limit this app's requests are held to:
+     * the plugin's setting where it lowers the server's limit, the server's otherwise. It
+     * used to echo the stored setting (or a fixed 120), which nothing enforced.
+     */
+    public function config(App $app, RateLimitPlugin $plugin): JsonResponse
     {
-        $plugin = $app->plugins()->where('plugin_id', 'rate-limit')->where('enabled', true)->first();
+        $enabled = $app->plugins()->where('plugin_id', $plugin->id())->where('enabled', true)->exists();
 
         return $this->successResponse([
-            'enabled' => $plugin !== null,
-            'requests_per_minute' => $plugin?->config['requests_per_minute'] ?? 120,
+            'enabled' => $enabled,
+            'requests_per_minute' => $plugin->perPrincipalLimit($app->id, $plugin->serverLimit()),
         ]);
     }
 }

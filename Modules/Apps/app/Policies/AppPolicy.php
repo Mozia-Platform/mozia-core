@@ -137,15 +137,41 @@ class AppPolicy
     }
 
     /**
-     * Determine if the user can export the app's analytics events.
+     * Determine if the user can read the app's analytics events.
      *
      * MZ-2026-008: the analytics export plugin returned the app's events to anyone the
-     * app context admitted. Membership alone is not enough for a bulk export: the role
-     * must carry `analytics.read`, which every system role (admin, editor, viewer) has.
+     * app context admitted, and the module list, summary and Dashboard page admitted any
+     * member. Membership alone is not enough to read analytics: the role must carry
+     * `analytics.read`, which every system role (admin, editor, viewer) has.
      */
     public function viewAnalytics(User $user, App $app): bool
     {
         return $app->userHasPermission($user, Permission::AnalyticsRead);
+    }
+
+    /**
+     * Determine if the user can record analytics events for the app.
+     *
+     * Membership used to be enough. A dashboard member is not a client of the app: an
+     * event they post lands in the same table as the app's real events, and nothing
+     * marks it as theirs. Writing needs `analytics.write`, the permission keys already
+     * need for the same route. The owner and the admin role hold it; the editor and
+     * viewer roles do not.
+     */
+    public function trackAnalytics(User $user, App $app): bool
+    {
+        return $app->userHasPermission($user, Permission::AnalyticsWrite);
+    }
+
+    /**
+     * Determine if the user can read the app's records.
+     *
+     * Used by the DevTools record diagnostics, which return record data: `devtools.read`
+     * on its own is not a grant to read records.
+     */
+    public function readRecords(User $user, App $app): bool
+    {
+        return $app->userHasPermission($user, Permission::RecordsRead);
     }
 
     public function readFiles(User $user, App $app): bool
