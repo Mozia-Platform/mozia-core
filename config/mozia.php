@@ -62,10 +62,11 @@ return [
     |
     */
     /*
-     * REL-09B: bounds on `$regex` in record queries. A pattern longer than max_length, or
-     * one with a backreference, is refused with 422. A read that carries a `$regex` runs
-     * under a transaction-scoped statement_timeout of timeout_ms on PostgreSQL and answers
-     * 422 when it is reached; the setting never outlives that read.
+     * REL-09B / D3: bounds on `$regex` in record queries. A pattern longer than max_length,
+     * or one outside the portable subset (backreferences among it), is refused with 422. A
+     * read that carries a `$regex` runs under the engine's statement limit of timeout_ms
+     * (statement_timeout, max_execution_time, max_statement_time) and answers 422 when it is
+     * reached; the setting never outlives that read.
      */
     'query' => [
         'regex' => [

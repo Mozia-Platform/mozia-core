@@ -1,7 +1,6 @@
 <?php
 
 use App\Models\User;
-use Illuminate\Support\Facades\DB;
 use Modules\Apps\app\Models\App;
 use Modules\Collections\app\Models\Collection;
 use Modules\Records\app\Models\Record;
@@ -234,8 +233,9 @@ test('parse-style where with $regex operator', function () {
     expect($response->json('meta.total'))->toBe(1)
         ->and($response->json('data.0.data.title'))->toBe('John Carter');
 })->skip(
-    fn (): bool => DB::connection()->getDriverName() !== 'pgsql',
-    'Requires PostgreSQL: the query engine compiles this operator to PostgreSQL-specific SQL (SQLite has no REGEXP).',
+    // D3: the portable pattern is rendered for every supported engine; SQLite has no REGEXP.
+    fn (): bool => ! app(\App\Support\Database\Dialect\DialectResolver::class)->for()->engine()->isSupported(),
+    'Requires a supported engine: SQLite has no REGEXP.',
 );
 
 test('parse-style where with $exists operator', function () {

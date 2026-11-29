@@ -109,8 +109,8 @@ test('capabilities state the D5 and D7 differences and the security paths still 
         'partitioning' => false,
         'field_indexes' => false,
         'transactional_ddl' => false,
-        'statement_timeout' => false,
-        'sql_record_acl' => true,
+        'statement_timeout' => true, // DB-5
+        'sql_record_acl' => true, // DB-6
         'sql_search' => false,
         'sql_relation_references' => false,
         'temporal_type' => 'datetime',
