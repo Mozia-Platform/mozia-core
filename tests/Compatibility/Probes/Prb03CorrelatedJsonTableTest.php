@@ -1,6 +1,7 @@
 <?php
 
 use Tests\Compatibility\ProbeReport;
+use Tests\Compatibility\ProbeSql;
 use Tests\Compatibility\ProbeTargets;
 use Tests\TestCase;
 
@@ -95,25 +96,23 @@ it('PRB-03 the DB-6 CASE document (JSON results mixed with the literal [] ) work
         $db->insert('INSERT INTO probe_prb03b (id, acl) VALUES (?, ?)', [$id, $acl]);
     }
 
-    $anyValue = function (string $key, callable $condition): string {
-        $entry = "JSON_EXTRACT(t.acl, '\$.\"read\".\"{$key}\"')";
-        $values = "(CASE JSON_TYPE({$entry}) WHEN 'ARRAY' THEN {$entry} WHEN 'OBJECT' THEN COALESCE(JSON_EXTRACT({$entry}, '\$.*'), '[]') ELSE '[]' END)";
-        $where = $condition("JSON_EXTRACT({$values}, CONCAT('\$[', acl_values.i - 1, ']'))");
-
-        return "(EXISTS (SELECT 1 FROM JSON_TABLE({$values}, '\$[*]' COLUMNS (i FOR ORDINALITY)) AS acl_values WHERE {$where}))";
-    };
-
-    $idGrant = $anyValue('app_users', fn (string $v) => "JSON_TYPE({$v}) IN ('INTEGER', 'UNSIGNED INTEGER') AND CAST({$v} AS CHAR) = ?");
-    $roleGrant = $anyValue('roles', fn (string $v) => "JSON_TYPE({$v}) = 'STRING' AND CAST(JSON_UNQUOTE({$v}) AS BINARY) = CAST(? AS BINARY)");
+    // MySqlFamilyRecordAclSql::principalIdGrant() / roleGrant() / anyValue() (ProbeSql, 280cacc).
+    $idGrantFragment = ProbeSql::principalIdGrant('t.acl', 'app_users', 5);
+    $roleGrantFragment = ProbeSql::roleGrant('t.acl', 'editor');
+    $idGrant = $idGrantFragment->sql;
+    $roleGrant = $roleGrantFragment->sql;
 
     $ids = fn (string $where, array $bindings) => ProbeReport::attempt(fn () => array_map('intval', array_column(
         $db->select("SELECT t.id FROM probe_prb03b t WHERE {$where} ORDER BY t.id", $bindings), 'id'
     )));
 
     $observed = [
-        'id_grant' => $ids($idGrant, ['5']),
-        'role_grant' => $ids($roleGrant, ['editor']),
-        'either_count' => ProbeReport::attempt(fn () => (int) $db->scalar("SELECT COUNT(*) FROM probe_prb03b t WHERE ({$idGrant} OR {$roleGrant})", ['5', 'editor'])),
+        'id_grant' => $ids($idGrant, $idGrantFragment->bindings),
+        'role_grant' => $ids($roleGrant, $roleGrantFragment->bindings),
+        'either_count' => ProbeReport::attempt(fn () => (int) $db->scalar(
+            "SELECT COUNT(*) FROM probe_prb03b t WHERE ({$idGrant} OR {$roleGrant})",
+            [...$idGrantFragment->bindings, ...$roleGrantFragment->bindings]
+        )),
         'case_document_type' => ProbeReport::attempt(fn () => collect($db->select(
             "SELECT t.id, JSON_TYPE(CASE JSON_TYPE(JSON_EXTRACT(t.acl, '$.\"read\".\"app_users\"')) WHEN 'ARRAY' THEN JSON_EXTRACT(t.acl, '$.\"read\".\"app_users\"') "
             ."WHEN 'OBJECT' THEN COALESCE(JSON_EXTRACT(JSON_EXTRACT(t.acl, '$.\"read\".\"app_users\"'), '$.*'), '[]') ELSE '[]' END) AS type FROM probe_prb03b t ORDER BY t.id"
@@ -131,15 +130,21 @@ it('PRB-03 the DB-6 CASE document (JSON results mixed with the literal [] ) work
 })->with(ProbeTargets::MYSQL_FAMILY)->group('PRB-03');
 
 /*
- * DB-7 (MySqlFamilySearchSql, 710b0c8) passes the same mixed CASE -- JSON results and the
- * literal '[]' -- into JSON_MERGE_PRESERVE to gather the hidden-field entries of a
- * principal, merges those merges again with '[]', and walks the result with a correlated
- * JSON_TABLE ... FOR ORDINALITY. These are its children(), merge() and element() texts for
- * an app user with id 5.
+ * DB-7 gathers a principal's hidden-field entries with JSON_MERGE_PRESERVE('[]', ...) over
+ * children() -- the CASE mixing JSON results with the literal '[]' -- as
+ * MySqlFamilySearchSql::hiddenEntries() does for an app user (id 5: the object key "5" and
+ * list index [5], in its typed space and in `users`), merges that again with '[]' as
+ * visibleTermMatch() does, and walks it with a correlated JSON_TABLE ... FOR ORDINALITY in
+ * fieldsMatch(data, names). children(), merge(), element() and fieldsMatch() are the
+ * ProbeSql copies at 280cacc.
  */
-it('PRB-03 the DB-7 JSON_MERGE_PRESERVE of mixed CASE documents gathers hidden entries per row', function (string $engine): void {
+it('PRB-03 the DB-7 JSON_MERGE_PRESERVE of mixed CASE documents gathers hidden entries and redacts per row', function (string $engine): void {
     $db = ProbeTargets::connect($engine);
-    ProbeTargets::table($db, $engine, 'probe_prb03c', 'id INT PRIMARY KEY, acl JSON NULL');
+    ProbeTargets::table($db, $engine, 'probe_prb03c', 'id INT PRIMARY KEY, acl JSON NULL, data JSON NOT NULL');
+    $family = ProbeTargets::isMySql($engine) ? 'mysql' : 'mariadb';
+
+    // Each top-level key holds a term found nowhere else, so a match on that term proves the key is visible.
+    $data = json_encode(['email' => 'mailterm', 'phone' => 'phoneterm', 'x' => 'xterm', 'f' => 'fterm', 'note' => 'noteterm']);
 
     // id => [acl, the typed hidden entries DB-7 must gather for app user 5]
     $rows = [
@@ -153,46 +158,46 @@ it('PRB-03 the DB-7 JSON_MERGE_PRESERVE of mixed CASE documents gathers hidden e
         8 => ['{"field_access": {"hidden_fields": {"app_users": {"5": {}}, "users": {"5": []}}}}', []],
     ];
     foreach ($rows as $id => [$acl]) {
-        $db->insert('INSERT INTO probe_prb03c (id, acl) VALUES (?, ?)', [$id, $acl]);
+        $db->insert('INSERT INTO probe_prb03c (id, acl, data) VALUES (?, ?, ?)', [$id, $acl, $data]);
     }
 
     $map = '$."field_access"."hidden_fields"';
-    $children = fn (string $entry) => "(CASE JSON_TYPE({$entry}) WHEN 'ARRAY' THEN {$entry} WHEN 'OBJECT' THEN COALESCE(JSON_EXTRACT({$entry}, '\$.*'), '[]') ELSE '[]' END)";
-    $merge = fn (array $arrays) => "JSON_MERGE_PRESERVE('[]', ".implode(', ', $arrays).')';
-
     $typedParts = [];
     foreach (['app_users', 'users'] as $space) {
-        $typedParts[] = $children("JSON_EXTRACT(t.acl, '{$map}.\"{$space}\".\"5\"')");
-        $typedParts[] = $children("JSON_EXTRACT(t.acl, '{$map}.\"{$space}\"[5]')");
+        $typedParts[] = ProbeSql::children("JSON_EXTRACT(t.acl, '{$map}.\"{$space}\".\"5\"')");
+        $typedParts[] = ProbeSql::children("JSON_EXTRACT(t.acl, '{$map}.\"{$space}\"[5]')");
     }
-    $typed = $merge($typedParts);
-    $names = $merge([$typed, "'[]'"]);
-    $element = "JSON_EXTRACT({$names}, CONCAT('\$[', hidden_names.i - 1, ']'))";
-    $hides = "EXISTS (SELECT 1 FROM JSON_TABLE({$names}, '\$[*]' COLUMNS (i FOR ORDINALITY)) AS hidden_names "
-        ."WHERE JSON_TYPE({$element}) = 'STRING' AND CAST(JSON_UNQUOTE({$element}) AS BINARY) = CAST(? AS BINARY))";
+    $typed = ProbeSql::merge($typedParts);
+    $names = ProbeSql::merge([$typed, "'[]'"]);
+    $redacted = ProbeSql::fieldsMatch('t.data', $names, $family);
 
     $merged = ProbeReport::attempt(fn () => collect($db->select(
         "SELECT t.id, JSON_TYPE({$names}) AS type, CAST({$names} AS CHAR) AS merged FROM probe_prb03c t ORDER BY t.id"
     ))->mapWithKeys(fn ($row) => [(int) $row->id => ['type' => $row->type, 'merged' => json_decode((string) $row->merged, true)]])->all());
 
-    $hiding = fn (string $name) => ProbeReport::attempt(fn () => array_map('intval', array_column(
-        $db->select("SELECT t.id FROM probe_prb03c t WHERE {$hides} ORDER BY t.id", [$name]), 'id'
+    $visibleTo = fn (string $term) => ProbeReport::attempt(fn () => array_map('intval', array_column(
+        $db->select("SELECT t.id FROM probe_prb03c t WHERE {$redacted} ORDER BY t.id", [ProbeSql::likePattern($term), ProbeSql::likePattern($term)]), 'id'
     )));
 
     $observed = [
         'merged' => $merged,
-        'rows_hiding_email' => $hiding('email'),
-        'rows_hiding_x' => $hiding('x'),
-        'rows_hiding_f' => $hiding('f'),
+        'rows_matching_mailterm' => $visibleTo('mailterm'),
+        'rows_matching_xterm' => $visibleTo('xterm'),
+        'rows_matching_fterm' => $visibleTo('fterm'),
+        'rows_matching_noteterm' => $visibleTo('noteterm'),
     ];
 
     foreach ($observed as $name => $value) {
         ProbeReport::observe('PRB-03', $engine, "db7_merge_{$name}", $value);
     }
 
+    $all = array_keys($rows);
+    $except = fn (int ...$hidden) => array_values(array_diff($all, $hidden));
+
     expect($merged)->toHaveKey('ok')
         ->and($merged['ok'])->toBe(array_map(fn ($row) => ['type' => 'ARRAY', 'merged' => $row[1]], $rows))
-        ->and($observed['rows_hiding_email'])->toBe(['ok' => [1]])
-        ->and($observed['rows_hiding_x'])->toBe(['ok' => [4]])
-        ->and($observed['rows_hiding_f'])->toBe(['ok' => [7]]);
+        ->and($observed['rows_matching_mailterm'])->toBe(['ok' => $except(1)])
+        ->and($observed['rows_matching_xterm'])->toBe(['ok' => $except(4)])
+        ->and($observed['rows_matching_fterm'])->toBe(['ok' => $except(7)])
+        ->and($observed['rows_matching_noteterm'])->toBe(['ok' => $all]);
 })->with(ProbeTargets::MYSQL_FAMILY)->group('PRB-03');
