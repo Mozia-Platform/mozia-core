@@ -11,7 +11,8 @@ use RuntimeException;
  * A backup is a directory:
  *
  *   manifest.json     what was captured, from what, when, and the sha256 of every artifact
- *   database.dump     pg_dump custom format, taken from one exported snapshot
+ *   database.dump     the engine's dump: pg_dump custom format, taken from one exported
+ *                     snapshot; or mysqldump / mariadb-dump SQL (`database.engine`)
  *   files-<disk>.tar.gz   each local disk's root, one archive per disk
  *   files.sha256      sha256 of every object a `files` row references, as of that snapshot
  *   SHA256SUMS        the same artifact checksums, in `shasum -c` form for operators
@@ -36,6 +37,17 @@ class BackupManifest
         $raw = str_starts_with($appKey, 'base64:') ? (string) base64_decode(substr($appKey, 7), true) : $appKey;
 
         return 'sha256:'.substr(hash_hmac('sha256', 'mozia-app-key-fingerprint/v1', $raw), 0, 24);
+    }
+
+    /**
+     * The engine a backup came from: `database.engine` (MySQL family, Core 1.2.0), else its
+     * driver. Backups made before 1.2.0 are PostgreSQL.
+     *
+     * @param  array<string, mixed>  $manifest
+     */
+    public static function engine(array $manifest): string
+    {
+        return (string) ($manifest['database']['engine'] ?? $manifest['database']['driver'] ?? 'pgsql');
     }
 
     public static function currentFingerprint(): ?string

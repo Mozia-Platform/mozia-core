@@ -174,11 +174,15 @@ return [
     ],
 
     /*
-     * REL-08: backup and restore. The PostgreSQL client tools must match or be newer than
-     * the server's major version; point this at their directory when they are not on PATH.
+     * REL-08: backup and restore. The client tools must match or be newer than the server's
+     * version (PostgreSQL: its major; MySQL and MariaDB: its series); point these at their
+     * directory when they are not on PATH. MySQL needs Oracle's mysqldump and mysql (MariaDB's
+     * tools are not a supported MySQL client); MariaDB needs mariadb-dump and mariadb.
      */
     'backup' => [
         'pg_bin_dir' => env('MOZIA_PG_BIN_DIR', ''),
+        'mysql_bin_dir' => env('MOZIA_MYSQL_BIN_DIR', ''),
+        'mariadb_bin_dir' => env('MOZIA_MARIADB_BIN_DIR', ''),
     ],
 
     /*

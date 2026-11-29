@@ -2,31 +2,38 @@
 
 namespace App\Console\Commands;
 
-use App\Console\Concerns\RunsPostgresTools;
 use App\Support\Backup\BackupManifest;
+use App\Support\Backup\Tools\DumpTools;
+use App\Support\Database\Dialect\Engine;
 use Illuminate\Console\Command;
+use RuntimeException;
 use Throwable;
 
 /**
  * REL-08: check a backup without restoring it -- manifest, every artifact's checksum, and
- * that pg_restore can read the database archive. Run it after every backup and before
- * copying one off the host. Read-only.
+ * that the database archive is readable (pg_restore --list on PostgreSQL; a whole dump of
+ * the right engine on MySQL and MariaDB). Run it after every backup and before copying one
+ * off the host. Read-only; it needs no database connection on MySQL or MariaDB.
  */
 class BackupVerifyCommand extends Command
 {
-    use RunsPostgresTools;
-
     protected $signature = 'mozia:backup-verify {backup : The backup directory (the one containing manifest.json)}';
 
     protected $description = 'Verify a mozia:backup without restoring it (read-only)';
 
-    public function handle(): int
+    public function handle(DumpTools $tools): int
     {
         $directory = rtrim((string) $this->argument('backup'), '/');
 
         try {
             $manifest = BackupManifest::verify($directory);
-            $entries = substr_count($this->tool([$this->binary('pg_restore'), '--list', $directory.'/database.dump'], 'pg_restore --list'), "\n");
+            $engine = Engine::tryFrom(BackupManifest::engine($manifest));
+
+            if ($engine === null || ! $engine->isSupported()) {
+                throw new RuntimeException('The backup names an unknown database engine ('.BackupManifest::engine($manifest).').');
+            }
+
+            $entries = $tools->for($engine)->verifyArchive($directory.'/database.dump');
         } catch (Throwable $e) {
             $this->error('Backup verification FAILED: '.$e->getMessage());
 

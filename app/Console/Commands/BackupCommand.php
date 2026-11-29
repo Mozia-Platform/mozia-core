@@ -2,49 +2,64 @@
 
 namespace App\Console\Commands;
 
-use App\Console\Concerns\RunsPostgresTools;
 use App\Support\Backup\BackupManifest;
+use App\Support\Backup\Tools\BackupToolUnavailable;
+use App\Support\Backup\Tools\DatabaseDumpTool;
+use App\Support\Backup\Tools\DumpTools;
+use App\Support\Database\Dialect\DialectResolver;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use RuntimeException;
 use Symfony\Component\Process\Process;
 use Throwable;
 
 /**
  * REL-08: back up the database and the uploaded files together, with a manifest.
  *
- * The database is captured with pg_dump (custom format) from a snapshot this command
- * exports. The `files` rows are read inside that same snapshot, so the list of objects the
- * backup must contain is exactly the list in the dump -- not "roughly at the same time".
+ * The database is captured by the engine's dump tool (DatabaseDumpTool). On PostgreSQL that
+ * is pg_dump (custom format) from a snapshot this command exports, and the `files` rows are
+ * read inside that same snapshot, so the list of objects the backup must contain is exactly
+ * the list in the dump -- not "roughly at the same time". On MySQL and MariaDB the dump
+ * (mysqldump / mariadb-dump) takes its own snapshot, which cannot be shared, so those
+ * backups always run in maintenance mode, where nothing writes in between.
  * Each local disk is then archived and every object a row references is hashed. If any is
  * missing, the backup is written but marked INCOMPLETE and exits non-zero; mozia:restore
  * refuses an incomplete backup.
  *
  * Files and database are not one atomic snapshot. Run under `php artisan down` (the
- * default requirement) so nothing writes in between. `--online` skips that requirement;
- * then an object deleted after the snapshot makes the backup incomplete rather than wrong,
- * and an object uploaded after it is simply extra. See docs/operations/BACKUP_RESTORE.md.
+ * default requirement) so nothing writes in between. `--online` (PostgreSQL only) skips
+ * that requirement; then an object deleted after the snapshot makes the backup incomplete
+ * rather than wrong, and an object uploaded after it is simply extra. See
+ * docs/operations/BACKUP_RESTORE.md.
  *
  * Never written: APP_KEY, .env, or any credential. The key's fingerprint is recorded.
  */
 class BackupCommand extends Command
 {
-    use RunsPostgresTools;
-
     protected $signature = 'mozia:backup
                             {destination : Directory to create the backup in (a new sub-directory is made)}
-                            {--online : Do not require maintenance mode}
+                            {--online : Do not require maintenance mode (PostgreSQL only)}
                             {--external-object-storage : Files live on S3-compatible storage that is backed up separately}';
 
-    protected $description = 'Back up the PostgreSQL database and uploaded files, with checksums and a manifest';
+    protected $description = 'Back up the database (PostgreSQL, MySQL or MariaDB) and uploaded files, with checksums and a manifest';
 
-    public function handle(): int
+    public function handle(DumpTools $tools): int
     {
-        if (DB::getDriverName() !== 'pgsql') {
-            return $this->refuse('mozia:backup supports PostgreSQL, the only supported Core 1.0 database.');
+        $engine = app(DialectResolver::class)->for()->engine();
+
+        if (! $engine->isSupported()) {
+            return $this->refuse('mozia:backup supports PostgreSQL, MySQL and MariaDB.');
         }
 
         if (! $this->option('online') && ! app()->isDownForMaintenance()) {
             return $this->refuse('Run `php artisan down` first so nothing is written while the backup runs, or pass --online (see BACKUP_RESTORE.md for what that changes).');
+        }
+
+        $tool = $tools->for($engine);
+
+        if ($this->option('online') && ! $tool->supportsOnline()) {
+            return $this->refuse("--online is available on PostgreSQL only: {$tool->name()} takes its own snapshot, which the list of files cannot share, so a {$engine->label()} backup needs maintenance mode. Run `php artisan down` and back up without --online.");
         }
 
         $disks = $this->disks();
@@ -52,6 +67,12 @@ class BackupCommand extends Command
 
         if ($external !== [] && ! $this->option('external-object-storage')) {
             return $this->refuse('Files are stored on non-local disk(s) ('.implode(', ', $external).'). A database backup without its files is incomplete: back those up with your storage provider and pass --external-object-storage to record that.');
+        }
+
+        try {
+            $tool->ensureUsable();
+        } catch (BackupToolUnavailable $e) {
+            return $this->refuse($e->getMessage().' Nothing was written.');
         }
 
         $root = rtrim((string) $this->argument('destination'), '/');
@@ -62,7 +83,7 @@ class BackupCommand extends Command
         }
 
         try {
-            $manifest = $this->capture($directory, array_values(array_diff($disks, $external)), $external !== []);
+            $manifest = $this->capture($tool, $directory, array_values(array_diff($disks, $external)), $external !== []);
         } catch (Throwable $e) {
             // Whatever was written stays for inspection; without a manifest it cannot be restored.
             return $this->refuse('Backup FAILED: '.$e->getMessage()." Partial output left in {$directory}; it has no manifest and cannot be restored.");
@@ -86,24 +107,15 @@ class BackupCommand extends Command
      * @param  list<string>  $localDisks
      * @return array<string, mixed>
      */
-    protected function capture(string $directory, array $localDisks, bool $externalStorage): array
+    protected function capture(DatabaseDumpTool $tool, string $directory, array $localDisks, bool $externalStorage): array
     {
         $connection = DB::connection();
-        $connection->beginTransaction();
 
-        try {
-            $connection->statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
-            $snapshot = (string) $connection->selectOne('SELECT pg_export_snapshot() AS s')->s;
-
-            $rows = $connection->table('files')->orderBy('id')->get(['id', 'disk', 'path']);
-            $migrations = $connection->table('migrations')->orderBy('id')->pluck('migration')->all();
-            $serverVersion = (string) $connection->selectOne('SHOW server_version')->server_version;
-
-            $this->tool([$this->binary('pg_dump'), '--format=custom', '--no-owner', '--no-privileges',
-                "--snapshot={$snapshot}", '--file='.$directory.'/database.dump'], 'pg_dump');
-        } finally {
-            $connection->rollBack();
-        }
+        [$rows, $migrations, $serverVersion] = $tool->capture($directory.'/database.dump', fn (): array => [
+            $connection->table('files')->orderBy('id')->get(['id', 'disk', 'path']),
+            $connection->table('migrations')->orderBy('id')->pluck('migration')->all(),
+            $tool->serverVersion(),
+        ]);
 
         $artifacts = ['database.dump' => BackupManifest::describe($directory.'/database.dump')];
 
@@ -112,7 +124,7 @@ class BackupCommand extends Command
             $diskRoot = (string) config("filesystems.disks.{$disk}.root");
             $source = is_dir($diskRoot) ? $diskRoot : $directory.'/.empty';
             @mkdir($directory.'/.empty');
-            $this->tool(['tar', '-czf', $directory.'/'.$archive, '-C', $source, '.'], 'tar');
+            $this->tar(['tar', '-czf', $directory.'/'.$archive, '-C', $source, '.']);
             @rmdir($directory.'/.empty');
             $artifacts[$archive] = BackupManifest::describe($directory.'/'.$archive);
         }
@@ -155,11 +167,7 @@ class BackupCommand extends Command
                 'composer_lock_sha256' => is_file(base_path('composer.lock')) ? hash_file('sha256', base_path('composer.lock')) : null,
             ],
             'php_version' => PHP_VERSION,
-            'database' => [
-                'driver' => 'pgsql',
-                'server_version' => $serverVersion,
-                'pg_dump_version' => trim($this->tool([$this->binary('pg_dump'), '--version'], 'pg_dump')),
-            ],
+            'database' => $tool->manifest($serverVersion),
             'migrations' => $migrations,
             'app_key' => [
                 'fingerprint' => BackupManifest::currentFingerprint(),
@@ -186,6 +194,19 @@ class BackupCommand extends Command
         $used = DB::table('files')->distinct()->pluck('disk')->map(fn ($disk): string => $disk ?: 'local')->all();
 
         return array_values(array_unique(array_merge(['local', 'public'], $used)));
+    }
+
+    /**
+     * @param  list<string>  $command
+     */
+    protected function tar(array $command): void
+    {
+        $process = new Process($command, base_path(), null, null, null);
+        $process->run();
+
+        if (! $process->isSuccessful()) {
+            throw new RuntimeException("tar failed (exit {$process->getExitCode()}): ".Str::limit(trim($process->getErrorOutput()), 400));
+        }
     }
 
     protected function commit(): ?string

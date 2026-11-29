@@ -2,8 +2,10 @@
 
 namespace App\Support\Database\Dialect\Postgres;
 
+use App\Support\Database\Dialect\ChecksBackupTool;
 use App\Support\Database\Dialect\ChecksLegacyRecordShapes;
 use App\Support\Database\Dialect\Contracts\EngineRequirements;
+use App\Support\Database\Dialect\Engine;
 use App\Support\Database\Dialect\RequirementCheck;
 use Illuminate\Database\Connection;
 use Throwable;
@@ -14,6 +16,7 @@ use Throwable;
  */
 class PostgresRequirements implements EngineRequirements
 {
+    use ChecksBackupTool;
     use ChecksLegacyRecordShapes;
 
     public function __construct(protected Connection $connection) {}
@@ -23,6 +26,7 @@ class PostgresRequirements implements EngineRequirements
         return [
             $this->unicodeCtype(),
             $this->legacyRecordShapesCheck($this->connection, "jsonb_typeof({$this->connection->getQueryGrammar()->wrap('records.data')}) = 'array'"),
+            $this->backupToolCheck($this->connection, Engine::Postgres),
         ];
     }
 
