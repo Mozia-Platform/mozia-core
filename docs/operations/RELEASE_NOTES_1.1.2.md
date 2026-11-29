@@ -257,6 +257,28 @@ the write from attaching it.
   deadlock or serialization failure the database still reports is retried (three
   attempts) instead of answering `500`.
 
+### A write's own permission holds until the write commits
+
+A record write was authorized before its transaction: for an app user, the collection's
+app-user `create`, `update` or `delete` permission and, on update and delete, the record's
+`write` ACL; for a Dashboard member, the record's `write` ACL as the record policy reads
+it. A revocation committed while the write was in flight (the record's creator rewriting
+its ACL, the owner turning off the collection permission) did not stop the write.
+
+- **Re-checked under locks.** Inside the write's transaction the record being updated or
+  deleted is locked (`FOR UPDATE`) and, for an app user, the written collection is locked
+  (`FOR SHARE`) with the relation target collections. The same authorization then runs
+  again on the locked rows, before the relation checks. A write whose permission was
+  revoked is refused exactly as the same request is refused once the revocation has
+  committed (`404` for an app user, `403 FORBIDDEN` for a Dashboard member), and nothing
+  is written. A revocation that comes later waits for the write.
+- **Revocations lock what they change.** A record ACL change goes through the update path
+  and holds the record `FOR UPDATE`. A collection update locks the collection row
+  `FOR UPDATE` and applies the change to the row as committed.
+- **Not covered.** Authentication happens once per request: a session or key revoked while
+  a request is in flight does not stop that request. A Dashboard member's app membership
+  and role permissions are read again at the re-check but not locked.
+
 ## Documentation corrections
 
 These correct documents shipped with 1.1.1. No behaviour changes with them.
@@ -322,6 +344,7 @@ These correct documents shipped with 1.1.1. No behaviour changes with them.
 | Record `data` or `included` map with all-numeric keys, over REST and on the Dashboard | renumbered into a list | object, as stored | none |
 | Record update with numeric keys in `data` | appended and renumbered | replaced or added by key | none |
 | App-user record write naming a target whose read access is revoked while the write is in flight | relation stored | `422`, as for a missing target | none |
+| Record create, update or delete whose own permission (collection app-user permission, record `write` ACL) is revoked while the write is in flight | written | refused as after the revocation: `404` (app user), `403` (Dashboard member); nothing written | none |
 | Two concurrent updates of different keys of one record | the later one wrote back the other's keys as it had read them | both changes kept | none |
 | Record create or update (`POST`, `PUT`, `PATCH`) of a record the caller may not `GET` afterwards | full record: `data`, `acl`, `created_by` | receipt: `id`, `app_id`, `collection_id`, `readable: false`, timestamps | none; `GET` with a principal that may read it (the master key reads every record) |
 
@@ -444,9 +467,11 @@ The full list is in [FEATURE_AVAILABILITY.md](FEATURE_AVAILABILITY.md#known-limi
   keeps its keys and no value is dropped. `{"data": {}}` is refused. Use other keys (for
   example `"k0"`), or a list. Details:
   [FEATURE_AVAILABILITY.md](FEATURE_AVAILABILITY.md#known-limitations).
-- **A write's own permission is checked before the write, not at commit.** Relation targets
-  are re-checked under locks; the writer's `create`/`update` permission and the record's
-  `write` ACL are not, so a write authorized just before they are revoked can still
-  commit.
+- **Authentication is not re-checked at commit.** A session or key revoked while a request
+  is in flight does not stop that request; the next request is refused. A Dashboard
+  member's app membership and role are re-read, not locked, when a write re-checks its
+  permission. The record's `write` ACL and the collection's app-user permissions are
+  re-checked under locks (see
+  [A write's own permission holds until the write commits](#a-writes-own-permission-holds-until-the-write-commits)).
 - **An unknown app id is still distinguishable.** A request to an app id that does not exist
   answers `404 Application not found.` before credentials are checked (pre-existing).

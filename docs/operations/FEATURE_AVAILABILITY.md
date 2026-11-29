@@ -235,16 +235,16 @@ for policies Core does not enforce itself. What 1.1.2 changed is in
   reference check reads the referencing collection's live records without an index, so
   deletes of a target slow down as that collection grows. See
   [UPGRADES.md](UPGRADES.md#relation-delete-rules-on_delete).
-- **A write's own permission is checked when the request is authorized, not at commit.**
-  Since 1.1.2 a record write re-checks its relation targets under row locks before it
-  commits: a concurrent change that stops an app user reading a target (the target's ACL
-  or its collection's app-user `read` permission) either waits for the write or makes it
-  fail exactly like a missing target, and a target with a stored delete rule cannot be
-  deleted under it. The writer's permission on the record itself (the collection's
-  app-user `create` or `update` permission, the record's `write` ACL) is not re-checked
-  at commit: a write authorized just before that permission is revoked can still commit
-  after the revocation returns, a result the serial order ("the write, then the
-  revocation") also produces.
+- **Authentication is checked once per request, not at commit.** Since 1.1.2 a record
+  write re-checks, under row locks before it commits, both its relation targets (a
+  concurrent change that stops an app user reading a target either waits for the write or
+  makes it fail exactly like a missing target, and a target with a stored delete rule
+  cannot be deleted under it) and the writer's own permission: the collection's app-user
+  `create`, `update` or `delete` permission and the record's `write` ACL. A revocation
+  of those either waits for the write or refuses it exactly as the next request would be
+  refused. What is not re-checked is the credential itself: a session or key revoked
+  while a request is in flight does not stop that request. A Dashboard member's app
+  membership and role permissions are read again at the re-check but not locked.
 - **Objects with keys `0` to `n-1`, and `{}`, are stored as lists.** Since 1.1.2, record
   `data` and `included` maps with numeric keys are returned as stored. The request body is
   decoded into arrays that cannot tell a JSON object from a JSON array, so in `data`, at
