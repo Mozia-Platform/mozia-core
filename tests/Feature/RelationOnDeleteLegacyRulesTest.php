@@ -393,10 +393,10 @@ test('deleting a referenced target is refused for every stored rule, mode and id
 
     expect($response->json())->toEqual([
         'success' => false,
-        'message' => RelationDeleteRestrictedException::forRecord('orders', 'customer', $rule)->getMessage(),
+        'message' => RelationDeleteRestrictedException::forRecord()->getMessage(),
         'code' => RelationDeleteRestrictedException::ERROR_CODE,
     ])
-        // Schema only: no referencing record id, content or count.
+        // Generic: no collection or field name, no referencing record id, content or count.
         ->and($response->json('message'))->not->toMatch('/\d/');
 
     // Nothing was deleted, nullified or cascaded.
@@ -488,7 +488,7 @@ test('in a self-referencing collection a record that only references itself can 
     $this->actingAs($owner, 'sanctum')
         ->deleteJson(odlRecordUrl($app, $people, $boss))
         ->assertStatus(409)
-        ->assertJsonPath('message', RelationDeleteRestrictedException::forRecord('people', 'manager', 'restrict')->getMessage());
+        ->assertJsonPath('message', RelationDeleteRestrictedException::forRecord()->getMessage());
 });
 
 test('without a stored rule targeting the collection a delete takes no lock and leaves references as before', function () {
@@ -529,7 +529,7 @@ test('deleting a collection whose live records are referenced through a stored r
         ->deleteJson("/api/apps/{$app->id}/collections/{$customers->id}")
         ->assertStatus(409)
         ->assertJsonPath('code', 'RELATION_DELETE_RESTRICTED')
-        ->assertJsonPath('message', RelationDeleteRestrictedException::forCollection('orders', 'customer', 'nullify')->getMessage()));
+        ->assertJsonPath('message', RelationDeleteRestrictedException::forCollection()->getMessage()));
 
     expect(Collection::query()->whereKey($customers->id)->exists())->toBeTrue()
         ->and(Record::query()->find($customer->id))->not->toBeNull();

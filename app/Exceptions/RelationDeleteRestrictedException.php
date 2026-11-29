@@ -11,8 +11,11 @@ use RuntimeException;
  * Every stored rule -- restrict, nullify or cascade -- is enforced as restrict: nullify
  * and cascade are never performed, so the only way not to violate one is to refuse.
  *
- * The message names the referencing collection, the relation field and the stored rule:
- * schema, not data. It never carries a referencing record's id, contents or a count.
+ * The message is the same for every refused delete: it names no collection, field or
+ * rule. App users may be refused here, and the referencing collection can be one they
+ * cannot see (collection names are not disclosed to them), so the details stay with the
+ * operator, who finds the rule in the collection schemas. It never carries a referencing
+ * record's id, contents or a count.
  */
 class RelationDeleteRestrictedException extends RuntimeException
 {
@@ -20,21 +23,21 @@ class RelationDeleteRestrictedException extends RuntimeException
 
     public const STATUS = 409;
 
-    public static function forRecord(string $referencingCollection, string $field, string $rule): self
+    public static function forRecord(): self
     {
         return new self(
-            "This record is still referenced by records in {$referencingCollection} through the relation field {$field}, "
-            ."whose delete rule ({$rule}) is enforced as restrict. Remove those references, or remove the rule from "
-            ."the {$referencingCollection} schema, then delete the record."
+            'This record is still referenced through a relation whose legacy delete rule is enforced as restrict. '
+            .'Remove those references, or remove the rule from the referencing collection\'s schema, then delete '
+            .'the record.'
         );
     }
 
-    public static function forCollection(string $referencingCollection, string $field, string $rule): self
+    public static function forCollection(): self
     {
         return new self(
-            "This collection's records are still referenced by records in {$referencingCollection} through the relation "
-            ."field {$field}, whose delete rule ({$rule}) is enforced as restrict. Remove those references, or remove "
-            ."the rule from the {$referencingCollection} schema, then delete the collection."
+            'This collection\'s records are still referenced through a relation whose legacy delete rule is enforced '
+            .'as restrict. Remove those references, or remove the rule from the referencing collection\'s schema, '
+            .'then delete the collection.'
         );
     }
 }

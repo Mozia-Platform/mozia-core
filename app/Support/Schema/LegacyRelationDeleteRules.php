@@ -152,7 +152,7 @@ class LegacyRelationDeleteRules
             }
 
             if ($this->referencesRecord($referencing, $rule['field'], (int) $record->getKey())) {
-                throw RelationDeleteRestrictedException::forRecord($rule['collection']->name, $rule['field'], $rule['rule']);
+                throw RelationDeleteRestrictedException::forRecord();
             }
         }
     }
@@ -195,7 +195,7 @@ class LegacyRelationDeleteRules
                 ->where('collection_id', $rule['collection']->id);
 
             if ($this->referencesAnyLiveRecordIn($referencing, $rule['field'], $collection)) {
-                throw RelationDeleteRestrictedException::forCollection($rule['collection']->name, $rule['field'], $rule['rule']);
+                throw RelationDeleteRestrictedException::forCollection();
             }
         }
     }

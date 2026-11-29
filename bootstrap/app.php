@@ -159,8 +159,8 @@ return Application::configure(basePath: dirname(__DIR__))
         });
 
         // A2 (1.1.2): a delete refused by a relation on_delete rule stored before 1.1.2, which
-        // is enforced as restrict. The message names the referencing collection and field
-        // (schema), never a referencing record. An expected refusal, not an error to report.
+        // is enforced as restrict. The message is generic: no collection, field or referencing
+        // record. An expected refusal, not an error to report.
         $exceptions->dontReport(RelationDeleteRestrictedException::class);
         $exceptions->render(function (RelationDeleteRestrictedException $e, Request $request) {
             if ($request->expectsJson() || $request->is('api/*')) {
