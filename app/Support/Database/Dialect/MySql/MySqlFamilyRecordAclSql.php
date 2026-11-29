@@ -101,6 +101,12 @@ class MySqlFamilyRecordAclSql implements RecordAclSql
         );
     }
 
+    /** JSON on MySQL and JSON text on MariaDB already: the clauses read either. */
+    public function aclColumn(string $column): string
+    {
+        return $column;
+    }
+
     /** The key is spliced into the SQL, so only the known id keys are accepted. */
     protected function idKey(string $key): string
     {

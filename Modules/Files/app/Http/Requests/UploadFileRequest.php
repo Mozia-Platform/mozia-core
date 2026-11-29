@@ -2,6 +2,7 @@
 
 namespace Modules\Files\app\Http\Requests;
 
+use App\Rules\NoNulCharacter;
 use App\Support\PrincipalDTO;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -51,7 +52,10 @@ class UploadFileRequest extends FormRequest
 
         return [
             'file' => ['required', 'file', 'max:51200'], // 50MB max
-            'acl' => ['nullable', 'array:read,write'],
+            // O24 (PGC-10): a NUL (U+0000) in any key or string of the ACL is a 422. The
+            // id lists may arrive as objects, whose keys are stored as sent, and a NUL key
+            // stored in files.acl would make PostgreSQL's jsonb refuse the whole ACL.
+            'acl' => ['nullable', 'array:read,write', new NoNulCharacter],
             'acl.read' => ['sometimes', 'array:public,users,app_users'],
             'acl.read.public' => ['sometimes', 'boolean'],
             'acl.read.users' => ['sometimes', 'array'],
