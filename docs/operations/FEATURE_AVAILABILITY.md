@@ -116,10 +116,13 @@ Who can read what (since 1.1.2):
   endpoint, status, duration, client address and redacted headers to anyone with
   `devtools.read`. The stored request and response bodies are other callers' traffic, which
   no record ACL or field privacy filtered for the reader, so they are returned only to a
-  reader who can read all of the app's data anyway: one who may manage the app's keys
-  (`keys.manage`, so the owner and the admin role), since such a member can create a master
-  key. For anyone else they are `null` and `bodies_withheld` is `true`. `limit` is clamped
-  to 1–200 (default 100); up to 1.1.1 a negative `limit` returned every stored request.
+  reader who may manage the app's keys (`keys.manage`: the owner, the admin role, a super
+  admin, and any custom role granted it). For anyone else they are `null` and
+  `bodies_withheld` is `true`. `limit` is clamped to 1–200 (default 100); up to 1.1.1 a
+  negative `limit` returned every stored request. Since 1.1.2 a custom role with
+  `keys.manage` cannot create a master key, so for such a role the bodies can show records
+  it could not otherwise read: grant `devtools.read` and `keys.manage` together only to
+  roles trusted with all of the app's data.
 - **The event log page** lists the app's analytics events, so it also needs
   `analytics.read`.
 
@@ -227,14 +230,35 @@ for policies Core does not enforce itself. What 1.1.2 changed is in
   or `admin` key (unless scoped without `records.update` and `records.delete`) may update
   or delete any record of its app whatever its ACL, including records it gets `404` for,
   and rewrite its ACL. The read rule stops passive and bulk reads by such a key, not
-  access to the data. (Since 1.1.2 the write response no longer returns a record the
-  caller cannot `GET`; it answers with a receipt instead.)
+  access to the data. Since 1.1.2 the write itself is not a read: see
+  [Write responses](#write-responses).
+- **Managing keys.** Since 1.1.2 an API key never issues more than it holds: only the
+  master key creates, rotates or revokes a master key; any other key it creates, rotates
+  or revokes must have a subset of its capabilities; and a key with an expiry, the master
+  key included, creates or rotates only keys that expire no later than it does. Dashboard
+  members with `keys.manage` manage every other key type, but a master key only as the
+  app's owner, a member of the system Admin role or a super admin. No route changes an
+  existing key's type, scopes or expiry. Details:
+  [APP_KEYS.md](../APP_KEYS.md#managing-keys-with-a-key).
 - **Keys do not read `read.public: true` over REST, but receive it over realtime.** REST,
   listing, search and `?include=` hide an explicitly public record from public and
   non-master keys. Their realtime subscriptions, however, are delivered records with
   `read.public: true`.
 - **`webhook_key` does nothing.** It is a key type with no capabilities; there is no
   outbound webhook feature.
+
+### Write responses
+
+A create or update (`POST`, `PUT`, `PATCH`) returns the record only to a caller that may
+`GET` it afterwards. Since 1.1.2 any other caller (an app user granted write but not read,
+a write-only inbox collection, a key scoped without `records.read`, a non-master key
+writing a record with a `read` grant, a Dashboard member who may update but not view)
+gets a receipt with exactly `id`, `app_id`, `collection_id`, `readable: false`,
+`created_at` and `updated_at`, and no `data`, `included`, `acl`, `created_by` or
+`is_owner`. The write itself is unchanged. Clients must check `readable === false` before
+reading fields from a write result, and keep what they sent or `GET` the record with a
+principal that may read it. The Android SDK 1.0.0 does not handle a receipt: see
+[Client SDK compatibility](RELEASE_NOTES_1.1.2.md#client-sdk-compatibility).
 
 ### Data model and integrity
 
@@ -291,10 +315,12 @@ for policies Core does not enforce itself. What 1.1.2 changed is in
   any depth, an object whose keys are exactly `"0"`, `"1"`, … `"n-1"` in that order (for
   example `{"0": "a", "1": "b"}`) is stored and returned as the list `["a", "b"]`, and an
   empty object `{}` as `[]`. Every other object keeps its keys (`{"10": "a"}`,
-  `{"1": "a"}`, `{"00": "a"}`, `{"0": "a", "x": "b"}`). PostgreSQL and MySQL do not keep
-  object key order, so on them the keys `0` to `n-1` sent in another order
-  (`{"1": "b", "0": "a"}`) are read back as the list too; MariaDB returns the object as
-  sent. No value is dropped, and REST, realtime and version history return the same shape.
+  `{"1": "a"}`, `{"00": "a"}`, `{"0": "a", "x": "b"}`). PostgreSQL does not keep object
+  key order, so the keys `0` to `n-1` sent in another order (`{"1": "b", "0": "a"}`) are
+  read back as the list too. No value is dropped, and REST, realtime and version history
+  return the same shape. A record whose every field is hidden from the caller has
+  `data: []`. Some 1.0.0 client SDKs fail on list-shaped `data`: see
+  [Client SDK compatibility](RELEASE_NOTES_1.1.2.md#client-sdk-compatibility).
   Consequences:
   - a `data` that is itself such a map is a list until an update adds a named key, which
     makes it an object (`{"0": "a", "1": "b", "title": "x"}`);
@@ -302,9 +328,9 @@ for policies Core does not enforce itself. What 1.1.2 changed is in
     `n-1` as a list;
   - `{"data": {}}` is refused (`422`, `data` is required);
   - an update replaces each top-level key it names, whole, and writes every other key back
-    as it was read: an object that is read as a list (keys `0` to `n-1` out of order on
-    PostgreSQL and MySQL, or `{}` written to the database outside the API) is stored as
-    that list after the record's next update;
+    as it was read: an object that is read as a list (keys `0` to `n-1` out of order, or
+    `{}` written to the database outside the API) is stored as that list after the
+    record's next update;
   - an integer beyond 64 bits is decoded as a float before it is stored.
 
   Use keys that are not the sequence `0` to `n-1` (for example `"k0"`), or a list.
@@ -350,8 +376,8 @@ What remains:
 - **Timing is not addressed.** Records that carry `field_access.hidden_fields` cost more to
   match, so a search's duration can depend on how many such records the searched
   collections hold, including records the caller cannot read.
-- **Certified on PostgreSQL only.** On other engines the hidden-field match is evaluated in
-  PHP, linear in the readable records that hide something from the caller.
+- **PostgreSQL 16 only**, like the rest of Core 1.1.2. MySQL and MariaDB are not
+  supported in 1.1.2.
 - **Substring only.** No ranking, stemming or full-text index.
 
 ### Identifiers and names
@@ -367,6 +393,10 @@ What remains:
   answer.
 - The Dashboard's `POST /forgot-password` tells whether an operator account exists for an
   email address. Since 1.1.2 it is limited to 6 requests a minute per client address.
+- Response times are not equalised beyond login (since 1.1.2 an unknown address costs a
+  password hash like a known one): `resend-verification` mails a link during the request
+  for an unverified account, and an app user's forgot-password stores a token for a known
+  address.
 
 ### Field privacy
 
