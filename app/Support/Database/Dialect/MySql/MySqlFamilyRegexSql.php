@@ -29,9 +29,17 @@ class MySqlFamilyRegexSql implements RegexSql
     /** ER_REGEXP_ERROR: MariaDB's code for every PCRE2 failure, error or warning. */
     protected const MARIADB_REGEX_ERROR = 1139;
 
+    /**
+     * C1 (contract 4.12, form T): the subject is JSON_UNQUOTE text, utf8mb4_bin and COERCIBLE,
+     * which the server refuses to put beside the pattern parameter in the connection
+     * collation (1267). It is converted to character text with an explicit utf8mb4_bin here,
+     * where it is consumed: never binary (ICU refuses binary subjects, 3995; PCRE2 would match
+     * bytes, not code points), and never compared, so utf8mb4_bin's PAD SPACE plays no part.
+     * The explicit collation also keeps PCRE2 from switching on CASELESS, as a `_ci` one would.
+     */
     public function matches(string $expr): string
     {
-        return "{$expr} REGEXP ?";
+        return "CONVERT({$expr} USING utf8mb4) COLLATE utf8mb4_bin REGEXP ?";
     }
 
     public function render(PortableRegex $regex): string

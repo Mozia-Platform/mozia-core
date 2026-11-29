@@ -157,7 +157,7 @@ test('MySQL-family JSON expressions are unchanged apart from the P2 path quoting
 
     expect($equals->sql)->toBe('(X IS NOT NULL AND X = ? AND CHAR_LENGTH(X) = CHAR_LENGTH(?))')
         ->and($equals->bindings)->toBe(['v', 'v'])
-        ->and((new MySqlFamilyRegexSql)->matches('E'))->toBe('E REGEXP ?');
+        ->and((new MySqlFamilyRegexSql)->matches('E'))->toBe('CONVERT(E USING utf8mb4) COLLATE utf8mb4_bin REGEXP ?'); // C1, form T
 });
 
 test('RecordQueryBuilder asks the dialect of the records connection', function (string $driver, string $string, string $missing) {

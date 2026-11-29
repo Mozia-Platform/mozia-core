@@ -39,7 +39,8 @@ describe('DB-5 portable regex and limits', function () {
         expect((new PostgresRegexSql)->render($regex))->toBe('^a.(?:b|c)[0-9\-]{2,}x*$')
             ->and((new PostgresRegexSql)->matches('E'))->toBe('E ~ ?')
             ->and((new MySqlFamilyRegexSql)->render($regex))->toBe('(?-imsx)^a(?s:.)(?:b|c)[0-9\-]{2,}x*\z')
-            ->and((new MySqlFamilyRegexSql)->matches('E'))->toBe('E REGEXP ?')
+            // C1 (4.12): the subject in form T.
+            ->and((new MySqlFamilyRegexSql)->matches('E'))->toBe('CONVERT(E USING utf8mb4) COLLATE utf8mb4_bin REGEXP ?')
             ->and($regex->toPcre())->toBe('/^a(?s:.)(?:b|c)[0-9\-]{2,}x*\z/u');
     });
 
