@@ -28,9 +28,12 @@ it('PRB-16 every top-level key is enumerated in full and round-trips through a q
     $db = ProbeTargets::connect($engine);
     ProbeTargets::table($db, $engine, 'probe_prb16', 'id INT PRIMARY KEY, data JSON');
 
+    // JSON_KEYS over a JSON column, as Core calls it (a bound string is not JSON to MySQL: 3146, run 173).
     $nonObjects = [];
+    $id = 100;
     foreach (['[1, 2]' => 'array', '5' => 'number', '"s"' => 'string', 'null' => 'null', 'true' => 'boolean', '{}' => 'empty_object'] as $doc => $label) {
-        $nonObjects[$label] = ProbeReport::attempt(fn () => $db->scalar('SELECT JSON_KEYS(?)', [$doc]));
+        $db->insert('INSERT INTO probe_prb16 (id, data) VALUES (?, ?)', [++$id, $doc]);
+        $nonObjects[$label] = ProbeReport::attempt(fn () => $db->scalar('SELECT JSON_KEYS(data) FROM probe_prb16 WHERE id = ?', [$id]));
     }
 
     $long = str_repeat('k', 300);
@@ -91,7 +94,8 @@ it('PRB-16 every top-level key is enumerated in full and round-trips through a q
         expect(preg_match($escape, $storedText))->toBe(1, 'MariaDB keeps the escaped keys verbatim');
     }
 
-    expect(array_map(fn ($r) => $r['ok'] ?? $r, $nonObjects))->toBe([
+    // array_key_exists, not ??: a stored null result is the value under test (run 173).
+    expect(array_map(fn ($r) => array_key_exists('ok', $r) ? $r['ok'] : $r, $nonObjects))->toBe([
         'array' => null, 'number' => null, 'string' => null, 'null' => null, 'boolean' => null, 'empty_object' => '[]',
     ])->and($got)->toBe($expected);
 })->with(ProbeTargets::MYSQL_FAMILY)->group('PRB-16');

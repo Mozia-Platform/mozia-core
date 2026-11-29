@@ -41,9 +41,10 @@ it('PRB-11 the binary NO PAD collation behaves as the dialect assumes', function
     $observed = [
         'collation_exists' => $one('SELECT COUNT(*) FROM information_schema.COLLATIONS WHERE COLLATION_NAME = ?', [$bin]),
         'show_collation' => ProbeReport::attempt(fn () => array_map(fn ($r) => (array) $r, $db->select("SHOW COLLATION LIKE '{$bin}'"))),
-        'column_trailing_space_equal' => $one("SELECT COUNT(*) FROM probe_prb11 WHERE s = 'a '"),
-        'column_a_equal' => $one("SELECT COUNT(*) FROM probe_prb11 WHERE s = 'a'"),
-        'column_case_equal' => $one("SELECT COUNT(*) FROM probe_prb11 WHERE s = 'A'"),
+        // The fixture holds 'a' (1), 'A' (4) and 'a ' (5): each equality must find only its own row.
+        'column_trailing_space_equal' => ProbeReport::attempt(fn () => array_map('intval', array_column($db->select("SELECT id FROM probe_prb11 WHERE s = 'a ' ORDER BY id"), 'id'))),
+        'column_a_equal' => ProbeReport::attempt(fn () => array_map('intval', array_column($db->select("SELECT id FROM probe_prb11 WHERE s = 'a' ORDER BY id"), 'id'))),
+        'column_case_equal' => ProbeReport::attempt(fn () => array_map('intval', array_column($db->select("SELECT id FROM probe_prb11 WHERE s = 'A' ORDER BY id"), 'id'))),
         'column_shorter_sorts_first' => $one("SELECT CASE WHEN CAST('a' AS CHAR) COLLATE {$bin} < CAST('a ' AS CHAR) COLLATE {$bin} THEN 1 ELSE 0 END"),
         'json_unquote_collation' => $one("SELECT COLLATION({$e}) FROM probe_prb11 WHERE id = 1"),
         'json_column_collation' => $one('SELECT COLLATION(doc) FROM probe_prb11 WHERE id = 1'),
@@ -66,9 +67,9 @@ it('PRB-11 the binary NO PAD collation behaves as the dialect assumes', function
     sort($byteOrder, SORT_STRING);
 
     expect((int) ($observed['collation_exists']['ok'] ?? 0))->toBe(1)
-        ->and((int) $observed['column_trailing_space_equal']['ok'])->toBe(0)
-        ->and((int) $observed['column_a_equal']['ok'])->toBe(1)
-        ->and((int) $observed['column_case_equal']['ok'])->toBe(0)
+        ->and($observed['column_trailing_space_equal'])->toBe(['ok' => [5]])
+        ->and($observed['column_a_equal'])->toBe(['ok' => [1]])
+        ->and($observed['column_case_equal'])->toBe(['ok' => [4]])
         ->and((int) $observed['column_shorter_sorts_first']['ok'])->toBe(1)
         ->and($observed['case_key_collation'])->toBe(['ok' => $bin])
         ->and($observed['case_key_order'])->toBe(['ok' => $byteOrder])
@@ -201,18 +202,20 @@ it('PRB-11 DB-4b stringEquals is byte-exact whatever the connection collation (F
 
     $e = ProbeSql::stringValue('s');
 
+    // Every read is attempted: the plain `=` and COLLATION() rows are evidence, and an engine
+    // may refuse them (run 173: 1267 on both families); only stringEquals is asserted.
     $read = function ($db) use ($e): array {
-        $count = function (string $value) use ($db, $e): int {
+        $count = function (string $value) use ($db, $e): array {
             $equals = ProbeSql::stringEquals($e, $value);
 
-            return (int) $db->scalar("SELECT COUNT(*) FROM probe_prb11c WHERE {$equals->sql}", $equals->bindings);
+            return ProbeReport::attempt(fn () => (int) $db->scalar("SELECT COUNT(*) FROM probe_prb11c WHERE {$equals->sql}", $equals->bindings));
         };
 
         return [
-            'collation_connection' => $db->scalar('SELECT @@SESSION.collation_connection'),
-            'json_unquote_collation' => $db->scalar("SELECT COLLATION({$e}) FROM probe_prb11c WHERE id = 1"),
-            'plain_equals_upper_a' => (int) $db->scalar("SELECT COUNT(*) FROM probe_prb11c WHERE {$e} = ?", ['A']),
-            'plain_equals_a_space' => (int) $db->scalar("SELECT COUNT(*) FROM probe_prb11c WHERE {$e} = ?", ['a ']),
+            'collation_connection' => ProbeReport::attempt(fn () => $db->scalar('SELECT @@SESSION.collation_connection')),
+            'json_unquote_collation' => ProbeReport::attempt(fn () => $db->scalar("SELECT COLLATION({$e}) FROM probe_prb11c WHERE id = 1")),
+            'plain_equals_upper_a' => ProbeReport::attempt(fn () => (int) $db->scalar("SELECT COUNT(*) FROM probe_prb11c WHERE {$e} = ?", ['A'])),
+            'plain_equals_a_space' => ProbeReport::attempt(fn () => (int) $db->scalar("SELECT COUNT(*) FROM probe_prb11c WHERE {$e} = ?", ['a '])),
             'string_equals_a' => $count('a'),
             'string_equals_upper_a' => $count('A'),
             'string_equals_a_space' => $count('a '),
@@ -225,6 +228,6 @@ it('PRB-11 DB-4b stringEquals is byte-exact whatever the connection collation (F
 
     foreach ($observed as $connection => $row) {
         expect([$row['string_equals_a'], $row['string_equals_upper_a'], $row['string_equals_a_space']])
-            ->toBe([1, 0, 0], "{$connection}: stringEquals must be byte-exact");
+            ->toBe([['ok' => 1], ['ok' => 0], ['ok' => 0]], "{$connection}: stringEquals must run and be byte-exact");
     }
 })->with(ProbeTargets::MYSQL_FAMILY)->group('PRB-11');
