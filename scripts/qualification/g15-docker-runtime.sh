@@ -253,7 +253,9 @@ rootsql "create database mozq_restore character set utf8mb4 collate utf8mb4_0900
 # App\Support\Backup\Tools\MySqlFamilyDumpTool::RESTORE_INIT_COMMAND (built from
 # RESTORE_SQL_MODE); SqlDialectBackupToolsTest checks this line against it. These are the
 # settings the dump inspection lexed the dump under, never NO_BACKSLASH_ESCAPES (QA2-DB12-12).
-app cat "$B/database.dump" | sidecar mysql --defaults-extra-file=/etc/mozia-client.cnf --default-character-set=utf8mb4 \
+# --binary-mode --system-command=OFF (MySqlDumpTool::RESTORE_SAFETY): the client runs no
+# client command from the dump, no \u and no \! (QA2-DB12-14).
+app cat "$B/database.dump" | sidecar mysql --defaults-extra-file=/etc/mozia-client.cnf --binary-mode --system-command=OFF --default-character-set=utf8mb4 \
     "--init-command=SET NAMES utf8mb4, SESSION sql_mode='ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'" \
     mozq_restore 2>> "$W/commands.log"
 expect "sidecar restore of database.dump" "$?" "0"
