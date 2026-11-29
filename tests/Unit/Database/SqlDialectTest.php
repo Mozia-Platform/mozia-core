@@ -99,6 +99,7 @@ test('capabilities state the D5 and D7 differences and the security paths still 
         'sql_record_acl' => true,
         'sql_search' => true,
         'sql_relation_references' => true,
+        'temporal_type' => 'timestamp',
     ])
         ->and($postgres->securityPathsInSql())->toBeTrue();
 
@@ -112,9 +113,11 @@ test('capabilities state the D5 and D7 differences and the security paths still 
         'sql_record_acl' => false,
         'sql_search' => false,
         'sql_relation_references' => false,
+        'temporal_type' => 'datetime',
     ])
         ->and($mysql->securityPathsInSql())->toBeFalse()
-        ->and(array_filter($unsupported->toArray()))->toBe([]);
+        ->and(array_filter($unsupported->toArray(), fn (bool|string $value): bool => $value === true))->toBe([])
+        ->and($unsupported->temporalType)->toBe('timestamp');
 });
 
 test('PostgreSQL JSON expressions are unchanged', function () {

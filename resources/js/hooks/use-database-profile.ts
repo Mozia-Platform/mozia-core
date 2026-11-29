@@ -15,6 +15,7 @@ export type DatabaseProfile = {
         sql_record_acl: boolean;
         sql_search: boolean;
         sql_relation_references: boolean;
+        temporal_type: 'timestamp' | 'datetime';
     };
 };
 
