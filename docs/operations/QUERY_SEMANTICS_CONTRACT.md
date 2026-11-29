@@ -4,9 +4,9 @@
 **Status:** sections 1, 2 and the string clauses of section 5 are implemented and pinned
 by regression tests. Everything else remains a proposal that no production code
 implements.
-**Evidence base:** last verified on four engines (PostgreSQL 16.15, MySQL 8.4.13, MariaDB
-10.11.19 and MariaDB 11.4.13) on 2026-11-06. Core 1.1.2 is qualified on PostgreSQL 16 only;
-MySQL and MariaDB qualification is planned for 1.2.0.
+**Evidence base:** PostgreSQL 16.15, MySQL 8.4.13, MariaDB 10.11.19 and MariaDB 11.4.13.
+Since Core 1.2.0 all four are supported, and the regression tests named below run in the
+backend suite on every engine.
 
 ---
 
@@ -25,11 +25,11 @@ Three kinds of statement appear, and they are not interchangeable:
 | **OPEN** | A product decision nobody has made. Listed so it is not invented by whoever implements first. |
 | *(evidence)* | What the engines actually do today, from DB-COMPAT-01. |
 
-Implemented does not mean certified, and it does not make an engine supported.
-**PostgreSQL 16 remains the only supported engine** (the Core 1.0 target; supported is not
-certified). The clauses marked IMPLEMENTED are
-exercised on MySQL 8.4 and MariaDB 10.11 and 11.4 so that a divergence is caught rather
-than discovered later; that is regression coverage, not production certification. The
+Implemented does not mean certified. Since Core 1.2.0, PostgreSQL 16, MySQL 8.4 and MariaDB
+10.11 and 11.4 are supported engines, and the clauses marked IMPLEMENTED are exercised on
+all of them, so that a divergence is caught rather than discovered later. Where engines
+still differ, the 1.2.0 release notes list it
+([What differs between engines](RELEASE_NOTES_1.2.0.md#what-differs-between-engines)). The
 clauses still marked MUST without that label came from raw SQL probes rather than from
 `RecordQueryBuilder`, and nothing about them has changed.
 
@@ -59,8 +59,7 @@ stored string `"null"`**.
 *Resolution.* `$exists` now uses the typed form — `jsonb_exists()` / `JSON_CONTAINS_PATH`
 — so the three states are distinguished through the record API on every engine.
 `tests/Feature/FieldExistenceTest.php` and `tests/Feature/JsonNullSemanticsTest.php` pin
-it; both last ran on all four engines on 2026-11-06, and the Core 1.1.2 qualification runs
-them on PostgreSQL 16 only.
+it; both run in the backend suite on all four engines.
 
 The null operand has a rule worth stating plainly, because it differs from every other
 operand: `{"v": {"$eq": null}}` and `{"v": {"$ne": null}}` are disjoint and **neither**
@@ -180,8 +179,7 @@ both MariaDB versions, and did not on PostgreSQL. PAD SPACE semantics were live.
 family only, additionally requires equal character length. Two strings equal under a PAD
 SPACE collation differ only by trailing blanks, so the length requirement removes exactly
 that difference and nothing else. PostgreSQL needs no guard and does not get one.
-`tests/Feature/StringEqualityTest.php` pins it; it last ran on all four engines on
-2026-11-06.
+`tests/Feature/StringEqualityTest.php` pins it on all four engines.
 
 **C5.3 is NOT implemented.** Collation defaults still differ even between MariaDB LTS
 releases — 10.11 `utf8mb4_general_ci`, 11.4 `utf8mb4_uca1400_ai_ci` — so a deployment that

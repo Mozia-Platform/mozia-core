@@ -54,8 +54,8 @@ Pusher-protocol server such as Laravel Reverb) and search (substring match, not 
 
 **Not included:** push delivery (`501 PUSH_UNAVAILABLE`), Cloud Code (`503
 CLOUD_CODE_DISABLED`), outbound webhooks, payments and billing, team membership on an app,
-app-user roles or groups, disabling or deleting app users, and MySQL, MariaDB or SQLite in
-production (MySQL and MariaDB support is planned for 1.2.0). App-user signup is always open. **Mozia Cloud**, a hosted service, is coming soon and is
+app-user roles or groups, disabling or deleting app users, and SQLite in production.
+App-user signup is always open. **Mozia Cloud**, a hosted service, is coming soon and is
 not available. Details: [Supported features](https://mozia.zossia.com/docs/guide/features).
 
 ## Quick Start
@@ -141,7 +141,7 @@ contract ([`GETTING_STARTED.md`](docs/GETTING_STARTED.md)) and the operator runb
 
 | Component | Supported |
 | --- | --- |
-| Database | **PostgreSQL 16**, the only supported engine ([Compatibility](https://mozia.zossia.com/docs/guide/compatibility)) |
+| Database | **PostgreSQL 16**, **MySQL 8.4**, **MariaDB 10.11** and **11.4** (since 1.2.0). MySQL and MariaDB are for fresh installations only, with no migration from PostgreSQL. See [DATABASE_ENGINES.md](docs/operations/DATABASE_ENGINES.md) and the [differences between engines](docs/operations/RELEASE_NOTES_1.2.0.md#what-differs-between-engines) |
 | PHP | 8.2 or newer; tested on 8.2 and 8.4. The Docker image ships 8.3 |
 | Framework | Laravel 12 (locked at 12.71.0) |
 | Build | Node.js and npm for the Dashboard assets (CI uses Node.js 22); the Docker build brings its own |
