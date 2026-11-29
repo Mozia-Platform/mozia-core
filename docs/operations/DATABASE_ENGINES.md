@@ -68,7 +68,7 @@ Dashboard users see the engine name and capabilities; no public API reports them
 | Timestamp columns | `timestamp` | `DATETIME`, in UTC |
 | Ordering strings longer than 1024 bytes | whole string | strings equal over their first 1024 bytes are ordered by id |
 | Object key order in stored `data` | sorted | MySQL sorts; MariaDB keeps insertion order. Do not depend on key order |
-| Search beyond case pairs (fullwidth letters, zero-width characters, `ß`/`ss`) | kept distinct | can match or be ignored ([release notes](RELEASE_NOTES_1.2.0.md#search-matches-field-names-and-string-values-pgc-1)) |
+| Search beyond case pairs (fullwidth letters, zero-width characters, `ß`/`ss`) | kept distinct | can match or be ignored ([release notes](RELEASE_NOTES_1.2.0.md#search-matches-field-names-and-string-values-d1-pgc-1)) |
 | Backup client | `pg_dump`, in the image | MariaDB: `mariadb-dump`, in the image; MySQL 8.4: Oracle's client, on the host or in a sidecar ([BACKUP_RESTORE.md](BACKUP_RESTORE.md#mysql-and-mariadb-core-120-not-qualified)) |
 | `mozia:backup --online` | yes | no; maintenance mode only |
 | Restore | one transaction | not atomic: recreate the database after a failed restore |
