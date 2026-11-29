@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Stage 2 focused development suites (strategy section 3.2; started in DB-16a, owned by DB-17).
+
+    The CircleCI db-dev-* workflows run one or more of these suites against one engine, or
+    all four, instead of the whole backend suite. They are file lists, the pattern
+    phpunit.dbcompat2.xml uses, so no test file needs a group tag. Feature files keep their
+    RefreshDatabase binding because Pest binds it by directory (tests/Pest.php).
+
+    Owners append their new files (tests/Feature/Database/*) to the matching suite in the
+    same commit that adds them; a path that does not exist yet must not be listed.
+
+    Focused jobs do not build the Dashboard: they write an empty public/build/manifest.json.
+    A file listed here must not render an Inertia page; one that does fails loudly with a
+    missing Vite entry and is moved out.
+-->
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="vendor/autoload.php"
+         colors="true"
+         stopOnError="false"
+         stopOnFailure="false"
+>
+    <testsuites>
+        <testsuite name="DbQuery">
+            <file>tests/Feature/NumericFilteringTest.php</file>
+            <file>tests/Feature/NumericOrderingTest.php</file>
+            <file>tests/Feature/TypeSensitiveEqualityTest.php</file>
+            <file>tests/Feature/StringEqualityTest.php</file>
+            <file>tests/Feature/FieldExistenceTest.php</file>
+            <file>tests/Feature/TypedOperatorsTest.php</file>
+            <file>tests/Feature/JsonNullSemanticsTest.php</file>
+            <file>tests/Feature/NullMembershipTest.php</file>
+            <file>tests/Feature/StringRangeTest.php</file>
+            <file>tests/Feature/RecordCursorPaginationTest.php</file>
+            <file>tests/Feature/QueryContractHardeningTest.php</file>
+            <file>tests/Feature/RecordQueryEngineTest.php</file>
+            <file>tests/Feature/RegexResourceSafetyTest.php</file>
+            <file>tests/Feature/RecordNumericKeySerializationTest.php</file>
+        </testsuite>
+        <testsuite name="DbSecurity">
+            <file>tests/Feature/QuerySecurityParityTest.php</file>
+            <file>tests/Feature/RecordAclQuerySecurityTest.php</file>
+            <file>tests/Feature/RecordAuthorizationRevocationTest.php</file>
+            <file>tests/Feature/Security/A1SearchAuthorizationTest.php</file>
+            <file>tests/Feature/Security/F4FailClosedAclTest.php</file>
+            <file>tests/Feature/Security/Data01FieldConfidentialityTest.php</file>
+            <file>tests/Feature/Security/N4PublicKeyFieldPrivacyTest.php</file>
+            <file>tests/Feature/Modules/EnhancedAclTest.php</file>
+        </testsuite>
+        <testsuite name="DbIntegrity">
+            <file>tests/Feature/RecordsReferentialIntegrityTest.php</file>
+            <file>tests/Feature/RelationOnDeleteLegacyRulesTest.php</file>
+            <file>tests/Feature/Security/A6RelationWriteRaceTest.php</file>
+            <file>tests/Feature/Security/WriterAuthorizationRaceTest.php</file>
+            <file>tests/Feature/Security/F6RelationTargetReadabilityTest.php</file>
+            <file>tests/Feature/RecordDataShapeBoundsTest.php</file>
+            <file>tests/Feature/Auth/RecoveryCodeRaceTest.php</file>
+            <file>tests/Feature/Auth/TwoFactorChallengeRecoveryCodeTest.php</file>
+            <file>tests/Feature/Api/CliRecoveryCodeConcurrencyTest.php</file>
+            <file>tests/Feature/Settings/TwoFactorConfirmationRaceTest.php</file>
+            <file>tests/Feature/Settings/TwoFactorConfirmationRevokesCliTokensTest.php</file>
+            <file>tests/Feature/RetentionPruningTest.php</file>
+        </testsuite>
+        <testsuite name="DbOps">
+            <file>tests/Feature/DeploymentCheckSafetyTest.php</file>
+            <file>tests/Feature/CollectionPartitionTest.php</file>
+            <file>tests/Feature/AdvancedArchitectureTest.php</file>
+            <file>tests/Feature/Operations/LegacyAclAuditSqlTest.php</file>
+            <file>tests/Feature/BackupRestoreTest.php</file>
+        </testsuite>
+    </testsuites>
+    <source>
+        <include>
+            <directory>app</directory>
+        </include>
+    </source>
+    <php>
+        <env name="APP_ENV" value="testing"/>
+        <env name="APP_MAINTENANCE_DRIVER" value="file"/>
+        <env name="BCRYPT_ROUNDS" value="4"/>
+        <env name="BROADCAST_CONNECTION" value="null"/>
+        <env name="CACHE_STORE" value="array"/>
+        <env name="DB_DATABASE" value="testing"/>
+        <env name="MAIL_MAILER" value="array"/>
+        <env name="QUEUE_CONNECTION" value="sync"/>
+        <env name="SESSION_DRIVER" value="array"/>
+        <env name="PULSE_ENABLED" value="false"/>
+        <env name="TELESCOPE_ENABLED" value="false"/>
+        <env name="NIGHTWATCH_ENABLED" value="false"/>
+    </php>
+</phpunit>
