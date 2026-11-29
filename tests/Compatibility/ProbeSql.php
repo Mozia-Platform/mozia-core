@@ -12,8 +12,9 @@ use Illuminate\Database\Query\Builder;
  * A probe must test the SQL Core actually sends, not a paraphrase of it. These methods are
  * copies of every SQL-building method of the mirrored dialect classes at
  * integration/stage2-01 `a08f9dd` (after the probe run 173 C1 fixes, contract 4.12 forms
- * B/T/J), one per source method, with only `$this`/`self` calls redirected to this class.
- * Each docblock names its source.
+ * B/T/J), one per source method, with only `$this`/`self` calls redirected to this class;
+ * MySqlFamilySearchSql::visibleTermMatch() is re-copied from `eb66f4f` (probe run 175, the
+ * MariaDB escape guard), so SOURCE is `eb66f4f`. Each docblock names its source.
  *
  * Drift guard (ruling R-C1-ci-1): output equivalence, no pinned hashes. Where the real
  * classes are in the tree, Prb00MirrorTest builds the same calls with the real class and
@@ -25,7 +26,7 @@ use Illuminate\Database\Query\Builder;
  */
 final class ProbeSql
 {
-    public const SOURCE = '80678c3';
+    public const SOURCE = 'eb66f4f';
 
     private const JSON = 'App\Support\Database\Dialect\MySql\MySqlFamilyJsonSql';
 
@@ -89,6 +90,7 @@ final class ProbeSql
         self::SEARCH.'::nameable' => ['search.appUser'],
         self::SEARCH.'::nameableInteger' => ['search.appUser'],
         self::SEARCH.'::collation' => ['search.open.mysql', 'search.open.mariadb'],
+        self::SEARCH.'::engine' => ['search.open.mysql', 'search.open.mariadb', 'search.appUser', 'search.dashboardRole', 'search.publicKey'],
         self::PG_SEARCH.'::likePattern' => ['search.open.mysql', 'search.open.mariadb'],
         self::REFS.'::referencesId' => ['refs.referencesId'],
         self::REFS.'::referencesLiveRecordIn' => ['refs.referencesLiveRecordIn'],
@@ -342,8 +344,8 @@ final class ProbeSql
     }
 
     /**
-     * MySqlFamilySearchSql::visibleTermMatch(). $engine is 'mysql' or 'mariadb' (the
-     * constructor's engine closure, read by collation()).
+     * MySqlFamilySearchSql::visibleTermMatch() (eb66f4f). $engine is 'mysql' or 'mariadb' (the
+     * constructor's engine closure, read by engine() and collation()).
      */
     public static function visibleTermMatch(string $data, string $acl, string $term, ?HiddenFieldSubject $subject, string $engine): SqlFragment
     {
@@ -359,8 +361,14 @@ final class ProbeSql
         $poisoned = self::poisoned($typed, $untyped);
         $redacted = self::fieldsMatch($data, self::merge([$typed, $untyped]), $engine);
 
+        // Probe run 175 (A): on MariaDB a row whose data holds any backslash fails closed
+        // for a subject with hidden fields.
+        $escaped = $engine === 'mariadb'
+            ? "LOCATE(X'5C', CAST({$data} AS BINARY)) = 0 AND "
+            : '';
+
         return new SqlFragment(
-            '(CASE WHEN '.self::carriesHiddenFields($acl)->sql." THEN (NOT {$poisoned} AND {$redacted}) ELSE {$open} END)",
+            '(CASE WHEN '.self::carriesHiddenFields($acl)->sql." THEN ({$escaped}NOT {$poisoned} AND {$redacted}) ELSE {$open} END)",
             [$pattern, $pattern, $pattern, $pattern],
         );
     }

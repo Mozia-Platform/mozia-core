@@ -1,5 +1,6 @@
 <?php
 
+use App\Casts\RecordData;
 use App\Support\Database\Dialect\HiddenFieldSubject;
 use Tests\Compatibility\ProbeReport;
 use Tests\Compatibility\ProbeSql;
@@ -15,11 +16,10 @@ use Tests\TestCase;
  * any depth under a top-level key, contains the term case-insensitively and
  * accent-sensitively under utf8mb4_0900_as_ci (MySQL) / utf8mb4_uca1400_as_ci (MariaDB).
  *
- * Storage is written exactly as Core writes it: json_encode with default flags, so every
- * non-ASCII character is a \uXXXX escape, which MariaDB keeps verbatim. The probe checks
- * those bytes in the text it inserts and, on MariaDB, in the text the server stores, so
- * the escaped-storage path is really exercised (QA2-CI-1). Raw UTF-8 storage (another
- * client, or a future JSON_UNESCAPED_UNICODE write) is covered by separate cases.
+ * Storage is written exactly as Core writes it: json_encode with RecordData::ENCODE_FLAGS
+ * (1f1f1d2, probe run 175: non-ASCII characters and `/` unescaped). Whether the text carries
+ * a \u escape is recorded, not asserted. The 'raw' cases (JSON_UNESCAPED_UNICODE only)
+ * stand for another client's write.
  *
  * Ruling Q1: if this fails on an engine together with PRB-15, M3 is escalated. Canonical
  * equivalence, width and default-ignorables are engine-dependent on the MySQL family
@@ -30,10 +30,10 @@ uses(TestCase::class)->group('probes');
 afterEach(fn () => ProbeTargets::cleanup());
 afterAll(fn () => ProbeReport::write());
 
-/** The JSON text of $doc as Core writes it ('core': \u escapes) or unescaped ('raw'). */
+/** The JSON text of $doc as Core writes it ('core': RecordData::ENCODE_FLAGS) or as 'raw'. */
 function prb14Json(array $doc, string $storage): string
 {
-    return $storage === 'core' ? json_encode($doc) : json_encode($doc, JSON_UNESCAPED_UNICODE);
+    return $storage === 'core' ? json_encode($doc, RecordData::ENCODE_FLAGS) : json_encode($doc, JSON_UNESCAPED_UNICODE);
 }
 
 /** Whether $text carries a JSON \u escape (the backslash built with chr(), not typed). */
@@ -80,31 +80,6 @@ function prb14Run(string $engine, array $cases): array
     return $observed;
 }
 
-/**
- * Every case whose text has non-ASCII characters and is written as Core writes it must
- * really carry \u escapes when inserted, and MariaDB must keep them.
- *
- * @return list<string> the cases that do not
- */
-function prb14EscapeDefects(string $engine, array $observed, array $cases): array
-{
-    $defects = [];
-
-    foreach ($observed as $label => $row) {
-        $nonAscii = preg_match('/[^\x00-\x7F]/', json_encode($cases[$label][0], JSON_UNESCAPED_UNICODE)) === 1;
-
-        if ($row['storage'] !== 'core' || ! $nonAscii) {
-            continue;
-        }
-
-        if (! $row['inserted_has_escape'] || (ProbeTargets::isMariaDb($engine) && ! $row['stored_has_escape'])) {
-            $defects[] = $label;
-        }
-    }
-
-    return $defects;
-}
-
 it('PRB-14 M1 matches string scalars case-insensitively and accent-sensitively, on Core-written storage', function (string $engine): void {
     $cases = [];
     foreach (['core', 'raw'] as $storage) {
@@ -139,21 +114,19 @@ it('PRB-14 M1 matches string scalars case-insensitively and accent-sensitively, 
         'escaped_bang_literal' => [['f' => 'wow'], 'w!', false, 'core'],
         'quote_in_term' => [['f' => 'say "hi"'], '"hi"', true, 'core'],
         'backslash_in_term' => [['f' => 'a\\b'], 'a\\b', true, 'core'],
-        'slash_escaped_by_core' => [['f' => 'a/b'], 'a/b', true, 'core'],
+        'slash_unescaped_by_core' => [['f' => 'a/b'], 'a/b', true, 'core'],
         'no_match' => [['f' => 'abc'], 'abd', false, 'core'],
     ];
 
     $observed = prb14Run($engine, $cases);
-    $escapeDefects = prb14EscapeDefects($engine, $observed, $cases);
 
     ProbeReport::observe('PRB-14', $engine, 'm1', $observed);
     ProbeReport::observe('PRB-14', $engine, 'mirrors', 'MySqlFamilySearchSql::visibleTermMatch() (subject null) at '.ProbeSql::SOURCE);
 
-    expect($escapeDefects)->toBe([], 'Core-written cases must carry JSON escapes (and MariaDB must keep them)')
-        ->and(array_filter($observed, fn ($row) => $row['matched'] !== $row['expected']))->toBe([]);
+    expect(array_filter($observed, fn ($row) => $row['matched'] !== $row['expected']))->toBe([]);
 })->with(ProbeTargets::MYSQL_FAMILY)->group('PRB-14');
 
-it('PRB-14 M1 matches top-level key names (LIKE under the as_ci collation), escaped keys included', function (string $engine): void {
+it('PRB-14 M1 matches top-level key names (LIKE under the as_ci collation), non-ASCII keys included', function (string $engine): void {
     $keys = ['Élan' => 1, 'ПРИВЕТ' => 2, 'a_b' => 3, '50%' => 4, 'emoji😀key' => 5, 'wow!' => 6, 'plain' => 7];
     $nested = ['outer' => ['NestedKey' => 1]];
 
@@ -176,12 +149,10 @@ it('PRB-14 M1 matches top-level key names (LIKE under the as_ci collation), esca
     }
 
     $observed = prb14Run($engine, $cases);
-    $escapeDefects = prb14EscapeDefects($engine, $observed, $cases);
 
     ProbeReport::observe('PRB-14', $engine, 'key_names', $observed);
 
-    expect($escapeDefects)->toBe([], 'Core-written cases must carry JSON escapes (and MariaDB must keep them)')
-        ->and(array_filter($observed, fn ($row) => $row['matched'] !== $row['expected']))->toBe([]);
+    expect(array_filter($observed, fn ($row) => $row['matched'] !== $row['expected']))->toBe([]);
 })->with(ProbeTargets::MYSQL_FAMILY)->group('PRB-14');
 
 /*
@@ -189,8 +160,7 @@ it('PRB-14 M1 matches top-level key names (LIKE under the as_ci collation), esca
  * default-ignorables PostgreSQL guarantees; on the MySQL family they are engine-dependent,
  * like the item-5 exclusions (QA2-CI-8). Every case here is therefore recorded, not asserted
  * for its match result: the observed result goes to the report. What is asserted is what the
- * contract asks of engine-dependent cases on every engine -- the query runs without error --
- * and that the storage is Core-written (escaped).
+ * contract asks of engine-dependent cases on every engine: the query runs without error.
  */
 it('PRB-14 M1 on the engine-dependent D1 cases: recorded, runs without error', function (string $engine): void {
     $combining = mb_chr(0x0301, 'UTF-8');
@@ -216,15 +186,15 @@ it('PRB-14 M1 on the engine-dependent D1 cases: recorded, runs without error', f
 
     ProbeReport::observe('PRB-14', $engine, 'd1_engine_dependent', $observed);
 
-    expect(prb14EscapeDefects($engine, $observed, $cases))->toBe([])
-        ->and(array_keys(array_filter($observed, fn ($row) => ! is_bool($row['matched']))))->toBe([], 'these queries must run without error');
+    expect(array_keys(array_filter($observed, fn ($row) => ! is_bool($row['matched']))))->toBe([], 'these queries must run without error');
 })->with(ProbeTargets::MYSQL_FAMILY)->group('PRB-14');
 
 /*
  * QA2-CI-9: DB-7's redaction. Mirrors MySqlFamilySearchSql::visibleTermMatch() with a
  * subject -- hiddenEntries(), poisoned(), carriesHiddenFields(), fieldsMatch(data, names)
- * -- copied in ProbeSql at 341cf52. Record data and ACL are written as Core writes them
- * (json_encode: non-ASCII keys, values and role slugs as escapes, kept verbatim by MariaDB).
+ * -- copied in ProbeSql (eb66f4f). Record data and ACL are written as Core writes them: data
+ * with RecordData::ENCODE_FLAGS (unescaped), the ACL through the `array` cast (json_encode
+ * default flags, so non-ASCII role slugs are \u escapes, kept verbatim by MariaDB).
  *
  * Each term lives under known top-level keys; each row hides a known set of keys from its
  * subject (or is poisoned: an entry that can name no field). A row matches a term exactly
@@ -267,20 +237,11 @@ it('PRB-14 DB-7 redaction: hidden fields never contribute a match, on Core-writt
         11 => [HiddenFieldSubject::appUser(5), null, [], false],
     ];
 
-    $escape = '/'.preg_quote(chr(92), '/').'u[0-9a-fA-F]{4}/';
-    $dataText = json_encode($data);
-    $escapeDefects = preg_match($escape, $dataText) === 1 ? [] : ['data'];
+    $dataText = json_encode($data, RecordData::ENCODE_FLAGS);
 
     foreach ($rows as $id => [$subject, $acl]) {
         $aclText = $acl === null ? null : json_encode($acl);
         $db->insert('INSERT INTO probe_prb14h (id, data, acl) VALUES (?, ?, ?)', [$id, $dataText, $aclText]);
-
-        if (ProbeTargets::isMariaDb($engine) && $id === 1) {
-            $stored = (string) $db->scalar('SELECT CONCAT(CAST(data AS CHAR), CAST(acl AS CHAR)) FROM probe_prb14h WHERE id = 1');
-            if (preg_match($escape, $stored) !== 1) {
-                $escapeDefects[] = 'mariadb_stored';
-            }
-        }
     }
 
     $observed = [];
@@ -316,8 +277,7 @@ it('PRB-14 DB-7 redaction: hidden fields never contribute a match, on Core-writt
     ProbeReport::observe('PRB-14', $engine, 'redaction_carries_hidden_fields', $carries);
     ProbeReport::observe('PRB-14', $engine, 'redaction_mirrors', 'MySqlFamilySearchSql::visibleTermMatch() with a subject at '.ProbeSql::SOURCE);
 
-    expect($escapeDefects)->toBe([], 'data and ACL must be Core-written (escaped), and MariaDB must keep the escapes')
-        ->and($hiddenMatched)->toBe([], 'a hidden field or a poisoned row contributed a match')
+    expect($hiddenMatched)->toBe([], 'a hidden field or a poisoned row contributed a match')
         ->and($wrong)->toBe([])
         ->and($carries)->toBe(array_map(fn ($id) => $id <= 9, array_combine(array_keys($rows), array_keys($rows))));
 })->with(ProbeTargets::MYSQL_FAMILY)->group('PRB-14');
