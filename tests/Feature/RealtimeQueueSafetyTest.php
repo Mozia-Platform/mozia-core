@@ -128,8 +128,13 @@ it('is sent by the realtime job itself, not queued again', function (): void {
     app()->call([rqsJob($app, $collection), 'handle']);
 
     Queue::assertNothingPushed();
+    // Read as the transport sends it: broadcastWith() hands record.data over as a
+    // JsonSerializable object (Stage 2 G1), which the broadcaster encodes, so the payload
+    // is plucked from its JSON round trip, not from the objects before encoding.
+    $sent = json_decode((string) json_encode($fake->sent), true);
+
     expect($fake->sent)->toHaveCount(2)
-        ->and(collect($fake->sent)->pluck('payload.record.data.title')->all())->toBe(['r1', 'r1'])
+        ->and(collect($sent)->pluck('payload.record.data.title')->all())->toBe(['r1', 'r1'])
         // One event per subscriber, each on its own channel.
         ->and(collect($fake->sent)->pluck('channel')->unique())->toHaveCount(2);
 });
