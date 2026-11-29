@@ -14,9 +14,14 @@ use InvalidArgumentException;
  * which type a value the way PHP's json_decode() does on both engines: a string stays a
  * STRING, `5` is an INTEGER, `5.0` and `1e2` are DOUBLE.
  *
+ * Contract 4.12 (C1): the text JSON_TYPE and JSON_UNQUOTE return is utf8mb4_bin, which
+ * the engines refuse to compare with a literal or parameter in the connection collation.
+ * Every such comparison is made on binary strings (form B), and the JSON constants in the
+ * CASE and COALESCE results are JSON_ARRAY() (form J), never the text '[]'.
+ *
  * Each clause is wrapped in parentheses, so RecordReadScope can OR it with the others. A
  * malformed part (a scalar `read`, `roles` or id list) makes its clause false through the
- * CASE ... ELSE '[]' arm; nothing here can raise an error on a stored value (D2).
+ * CASE ... ELSE JSON_ARRAY() arm; nothing here can raise an error on a stored value (D2).
  *
  * Lists are walked with JSON_TABLE ... FOR ORDINALITY and each element is read back with
  * JSON_EXTRACT, never through a JSON_TABLE value column: the element keeps its JSON type
@@ -35,7 +40,7 @@ class MySqlFamilyRecordAclSql implements RecordAclSql
      */
     public function unrestrictedRead(string $acl): SqlFragment
     {
-        return new SqlFragment("(COALESCE(JSON_TYPE(JSON_EXTRACT({$acl}, '\$.\"read\"')), 'NULL') = 'NULL')");
+        return new SqlFragment("(COALESCE(CAST(JSON_TYPE(JSON_EXTRACT({$acl}, '\$.\"read\"')) AS BINARY), 'NULL') = 'NULL')");
     }
 
     /** $acl['read']['public'] === true -- the JSON boolean, not "true" or 1. */
@@ -43,7 +48,7 @@ class MySqlFamilyRecordAclSql implements RecordAclSql
     {
         $public = "JSON_EXTRACT({$acl}, '\$.\"read\".\"public\"')";
 
-        return new SqlFragment("(JSON_TYPE({$public}) = 'BOOLEAN' AND JSON_UNQUOTE({$public}) = 'true')");
+        return new SqlFragment("(CAST(JSON_TYPE({$public}) AS BINARY) = 'BOOLEAN' AND CAST(JSON_UNQUOTE({$public}) AS BINARY) = 'true')");
     }
 
     /**
@@ -57,7 +62,7 @@ class MySqlFamilyRecordAclSql implements RecordAclSql
         return $this->anyValue(
             $acl,
             $this->idKey($key),
-            fn (string $value): string => "JSON_TYPE({$value}) IN ('INTEGER', 'UNSIGNED INTEGER') AND CAST({$value} AS CHAR) = ?",
+            fn (string $value): string => "CAST(JSON_TYPE({$value}) AS BINARY) IN ('INTEGER', 'UNSIGNED INTEGER') AND CAST({$value} AS CHAR) = ?",
             [(string) $id],
         );
     }
@@ -72,7 +77,7 @@ class MySqlFamilyRecordAclSql implements RecordAclSql
         return $this->anyValue(
             $acl,
             'roles',
-            fn (string $value): string => "JSON_TYPE({$value}) = 'STRING' AND CAST(JSON_UNQUOTE({$value}) AS BINARY) = CAST(? AS BINARY)",
+            fn (string $value): string => "CAST(JSON_TYPE({$value}) AS BINARY) = 'STRING' AND CAST(JSON_UNQUOTE({$value}) AS BINARY) = CAST(? AS BINARY)",
             [$slug],
         );
     }
@@ -87,7 +92,7 @@ class MySqlFamilyRecordAclSql implements RecordAclSql
     protected function anyValue(string $acl, string $key, callable $condition, array $bindings): SqlFragment
     {
         $entry = "JSON_EXTRACT({$acl}, '\$.\"read\".\"{$key}\"')";
-        $values = "(CASE JSON_TYPE({$entry}) WHEN 'ARRAY' THEN {$entry} WHEN 'OBJECT' THEN COALESCE(JSON_EXTRACT({$entry}, '\$.*'), '[]') ELSE '[]' END)";
+        $values = "(CASE CAST(JSON_TYPE({$entry}) AS BINARY) WHEN 'ARRAY' THEN {$entry} WHEN 'OBJECT' THEN COALESCE(JSON_EXTRACT({$entry}, '\$.*'), JSON_ARRAY()) ELSE JSON_ARRAY() END)";
         $where = $condition("JSON_EXTRACT({$values}, CONCAT('\$[', acl_values.i - 1, ']'))");
 
         return new SqlFragment(
