@@ -66,6 +66,15 @@ class LegacyRelationDeleteRules
     public const NUMERIC_STRING_PATTERN = '^[ \t\n\r\x0B\f]*\+?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?0*[0-9]{1,4})?[ \t\n\r\x0B\f]*$';
 
     /**
+     * The same whitespace, leading or trailing, for every engine to strip from a numeric
+     * string before its numeric cast. The cast itself is not trusted to skip it: if an
+     * engine's cast stopped at a leading tab or newline (MySQL's TRIM removes spaces only;
+     * PRB-17 measures the cast), it would read 0, name no record and let a restricted
+     * delete through. Stripping first fails toward refusing on every engine (DB-8b).
+     */
+    public const NUMERIC_STRING_TRIM_PATTERN = '^[ \t\n\r\x0B\f]+|[ \t\n\r\x0B\f]+$';
+
+    /**
      * The relation fields of $collection that carry a stored delete rule.
      *
      * Any non-null `on_delete` on a relation field counts, so an unexpected stored value

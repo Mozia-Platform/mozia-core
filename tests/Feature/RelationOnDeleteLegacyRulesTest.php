@@ -471,6 +471,20 @@ test('a stored object keyed exactly "0".."n-1" protects the targets it lists, in
     expect(Record::query()->find($customer->id))->not->toBeNull();
 })->with(['in order', 'out of order']);
 
+test('a string led by a tab and a newline still protects its target (DB-8b)', function (string $padding) {
+    [$app, $owner, $customers] = odlApp();
+    $orders = odlLegacy($app, 'restrict');
+    $customer = odlRecord($app, $customers);
+    odlRecord($app, $orders, ['title' => 'padded', 'customer' => $padding.$customer->id]);
+
+    $this->actingAs($owner, 'sanctum')
+        ->deleteJson(odlRecordUrl($app, $customers, $customer))
+        ->assertStatus(409)
+        ->assertJsonPath('code', 'RELATION_DELETE_RESTRICTED');
+
+    expect(Record::query()->find($customer->id))->not->toBeNull();
+})->with(["\t\n", "\n\t", "\x0B\f "]);
+
 test('a string padded with a Unicode space names no target, and checking it is no 500 (PGC-12)', function (string $space) {
     [$app, $owner, $customers] = odlApp();
     $orders = odlLegacy($app, 'restrict');

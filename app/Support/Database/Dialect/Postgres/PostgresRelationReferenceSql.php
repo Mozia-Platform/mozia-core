@@ -14,7 +14,8 @@ use App\Support\Schema\LegacyRelationDeleteRules;
  *   nothing, as before;
  * - [PG-CHANGE PGC-12] the numeric-string pattern spells whitespace as PHP's is_numeric()
  *   does (LegacyRelationDeleteRules::NUMERIC_STRING_PATTERN), so a Unicode space no longer
- *   matches and then fails the numeric cast (22P02, a 500).
+ *   matches and then fails the numeric cast (22P02, a 500); and that same whitespace is
+ *   stripped before the cast on every engine (DB-8b), rather than left to the cast.
  *
  * The field's value is read once (`src.j`) and turned into a jsonb array: an array as it
  * is, an index-keyed object as its values, anything else wrapped. Each element yields
@@ -47,7 +48,8 @@ class PostgresRelationReferenceSql implements RelationReferenceSql
 
     /**
      * FROM clause yielding one row per id the field names, as `ids.n` (numeric, NULL for
-     * a value that names none). Bindings: the field name, then the pattern.
+     * a value that names none). Bindings: the field name, the match pattern, then the
+     * whitespace to strip before the cast.
      */
     protected function referencedIds(string $data): string
     {
@@ -62,7 +64,8 @@ class PostgresRelationReferenceSql implements RelationReferenceSql
             .'ELSE jsonb_build_array(src.j) END) AS rel(e) '
             .'CROSS JOIN LATERAL (SELECT CASE jsonb_typeof(rel.e) '
             ."WHEN 'number' THEN trunc(CAST(rel.e #>> '{}' AS numeric)) "
-            ."WHEN 'string' THEN CASE WHEN (rel.e #>> '{}') ~ CAST(? AS text) THEN trunc(CAST(rel.e #>> '{}' AS numeric)) END "
+            ."WHEN 'string' THEN CASE WHEN (rel.e #>> '{}') ~ CAST(? AS text) "
+            ."THEN trunc(CAST(regexp_replace(rel.e #>> '{}', CAST(? AS text), '', 'g') AS numeric)) END "
             .'END AS n) AS ids';
     }
 
@@ -71,6 +74,6 @@ class PostgresRelationReferenceSql implements RelationReferenceSql
      */
     protected function bindings(string $field): array
     {
-        return [$field, LegacyRelationDeleteRules::NUMERIC_STRING_PATTERN];
+        return [$field, LegacyRelationDeleteRules::NUMERIC_STRING_PATTERN, LegacyRelationDeleteRules::NUMERIC_STRING_TRIM_PATTERN];
     }
 }
