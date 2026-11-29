@@ -35,8 +35,8 @@ class RecordRelationResolver
 
         $requestedFields = collect($includes)
             ->map(fn (string $include): string => trim($include))
-            ->filter()
-            ->filter(fn (string $include): bool => $relationFields->has($include));
+            // Not filter(): a relation field may be named "0", which is falsy.
+            ->filter(fn (string $include): bool => $include !== '' && $relationFields->has($include));
 
         if ($requestedFields->isEmpty()) {
             return [];

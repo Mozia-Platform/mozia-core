@@ -381,7 +381,8 @@ class RecordController extends Controller
 
         return collect(explode(',', $include))
             ->map(fn (string $field): string => trim($field))
-            ->filter()
+            // Not filter(): a relation field may be named "0", which is falsy.
+            ->filter(fn (string $field): bool => $field !== '')
             ->unique()
             ->values()
             ->all();
