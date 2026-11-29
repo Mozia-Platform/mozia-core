@@ -12,7 +12,8 @@ use stdClass;
  * engine returns, decoded here, so a number jsonb normalised to an integer, or that MySQL
  * keeps as a double, is judged as what it is on that engine (contract rule 5).
  *
- * A record matches when the term, case folded with mb_strtolower(), is a substring of the
+ * A record matches when the term, case folded by simple lowercase mapping (one code point
+ * to one code point, MB_CASE_LOWER_SIMPLE, as contract 4.4 defines it), is a substring of the
  * folded name of a visible top-level key, or of a folded JSON string at any depth under a
  * visible top-level key. Visible: not hidden from the subject on this row, where a dotted
  * hidden name also hides its top-level key, and an entry that cannot name a field makes
@@ -183,6 +184,8 @@ final class SearchOracle
 
     protected static function fold(string $text): string
     {
-        return mb_strtolower($text, 'UTF-8');
+        // Simple mapping, not mb_strtolower()'s full mapping: `İ` lowers to one code point,
+        // as on PostgreSQL, instead of `i` plus a combining dot.
+        return mb_convert_case($text, MB_CASE_LOWER_SIMPLE, 'UTF-8');
     }
 }
