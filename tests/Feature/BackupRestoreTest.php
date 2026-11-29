@@ -324,9 +324,10 @@ test('backup refuses clearly when no compatible client is present, and writes no
 
 /**
  * A dump of the database under test as the engine's own client writes it: a header naming
- * this database and server, one table with its data section, and the completion trailer.
+ * this database and server, `apps` and the maintenance-window table with their data
+ * sections, the window's row when $token is given, and the completion trailer.
  */
-function brDump(string $completedAt): string
+function brDump(string $completedAt, ?string $token = null): string
 {
     $server = (string) DB::selectOne('select version() as v')->v;
     preg_match('/^\d+\.\d+\.\d+/', $server, $m);
@@ -335,12 +336,31 @@ function brDump(string $completedAt): string
         : "-- MariaDB dump 10.19-{$m[0]}-MariaDB, for Linux (x86_64)";
     $file = brDir().'/sidecar.sql';
     file_put_contents($file, "{$header}\n--\n-- Host: 127.0.0.1    Database: ".DB::connection()->getConfig('database')."\n-- ------------------------------------------------------\n-- Server version\t{$server}\n\n"
-        ."CREATE TABLE `apps` (\n  `id` bigint\n);\n\n--\n-- Dumping data for table `apps`\n--\n\n-- Dump completed on {$completedAt}\n");
+        ."CREATE TABLE `apps` (\n  `id` bigint\n);\n\n--\n-- Dumping data for table `apps`\n--\n\n"
+        ."CREATE TABLE `maintenance_windows` (\n  `id` tinyint unsigned NOT NULL,\n  `token` char(64) NOT NULL,\n  `started_at` datetime NOT NULL\n);\n\n--\n-- Dumping data for table `maintenance_windows`\n--\n\n"
+        .($token === null ? '' : "INSERT INTO `maintenance_windows` VALUES (1,'{$token}','{$completedAt}');\n")
+        ."\n-- Dump completed on {$completedAt}\n");
 
     return $file;
 }
 
-test('a dump made outside is taken in on MySQL and MariaDB only, and only if it finished inside the maintenance window', function (): void {
+test('php artisan down records a fresh window token and up removes it', function (): void {
+    $this->artisan('down');
+    $first = DB::table('maintenance_windows')->value('token');
+    $this->artisan('up');
+    $afterUp = DB::table('maintenance_windows')->count();
+    $this->artisan('down');
+    $second = DB::table('maintenance_windows')->value('token');
+    $this->artisan('up');
+
+    expect($first)->toMatch('/^[0-9a-f]{64}$/')
+        ->and($second)->toMatch('/^[0-9a-f]{64}$/')
+        ->and($second)->not->toBe($first)
+        ->and($afterUp)->toBe(0)
+        ->and(DB::table('maintenance_windows')->count())->toBe(0);
+});
+
+test('a dump made outside is taken in on MySQL and MariaDB only, and only if its data holds this window\'s token', function (): void {
     $this->artisan('down');
 
     try {
@@ -352,19 +372,31 @@ test('a dump made outside is taken in on MySQL and MariaDB only, and only if it 
             return;
         }
 
-        // `down` recorded the window start (BackupServiceProvider); its own time decides.
-        expect(MaintenanceWindow::startedAt())->not->toBeNull();
+        $token = MaintenanceWindow::current()['token'] ?? null;
+        $now = now()->utc();
         $destination = brDir();
+        expect($token)->not->toBeNull();
 
-        $this->artisan('mozia:backup', ['destination' => $destination, '--database-dump' => brDump(now()->utc()->subHour()->format('Y-m-d H:i:s'))])
-            ->expectsOutputToContain('before this maintenance window began')
+        // No token: the dump's snapshot predates `down` (whatever its completion time says).
+        $this->artisan('mozia:backup', ['destination' => $destination, '--database-dump' => brDump($now->format('Y-m-d H:i:s'))])
+            ->expectsOutputToContain('was not made inside this maintenance window')
             ->assertExitCode(1);
 
-        expect(File::glob("{$destination}/mozia-backup-*"))->toBe([]);
+        // Another window's token is no better.
+        $this->artisan('mozia:backup', ['destination' => $destination, '--database-dump' => brDump($now->format('Y-m-d H:i:s'), str_repeat('0', 64))])
+            ->expectsOutputToContain('was not made inside this maintenance window')
+            ->assertExitCode(1);
 
-        // A-17-1: a time ahead of this clock means a client not on UTC.
-        $this->artisan('mozia:backup', ['destination' => $destination, '--database-dump' => brDump(now()->utc()->addHour()->format('Y-m-d H:i:s'))])
+        // The token, but a completion time ahead of this clock (A-17-1, secondary).
+        $this->artisan('mozia:backup', ['destination' => $destination, '--database-dump' => brDump($now->copy()->addHour()->format('Y-m-d H:i:s'), $token)])
             ->expectsOutputToContain('run the dump client with TZ=UTC')
+            ->assertExitCode(1);
+
+        // The token and an in-window time: the window checks pass, and the dump is then
+        // refused only because it does not hold this whole database.
+        $this->artisan('mozia:backup', ['destination' => $destination, '--database-dump' => brDump($now->format('Y-m-d H:i:s'), $token)])
+            ->expectsOutputToContain('does not hold this database as it is now')
+            ->doesntExpectOutputToContain('maintenance window')
             ->assertExitCode(1);
 
         expect(File::glob("{$destination}/mozia-backup-*"))->toBe([]);
@@ -373,14 +405,13 @@ test('a dump made outside is taken in on MySQL and MariaDB only, and only if it 
     }
 });
 
-test('a dump made outside is refused when the start of the maintenance window is unknown', function (): void {
+test('a dump made outside is refused when this maintenance window has no record', function (): void {
     $this->artisan('down');
-    MaintenanceWindow::clear();
-    config(['app.maintenance.driver' => 'cache']);
+    MaintenanceWindow::close();
 
     try {
         $expected = brEngine()->isMySqlFamily()
-            ? 'Cannot tell when this maintenance window began'
+            ? 'There is no record of this maintenance window'
             : '--database-dump is for MySQL and MariaDB';
 
         // On PostgreSQL the option is refused before the file is read.
@@ -390,7 +421,6 @@ test('a dump made outside is refused when the start of the maintenance window is
             ->expectsOutputToContain($expected)
             ->assertExitCode(1);
     } finally {
-        config(['app.maintenance.driver' => 'file']);
         $this->artisan('up');
     }
 });

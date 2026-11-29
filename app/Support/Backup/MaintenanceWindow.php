@@ -3,57 +3,86 @@
 namespace App\Support\Backup;
 
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
- * When the current maintenance window began (Stage 2 DB-12, QA2-DB12-3).
+ * The current maintenance window, kept in the database (Stage 2 DB-12; QA2-DB12-3, -7, -8, -9).
  *
  * A dump made outside this container must be made inside the window, or it can miss writes
- * made before `php artisan down`. Laravel records no start time, with either maintenance
- * driver, so Core records one when `php artisan down` fires MaintenanceModeEnabled
- * (BackupServiceProvider) and removes it when `up` fires MaintenanceModeDisabled. For a
- * window opened before that existed, the file driver's own marker, written by `down`, is the
- * fallback. Otherwise the start is unknown, and the intake refuses rather than guess.
+ * made before `php artisan down`. Laravel records nothing about a window, so when `down` fires
+ * MaintenanceModeEnabled, Core writes a fresh random token and the UTC start into the one row
+ * of `maintenance_windows` (BackupServiceProvider); `up` deletes it.
+ *
+ * The token is the proof. A --single-transaction dump reads one snapshot taken when it
+ * starts, so the token is in the dump's data only if the dump began after `down` committed
+ * it: exact, whatever the dump client's time zone, and on any server that shares the
+ * database. The start time stays for the secondary checks on the dump's completion time.
  */
 final class MaintenanceWindow
 {
-    public static function marker(): string
-    {
-        return storage_path('framework/mozia-maintenance-started');
-    }
-
-    public static function record(): void
-    {
-        @file_put_contents(self::marker(), CarbonImmutable::now('UTC')->format('Y-m-d\TH:i:s\Z'));
-    }
-
-    public static function clear(): void
-    {
-        @unlink(self::marker());
-    }
-
-    public static function startedAt(): ?CarbonImmutable
-    {
-        return self::start(
-            app()->isDownForMaintenance(),
-            (string) config('app.maintenance.driver', 'file'),
-            self::marker(),
-            storage_path('framework/down'),
-        );
-    }
+    public const TABLE = 'maintenance_windows';
 
     /** How far a dump's completion time may lie ahead of this clock (clock drift only). */
     public const FUTURE_ALLOWANCE_MINUTES = 5;
 
     /**
+     * A new window: a fresh token and the start. A failure is logged, not raised: `down` must
+     * still take the site down; a dump made outside is then refused for want of a token.
+     */
+    public static function open(): void
+    {
+        try {
+            DB::table(self::TABLE)->updateOrInsert(['id' => 1], [
+                'token' => bin2hex(random_bytes(32)),
+                'started_at' => CarbonImmutable::now('UTC')->format('Y-m-d H:i:s'),
+            ]);
+        } catch (Throwable $e) {
+            Log::warning('Could not record the maintenance window; a database dump made outside this container cannot be adopted in it ('.get_class($e).').');
+        }
+    }
+
+    public static function close(): void
+    {
+        try {
+            DB::table(self::TABLE)->delete();
+        } catch (Throwable $e) {
+            Log::warning('Could not clear the maintenance window record ('.get_class($e).').');
+        }
+    }
+
+    /**
+     * The open window's token and start, or null when the site is up or no window was recorded.
+     *
+     * @return array{token: string, started_at: CarbonImmutable}|null
+     */
+    public static function current(): ?array
+    {
+        if (! app()->isDownForMaintenance()) {
+            return null;
+        }
+
+        try {
+            $row = DB::table(self::TABLE)->where('id', 1)->first();
+        } catch (Throwable) {
+            return null;
+        }
+
+        if ($row === null || preg_match('/^[0-9a-f]{64}$/', (string) $row->token) !== 1) {
+            return null;
+        }
+
+        return ['token' => (string) $row->token, 'started_at' => CarbonImmutable::parse((string) $row->started_at, 'UTC')];
+    }
+
+    /**
      * Why a dump that completed at $completed cannot come from the window that began at
-     * $start, or null when it can.
+     * $start, or null when it can. Secondary to the token.
      *
      * The time comes from the dump's "-- Dump completed on" line: the client's local time
-     * without a zone, read as UTC. A client ahead of UTC would make a dump from before the
-     * window look as if it were inside it, and such a time also lies in the future, so a
-     * completion more than FUTURE_ALLOWANCE_MINUTES after $now is refused (A-17-1). A client
-     * behind UTC only ever looks earlier, which the window check already refuses.
+     * without a zone, read as UTC. A completion more than FUTURE_ALLOWANCE_MINUTES after $now
+     * is refused (A-17-1): it means a client ahead of UTC.
      */
     public static function completionProblem(?CarbonImmutable $completed, CarbonImmutable $start, CarbonImmutable $now): ?string
     {
@@ -65,29 +94,5 @@ final class MaintenanceWindow
             $completed->lt($start) => 'it completed at '.$utc($completed).', before this maintenance window began at '.$utc($start).', so writes made before `php artisan down` may be missing from it: make the dump after `php artisan down`, with the client in UTC',
             default => null,
         };
-    }
-
-    /**
-     * @param  string  $driver  app.maintenance.driver: file or cache
-     */
-    public static function start(bool $down, string $driver, string $marker, string $downFile): ?CarbonImmutable
-    {
-        if (! $down) {
-            return null;
-        }
-
-        if (is_file($marker)) {
-            try {
-                return CarbonImmutable::parse(trim((string) file_get_contents($marker)), 'UTC');
-            } catch (Throwable) {
-                return null;
-            }
-        }
-
-        if ($driver === 'file' && is_file($downFile)) {
-            return CarbonImmutable::createFromTimestampUTC((int) filemtime($downFile));
-        }
-
-        return null;
     }
 }

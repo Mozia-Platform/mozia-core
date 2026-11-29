@@ -79,23 +79,29 @@ class BackupCommand extends Command
                 return $this->refuse("Cannot read the database dump {$external}. Nothing was written.");
             }
 
-            // A dump that finished before the window began can miss writes made before
-            // `php artisan down`. Its own completion time decides, not a file date, and an
-            // unknown window start is a refusal, not a pass (QA2-DB12-3).
-            $start = MaintenanceWindow::startedAt();
+            // The window's token must be in the dump's data: a --single-transaction dump reads
+            // one snapshot taken when it starts, so the token is there only if the dump began
+            // after `php artisan down` recorded it (QA2-DB12-7). Exact whatever the client's
+            // time zone, and on every server that shares the database.
+            $window = MaintenanceWindow::current();
 
-            if ($start === null) {
-                return $this->refuse('Cannot tell when this maintenance window began, so the dump cannot be shown to come from it. Run `php artisan up`, then `php artisan down` on this installation (Mozia records the start), make the dump, and run mozia:backup again. Nothing was written.');
+            if ($window === null) {
+                return $this->refuse('There is no record of this maintenance window, so the dump cannot be shown to come from it. Run `php artisan up`, then `php artisan down` (Mozia records the window), make the dump, and run mozia:backup again. Nothing was written.');
             }
 
             // Every check on the dump itself runs now, before anything is written.
             try {
-                $completed = $tool->inspectExternal($external)->completedAt();
+                $inspection = $tool->inspectExternal($external);
             } catch (Throwable $e) {
                 return $this->refuse("The database dump {$external} cannot be used: ".$e->getMessage().' Nothing was written.');
             }
 
-            if (($problem = MaintenanceWindow::completionProblem($completed, $start, now()->toImmutable())) !== null) {
+            if (! in_array($window['token'], $inspection->tokens, true)) {
+                return $this->refuse("The database dump {$external} was not made inside this maintenance window: its data does not hold the window's token, so its snapshot was taken before `php artisan down` or of another database. Make the dump after `php artisan down`, then run mozia:backup again. Nothing was written.");
+            }
+
+            // Secondary: the dump's own completion time, read as UTC.
+            if (($problem = MaintenanceWindow::completionProblem($inspection->completedAt(), $window['started_at'], now()->toImmutable())) !== null) {
                 return $this->refuse("The database dump {$external} cannot be used: {$problem}. Then run mozia:backup again. Nothing was written.");
             }
         }

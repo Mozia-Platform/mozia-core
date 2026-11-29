@@ -2,6 +2,7 @@
 
 namespace App\Support\Backup\Tools;
 
+use App\Support\Backup\MaintenanceWindow;
 use Closure;
 use Illuminate\Database\Connection;
 use Illuminate\Support\Str;
@@ -60,10 +61,11 @@ abstract class MySqlFamilyDumpTool implements DatabaseDumpTool
     protected array $inspections = [];
 
     /**
-     * Tables whose rows may change while the site is down (the database cache driver), so
-     * only their presence is compared, not their row count.
+     * Tables whose rows may change while the site is down or across `down`/`up` (the database
+     * cache driver; the maintenance-window record), so only their presence is compared, not
+     * their row count. The window record is checked by its token instead.
      */
-    public const VOLATILE_TABLES = ['cache', 'cache_locks'];
+    public const VOLATILE_TABLES = ['cache', 'cache_locks', MaintenanceWindow::TABLE];
 
     public function __construct(protected Connection $connection) {}
 
@@ -141,7 +143,7 @@ abstract class MySqlFamilyDumpTool implements DatabaseDumpTool
         ));
 
         // The dump took its own snapshot; in maintenance mode it must hold the same rows.
-        $this->ensureCovers(MySqlDumpInspection::of($file), 'The dump just made');
+        $this->ensureCovers(MySqlDumpInspection::of($file, MaintenanceWindow::TABLE), 'The dump just made');
 
         return $result;
     }
@@ -387,7 +389,7 @@ abstract class MySqlFamilyDumpTool implements DatabaseDumpTool
 
     protected function readable(string $file): MySqlDumpInspection
     {
-        $inspection = MySqlDumpInspection::of($file);
+        $inspection = MySqlDumpInspection::of($file, MaintenanceWindow::TABLE);
         $label = $this->engine()->label();
 
         if (! $this->isDumpHeader($inspection->head)) {
@@ -398,8 +400,8 @@ abstract class MySqlFamilyDumpTool implements DatabaseDumpTool
             throw new RuntimeException('The database archive is truncated (no "-- Dump completed" trailer).');
         }
 
-        if ($inspection->forbidden !== null) {
-            throw new RuntimeException("The database archive contains \"{$inspection->forbidden}\". A Mozia dump never switches or creates databases and never drops tables: make it of one database without --databases, --all-databases, --add-drop-database or --add-drop-table (use --skip-add-drop-table).");
+        if ($inspection->unexpected !== null) {
+            throw new RuntimeException("The database archive contains \"{$inspection->unexpected}\", which is not a line {$this->dumpBinary()} writes for a Mozia dump. A Mozia dump is of one database, never switches or creates databases, never drops anything and has no routines, triggers or views: make it with the documented options (no --databases, --all-databases, --add-drop-database or --add-drop-table; --skip-add-drop-table).");
         }
 
         if ($inspection->partial) {

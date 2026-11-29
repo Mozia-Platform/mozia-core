@@ -376,7 +376,7 @@ test('a dump made outside is refused unless it is whole, of this database, from 
     'a truncated dump' => ['truncated', 'truncated'],
     'a dump with USE (--databases)' => ['use', 'contains "USE `mozia_prod`;"'],
     'a dump with CREATE DATABASE (--databases)' => ['create database', 'contains "CREATE DATABASE'],
-    'a dump with DROP DATABASE in an executable comment' => ['drop database', 'contains "DROP DATABASE IF EXISTS'],
+    'a dump with DROP DATABASE in an executable comment' => ['drop database', 'DROP DATABASE IF EXISTS'],
     'a dump with DROP TABLE (--add-drop-table)' => ['drop table', 'contains "DROP TABLE IF EXISTS `apps`;"'],
     'a schema-only dump (--no-data)' => ['no data', 'no data for apps'],
     'a dump cut with --where' => ['where', '--where'],
@@ -396,7 +396,7 @@ test('rows are counted per INSERT, whatever the strings hold', function (): void
     expect($inspection->tables)->toBe(['apps', 'cache'])
         ->and($inspection->dataTables)->toBe(['apps', 'cache'])
         ->and($inspection->rows)->toBe(['apps' => 2])
-        ->and($inspection->forbidden)->toBeNull()
+        ->and($inspection->unexpected)->toBeNull()
         ->and($inspection->completedAt()?->format('Y-m-d\TH:i:s\Z'))->toBe('2026-11-29T10:00:00Z');
 
     expect(MySqlDumpInspection::of(btDump($dir, 'p.sql', completed: '2026-11-29  9:05:07'))->completedAt()?->format('H:i:s'))->toBe('09:05:07');
@@ -435,28 +435,6 @@ test('a restore is checked against the tables and rows the backup counted', func
         ->toThrow(RuntimeException::class, 'tables missing: records');
 });
 
-test('the start of the maintenance window is recorded, never guessed', function (): void {
-    $dir = btDir();
-    $marker = "{$dir}/mozia-maintenance-started";
-    $down = "{$dir}/down";
-
-    // Not down: no window.
-    expect(MaintenanceWindow::start(false, 'file', $marker, $down))->toBeNull();
-
-    // Down with the cache driver and nothing recorded: unknown, so the intake refuses.
-    expect(MaintenanceWindow::start(true, 'cache', $marker, $down))->toBeNull();
-
-    // The file driver's own marker, written by `down`.
-    file_put_contents($down, '{}');
-    touch($down, 1795600000);
-    expect(MaintenanceWindow::start(true, 'file', $marker, $down)?->getTimestamp())->toBe(1795600000)
-        ->and(MaintenanceWindow::start(true, 'cache', $marker, $down))->toBeNull();
-
-    // Recorded by Mozia when `down` ran: wins, with either driver.
-    file_put_contents($marker, '2026-11-29T10:00:00Z');
-    expect(MaintenanceWindow::start(true, 'cache', $marker, $down)?->format('Y-m-d\TH:i:s\Z'))->toBe('2026-11-29T10:00:00Z');
-});
-
 test('a dump completion time must lie inside the window and not ahead of this clock', function (): void {
     $start = CarbonImmutable::parse('2026-11-29 10:00:00', 'UTC');
     $now = CarbonImmutable::parse('2026-11-29 10:30:00', 'UTC');
@@ -476,4 +454,73 @@ test('a dump completion time must lie inside the window and not ahead of this cl
         ->and(MaintenanceWindow::completionProblem($at('12:00:00'), $start, $now))->toContain('run the dump client with TZ=UTC');
 
     expect(MaintenanceWindow::completionProblem(null, $start, $now))->toContain('no completion time');
+});
+
+// --- QA2-DB12-10: only the line kinds the clients write ------------------------------------
+
+/** A dump file with $body between a MySQL header (database mozia_prod) and the trailer. */
+function btLines(string $dir, string $body): string
+{
+    $file = $dir.'/l-'.bin2hex(random_bytes(3)).'.sql';
+    file_put_contents($file, "-- MySQL dump 10.13  Distrib 8.4.3, for Linux (x86_64)\n--\n-- Host: db    Database: mozia_prod\n-- ------------------------------------------------------\n-- Server version\t8.4.3\n\n"
+        ."/*!40101 SET @OLD_CHARACTER_SET_CLIENT=@@CHARACTER_SET_CLIENT */;\n/*!50503 SET NAMES utf8mb4 */;\n/*!40103 SET TIME_ZONE='+00:00' */;\n"
+        ."CREATE TABLE `apps` (\n  `id` bigint unsigned NOT NULL AUTO_INCREMENT,\n  `name` varchar(255) DEFAULT 'a;b',\n  PRIMARY KEY (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;\n"
+        ."/*!40101 SET character_set_client = @saved_cs_client */;\n\n--\n-- Dumping data for table `apps`\n--\n\nLOCK TABLES `apps` WRITE;\n/*!40000 ALTER TABLE `apps` DISABLE KEYS */;\n"
+        .$body
+        ."/*!40000 ALTER TABLE `apps` ENABLE KEYS */;\nUNLOCK TABLES;\n/*!40103 SET TIME_ZONE=@OLD_TIME_ZONE */;\n\n-- Dump completed on 2026-11-29 10:00:00\n");
+
+    return $file;
+}
+
+test('the line kinds the clients write are accepted', function (): void {
+    $dir = btDir();
+    $mysql = MySqlDumpInspection::of(btLines($dir, "INSERT INTO `apps` VALUES (1,'x;y'),(2,0x3B);\n"));
+
+    expect($mysql->unexpected)->toBeNull()
+        ->and($mysql->rows)->toBe(['apps' => 2]);
+
+    // MariaDB 11.4: the sandbox line first, `set autocommit=0;` / `commit;` around the data.
+    file_put_contents("{$dir}/maria.sql", "/*M!999999\\- enable the sandbox mode */ \n-- MariaDB dump 10.19-11.4.4-MariaDB, for Linux (x86_64)\n--\n/*M!100616 SET @OLD_NOTE_VERBOSITY=@@NOTE_VERBOSITY, NOTE_VERBOSITY=0 */;\n"
+        ."CREATE TABLE `apps` (\n  `id` bigint\n) ENGINE=InnoDB;\n--\n-- Dumping data for table `apps`\n--\n\nLOCK TABLES `apps` WRITE;\nset autocommit=0;\nINSERT INTO `apps` VALUES (1);\nUNLOCK TABLES;\ncommit;\n\n-- Dump completed on 2026-11-29 10:00:00\n");
+    expect(MySqlDumpInspection::of("{$dir}/maria.sql")->unexpected)->toBeNull();
+});
+
+test('any other line refuses the dump', function (string $body, string $shown): void {
+    $inspection = MySqlDumpInspection::of(btLines(btDir(), $body));
+
+    expect($inspection->unexpected)->not->toBeNull()
+        ->and($inspection->unexpected)->toContain($shown);
+})->with([
+    'a statement after an INSERT on its line' => ["INSERT INTO `apps` VALUES (1,'a');DROP DATABASE mozia_prod;\n", 'INSERT INTO `apps`'],
+    'a statement after a plain comment' => ["/* note */ DROP DATABASE mozia_prod;\n", '/* note */ DROP DATABASE'],
+    'a statement split across lines' => ["DROP\nDATABASE mozia_prod;\n", 'DROP'],
+    'an INSERT into a table the dump did not create' => ["INSERT INTO `users` VALUES (1);\n", 'INSERT INTO `users`'],
+    'an INSERT with an expression' => ["INSERT INTO `apps` VALUES (1,(SELECT 2));\n", 'INSERT INTO `apps`'],
+    'two statements in an executable SET' => ["/*!40101 SET NAMES utf8mb4; DROP TABLE apps */;\n", 'SET NAMES utf8mb4; DROP'],
+    'a comment marker without a space' => ["--x\n", '--x'],
+    'a DELIMITER block (routines, triggers)' => ["DELIMITER ;;\n", 'DELIMITER'],
+    'USE' => ["USE `mozia_prod`;\n", 'USE `mozia_prod`;'],
+]);
+
+test('a CREATE TABLE block must end, and a definition line holds no statement', function (): void {
+    $dir = btDir();
+
+    file_put_contents("{$dir}/inner.sql", "-- MySQL dump 10.13  Distrib 8.4.3\nCREATE TABLE `apps` (\n  `id` bigint); DROP DATABASE x; CREATE TABLE `y` (\n);\n-- Dump completed on 2026-11-29 10:00:00\n");
+    expect(MySqlDumpInspection::of("{$dir}/inner.sql")->unexpected)->toContain('DROP DATABASE x');
+
+    file_put_contents("{$dir}/open.sql", "-- MySQL dump 10.13  Distrib 8.4.3\nCREATE TABLE `apps` (\n  `id` bigint\n");
+    expect(MySqlDumpInspection::of("{$dir}/open.sql")->unexpected)->toBe('a CREATE TABLE statement that never ends');
+});
+
+test('the maintenance-window tokens are read from that table\'s rows only', function (): void {
+    $dir = btDir();
+    $token = str_repeat('ab', 32);
+    $other = str_repeat('cd', 32);
+    file_put_contents("{$dir}/t.sql", "-- MySQL dump 10.13  Distrib 8.4.3\n"
+        ."CREATE TABLE `apps` (\n  `name` varchar(64)\n);\n--\n-- Dumping data for table `apps`\n--\nINSERT INTO `apps` VALUES ('{$other}');\n"
+        ."CREATE TABLE `maintenance_windows` (\n  `id` tinyint unsigned NOT NULL,\n  `token` char(64) NOT NULL,\n  `started_at` datetime NOT NULL\n);\n--\n-- Dumping data for table `maintenance_windows`\n--\n"
+        ."INSERT INTO `maintenance_windows` VALUES (1,'{$token}','2026-11-29 10:00:00');\n-- Dump completed on 2026-11-29 10:00:00\n");
+
+    expect(MySqlDumpInspection::of("{$dir}/t.sql", MaintenanceWindow::TABLE)->tokens)->toBe([$token])
+        ->and(MySqlDumpInspection::of("{$dir}/t.sql")->tokens)->toBe([]);
 });
