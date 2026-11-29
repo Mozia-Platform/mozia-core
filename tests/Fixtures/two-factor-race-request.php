@@ -1,7 +1,7 @@
 <?php
 
 /*
- * One request in a fresh PHP process, with its own PostgreSQL connection, for the
+ * One request in a fresh PHP process, with its own database connection, for the
  * two-factor race tests (tests/Support/TwoFactorRace.php). Not a test itself.
  *
  *   argv[1] mode:   cli     POST /api/cli/token              (JSON API, no session)
@@ -10,9 +10,10 @@
  *                   confirm POST /user/confirmed-two-factor-authentication (signed in,
  *                                                              password recently confirmed)
  *                   api     GET  /api/user with a bearer token
- *   argv[2] name:   the PostgreSQL application_name, so the test can watch this backend
- *   argv[3] start:  advisory-lock key to wait on before sending the request (0: none)
- *   argv[4] rendezvous: advisory-lock key to wait on at the hook (0: none)
+ *   argv[2] name:   how this session identifies itself (RaceLocks::identify), so the
+ *                   test can watch it
+ *   argv[3] start:  barrier key to wait on before sending the request (0: none)
+ *   argv[4] rendezvous: barrier key to wait on at the hook (0: none)
  *   argv[5] hook:   user  -> wait at the first User model write (after the request has
  *                            read and checked what it is about to change)
  *                   token -> wait at the first personal access token insert
@@ -29,6 +30,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\PersonalAccessToken;
+use Tests\Support\RaceLocks;
 
 require __DIR__.'/../../vendor/autoload.php';
 
@@ -61,7 +63,7 @@ $request = match ($mode) {
 $app->instance('request', $request);
 $kernel->bootstrap();
 DB::connection()->getPdo();
-DB::select("select set_config('application_name', ?, false)", [$name]);
+RaceLocks::identify(DB::connection(), $name);
 
 if (in_array($mode, ['web', 'confirm'], true)) {
     // The session a browser would carry: the pre-auth challenge state after a correct
@@ -78,12 +80,7 @@ if (in_array($mode, ['web', 'confirm'], true)) {
     }
 }
 
-$waitOn = static function (int $key): void {
-    if ($key !== 0) {
-        DB::select('select pg_advisory_lock_shared(?)', [$key]);
-        DB::select('select pg_advisory_unlock_shared(?)', [$key]);
-    }
-};
+$waitOn = static fn (int $key) => RaceLocks::waitOn(DB::connection(), $key);
 
 if ($hook !== 'none' && (int) $rendezvous !== 0) {
     $reached = false;

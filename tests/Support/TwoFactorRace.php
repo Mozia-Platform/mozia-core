@@ -12,7 +12,8 @@ use Symfony\Component\Process\Process;
 
 /**
  * Real concurrent requests for the two-factor race tests, each in its own PHP process
- * with its own PostgreSQL connection (tests/Fixtures/two-factor-race-request.php).
+ * with its own database connection (tests/Fixtures/two-factor-race-request.php). The
+ * barriers and the view of each session come from RaceLocks, on every supported engine.
  *
  * The interleaving is controlled, not left to the scheduler. Every contender waits on
  * its own start key, so the test decides who goes first. It then waits again on a shared
@@ -52,7 +53,7 @@ final class TwoFactorRace
         $this->db = DB::connection('two_factor_race');
         $this->prefix = 'lm04-'.Str::lower(Str::random(8));
         $this->rendezvous = random_int(1_000_000, 2_000_000_000);
-        $this->db->select('select pg_advisory_lock(?)', [$this->rendezvous]);
+        RaceLocks::hold($this->db, $this->rendezvous);
     }
 
     /** A committed user; `$twoFactor` columns are stored as given (already encrypted). */
@@ -107,7 +108,7 @@ final class TwoFactorRace
             $start = $this->contenders[$startWith]['start'];
         } else {
             $start = random_int(1_000_000, 2_000_000_000);
-            $this->db->select('select pg_advisory_lock(?)', [$start]);
+            RaceLocks::hold($this->db, $start);
             $this->heldStarts[] = $start;
         }
 
@@ -123,7 +124,7 @@ final class TwoFactorRace
     public function release(string $name): void
     {
         $start = $this->contenders[$name]['start'];
-        $this->db->select('select pg_advisory_unlock(?)', [$start]);
+        RaceLocks::release($this->db, $start);
         $this->heldStarts = array_values(array_diff($this->heldStarts, [$start]));
     }
 
@@ -138,7 +139,7 @@ final class TwoFactorRace
     public function settleAndContinue(): array
     {
         $states = $this->waitFor(array_keys($this->contenders), ['rendezvous', 'row', 'exited'], 'every contender to park or finish');
-        $this->db->select('select pg_advisory_unlock(?)', [$this->rendezvous]);
+        RaceLocks::release($this->db, $this->rendezvous);
 
         return $states;
     }
@@ -204,21 +205,10 @@ final class TwoFactorRace
             return 'exited';
         }
 
-        $row = $this->db->selectOne(
-            "select a.wait_event_type, a.wait_event,
-                    exists (select 1 from pg_locks l where l.pid = a.pid and l.locktype = 'advisory'
-                            and not l.granted and l.objid = ?) as at_start,
-                    exists (select 1 from pg_locks l where l.pid = a.pid and l.locktype = 'advisory'
-                            and not l.granted and l.objid = ?) as at_rendezvous
-               from pg_stat_activity a where a.application_name = ?",
-            [$start, $this->rendezvous, $this->prefix.'-'.$name],
-        );
-
-        return match (true) {
-            $row === null => 'running',
-            (bool) $row->at_start => 'start',
-            (bool) $row->at_rendezvous => 'rendezvous',
-            $row->wait_event_type === 'Lock' && in_array($row->wait_event, ['transactionid', 'tuple'], true) => 'row',
+        return match (RaceLocks::state($this->db, $this->prefix.'-'.$name, $process->getErrorOutput(), [$start, $this->rendezvous])) {
+            "key:{$start}" => 'start',
+            "key:{$this->rendezvous}" => 'rendezvous',
+            'row' => 'row',
             default => 'running',
         };
     }
@@ -234,7 +224,7 @@ final class TwoFactorRace
             $this->db->rollBack();
         }
 
-        $this->db->select('select pg_advisory_unlock_all()');
+        RaceLocks::releaseAll($this->db);
 
         if ($this->users !== []) {
             $this->db->table('personal_access_tokens')

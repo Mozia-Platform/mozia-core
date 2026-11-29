@@ -4,14 +4,16 @@
  * One POST /api/cli/token in a fresh PHP process, with its own database connection.
  * Used by tests/Feature/Api/CliRecoveryCodeConcurrencyTest.php; not a test itself.
  *
- * The JSON body is read from STDIN (never argv). argv[1] is a PostgreSQL advisory-lock
- * key to wait on after booting, so several processes send their request at the same
- * moment, or 0 for none. Prints {"status": <int>, "body": <decoded JSON>}.
+ * The JSON body is read from STDIN (never argv). argv[1] is a barrier key
+ * (Tests\Support\RaceLocks) to wait on after booting, so several processes send their
+ * request at the same moment, or 0 for none. Prints {"status": <int>, "body": <decoded
+ * JSON>}.
  */
 
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Tests\Support\RaceLocks;
 
 require __DIR__.'/../../vendor/autoload.php';
 
@@ -29,13 +31,8 @@ $app->instance('request', $request);
 $kernel->bootstrap();
 DB::connection()->getPdo();
 
-$barrier = (int) ($argv[1] ?? 0);
-
-if ($barrier !== 0) {
-    // Blocks until the test releases its exclusive hold on the key.
-    DB::select('select pg_advisory_lock_shared(?)', [$barrier]);
-    DB::select('select pg_advisory_unlock_shared(?)', [$barrier]);
-}
+// Blocks until the test releases its hold on the key.
+RaceLocks::waitOn(DB::connection(), (int) ($argv[1] ?? 0));
 
 $response = $kernel->handle($request);
 

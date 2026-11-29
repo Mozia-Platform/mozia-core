@@ -8,11 +8,13 @@ use Illuminate\Support\Str;
 use Laravel\Fortify\RecoveryCode;
 use PragmaRX\Google2FA\Google2FA;
 use Symfony\Component\Process\Process;
+use Tests\Support\RaceLocks;
 
 /*
  * A recovery code is spent exactly once even when several CLI logins present it at the
- * same moment. Each login runs in its own PHP process with its own PostgreSQL connection
- * (tests/Fixtures/cli-token-request.php), so the row lock is exercised for real.
+ * same moment. Each login runs in its own PHP process with its own database connection
+ * (tests/Fixtures/cli-token-request.php), so the row lock is exercised for real, on every
+ * supported engine (barriers and waits through Tests\Support\RaceLocks).
  *
  * The test's own connection is inside RefreshDatabase's transaction, which the child
  * processes cannot see, so the account is written and removed through a second
@@ -20,10 +22,6 @@ use Symfony\Component\Process\Process;
  */
 
 beforeEach(function () {
-    if (DB::connection()->getDriverName() !== 'pgsql') {
-        $this->markTestSkipped('Row-lock concurrency is qualified on PostgreSQL.');
-    }
-
     config()->set('database.connections.cli_race', config('database.connections.'.config('database.default')));
     $this->race = DB::connection('cli_race');
     $this->email = 'race-'.Str::lower(Str::random(10)).'@example.com';
@@ -118,7 +116,7 @@ test('one recovery code presented by eight concurrent logins is accepted exactly
     /** @var Connection $race */
     $race = $this->race;
     $barrier = random_int(1_000_000, 2_000_000_000);
-    $race->select('select pg_advisory_lock(?)', [$barrier]);
+    RaceLocks::hold($race, $barrier);
 
     $processes = [];
     foreach (range(1, 8) as $i) {
@@ -126,11 +124,8 @@ test('one recovery code presented by eight concurrent logins is accepted exactly
     }
 
     // Release them together only once every process has booted and is queued on the key.
-    waitUntil(fn () => (int) $race->scalar(
-        "select count(*) from pg_locks where locktype = 'advisory' and objid = ? and not granted",
-        [$barrier],
-    ) === 8, 'all eight logins reached the barrier', $processes);
-    $race->select('select pg_advisory_unlock(?)', [$barrier]);
+    waitUntil(fn () => RaceLocks::waitingOn($race, $barrier) === 8, 'all eight logins reached the barrier', $processes);
+    RaceLocks::release($race, $barrier);
 
     $results = array_map(cliTokenProcessResult(...), $processes);
     $statuses = array_count_values(array_column($results, 'status'));
@@ -166,12 +161,7 @@ test('a login waiting on the account row reads the recovery codes only after the
 
     $process = startCliTokenProcess($this->email, $this->codes[0], 0);
 
-    // Inside a transaction pg_stat_activity is a snapshot taken on first read; clear it
-    // on every poll or the wait can never be observed.
-    waitUntil(fn () => $race->select('select pg_stat_clear_snapshot()') !== null && (int) $race->scalar(
-        "select count(*) from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid()
-           and wait_event_type = 'Lock' and query ilike '%from \"users\"%for update%'",
-    ) === 1, 'the login queued on the account row lock', [$process]);
+    waitUntil(fn () => RaceLocks::waitingForUpdate($race, 'users') === 1, 'the login queued on the account row lock', [$process]);
 
     // While it waits, the holder spends the code and commits.
     $race->table('users')->where('id', $this->userId)->update([

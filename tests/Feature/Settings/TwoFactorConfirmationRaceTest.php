@@ -1,6 +1,5 @@
 <?php
 
-use Illuminate\Support\Facades\DB;
 use Laravel\Fortify\RecoveryCode;
 use PragmaRX\Google2FA\Google2FA;
 use Tests\Support\TwoFactorRace;
@@ -8,15 +7,11 @@ use Tests\Support\TwoFactorRace;
 /*
  * A CLI login on the password alone, running at the same moment as the confirmation of
  * 2FA, must not leave a password-only CLI token valid once 2FA is confirmed. Real
- * processes with their own PostgreSQL connections; the interleaving is forced
+ * processes with their own database connections, on every supported engine; the interleaving is forced
  * (Tests\Support\TwoFactorRace).
  */
 
 beforeEach(function () {
-    if (DB::connection()->getDriverName() !== 'pgsql') {
-        $this->markTestSkipped('Row-lock concurrency is qualified on PostgreSQL.');
-    }
-
     $this->race = new TwoFactorRace;
     $this->secret = app(Google2FA::class)->generateSecretKey();
     // 2FA enabled (secret and recovery codes generated) but not yet confirmed.
