@@ -248,9 +248,23 @@ test('backup refuses to leave files on remote storage silently out of the backup
     $app = App::factory()->create(['owner_id' => User::factory()->create(['email' => 'o@mozia-br.io'])->id]);
     DB::table('files')->insert(['app_id' => $app->id, 'filename' => 'x', 'path' => 'x', 'mime_type' => 'x', 'size' => 1, 'disk' => 's3', 'created_at' => now(), 'updated_at' => now()]);
 
-    $this->artisan('mozia:backup', ['destination' => brDir(), '--online' => true])
-        ->expectsOutputToContain('A database backup without its files is incomplete')
-        ->assertExitCode(1);
+    // --online is PostgreSQL only (refused first on MySQL and MariaDB), so those engines
+    // reach the storage check in maintenance mode.
+    $mySqlFamily = brEngine()->isMySqlFamily();
+
+    if ($mySqlFamily) {
+        $this->artisan('down');
+    }
+
+    try {
+        $this->artisan('mozia:backup', ['destination' => brDir(), ...($mySqlFamily ? [] : ['--online' => true])])
+            ->expectsOutputToContain('A database backup without its files is incomplete')
+            ->assertExitCode(1);
+    } finally {
+        if ($mySqlFamily) {
+            $this->artisan('up');
+        }
+    }
 });
 
 test('restore refuses a backup encrypted under another key, or with no key', function (): void {
@@ -487,6 +501,10 @@ test('a database restored outside is accepted only when it holds the backup', fu
         expect(DB::table('maintenance_windows')->whereNull('ended_at')->count())->toBe(0)
             ->and(DB::table('maintenance_windows')->count())->toBe($rows)
             ->and(MaintenanceWindow::current())->toBeNull();
+
+        // The real dump tools again: --database-dump needs a MySqlFamilyDumpTool, which the
+        // brTools() stand-in for the restore above is not.
+        app()->offsetUnset(DumpTools::class);
 
         $this->artisan('mozia:backup', ['destination' => brDir(), '--database-dump' => brDump(now()->utc()->format('Y-m-d H:i:s'), $sourceToken)])
             ->expectsOutputToContain('There is no current maintenance window token')

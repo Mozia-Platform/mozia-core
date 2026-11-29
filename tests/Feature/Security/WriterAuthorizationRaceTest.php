@@ -212,10 +212,13 @@ function warLocks(array $statements): array
     return $locks;
 }
 
-/** $name (a table or column) as this connection's grammar quotes it, lowercased. */
+/**
+ * $name (a table or column) as this connection's grammar quotes it, lowercased and with
+ * backticks as double quotes, exactly as warCapture() normalises the statements.
+ */
 function warQ(string $name): string
 {
-    return strtolower(DB::connection()->getQueryGrammar()->wrap($name));
+    return str_replace('`', '"', strtolower(DB::connection()->getQueryGrammar()->wrap($name)));
 }
 
 /** Index of the first statement containing every needle, or null. */
