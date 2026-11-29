@@ -59,9 +59,9 @@ class LogApiRequest
             'endpoint' => $request->path(),
             'status_code' => $response->getStatusCode(),
             'duration_ms' => $durationMs,
-            'request_headers' => $safeHeaders,
-            'request_body' => $requestBody,
-            'response_body' => $responseBody,
+            'request_headers' => $this->withoutNul($safeHeaders),
+            'request_body' => $this->withoutNul($requestBody),
+            'response_body' => $this->withoutNul($responseBody),
             'ip_address' => $request->ip(),
             'created_at' => now(),
         ]);
@@ -103,6 +103,33 @@ class LogApiRequest
         }
 
         return $data;
+    }
+
+    /**
+     * Spell every NUL character (U+0000) in keys and strings as the six characters `\u0000`.
+     *
+     * The log columns are jsonb on PostgreSQL, which cannot store a NUL (22P05). A request
+     * carrying one -- refused with a 422 by record validation (O24) -- otherwise failed here,
+     * after its response was built, and went out as a 500. The other engines store the log
+     * the same way, so it reads alike everywhere.
+     */
+    protected function withoutNul(mixed $data): mixed
+    {
+        if (is_string($data)) {
+            return str_replace("\0", '\u0000', $data);
+        }
+
+        if (! is_array($data)) {
+            return $data;
+        }
+
+        $clean = [];
+
+        foreach ($data as $key => $value) {
+            $clean[is_string($key) ? str_replace("\0", '\u0000', $key) : $key] = $this->withoutNul($value);
+        }
+
+        return $clean;
     }
 
     protected function truncatePayload(mixed $data, int $maxSize = 4096): mixed
