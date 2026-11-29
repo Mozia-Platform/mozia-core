@@ -93,7 +93,7 @@ executors:
     docker:
       - image: cimg/php:8.4.27
       - &mysql84-service
-        image: mysql:8.4.13
+        image: &mysql84-image mysql:8.4.13
         environment:
           MYSQL_DATABASE: testing
           MYSQL_USER: mozia_ci
@@ -112,7 +112,7 @@ executors:
     docker:
       - image: cimg/php:8.4.27
       - &mariadb1011-service
-        image: mariadb:10.11.19
+        image: &mariadb1011-image mariadb:10.11.19
         environment: &mariadb-service-env
           MARIADB_DATABASE: testing
           MARIADB_USER: mozia_ci
@@ -126,7 +126,7 @@ executors:
     docker:
       - image: cimg/php:8.4.27
       - &mariadb114-service
-        image: mariadb:11.4.13
+        image: &mariadb114-image mariadb:11.4.13
         environment: *mariadb-service-env
     resource_class: medium
     environment: *mariadb-env
@@ -429,12 +429,12 @@ commands:
               }' /tmp/signing-key.colons
 
   install-mysql84-client:
+    description: Oracle MySQL 8.4 client tools (mysqldump, mysql) on the job's host, at the server image's patch. From Oracle's apt repository, or, once that no longer serves the patch, from Oracle's versioned download archive with the bundle's signature verified against the same pinned key. G8 on MySQL 8.4 uses them (owner decision Q7); the Docker image carries none.
     parameters:
-      version:
+      server_image:
         type: string
-        default: '8.4.13'
-        description: The server's exact patch (mysql:8.4.13); the client is pinned to it.
-    description: Oracle MySQL 8.4 client tools (mysqldump, mysql) on the job's host, from Oracle's apt repository; the key file is checked by check-signing-key. G8 on MySQL 8.4 uses them (owner decision Q7); the Docker image carries none.
+        default: *mysql84-image
+        description: The MySQL service image; its tag is the client version installed (one place for both).
     steps:
       - run:
           name: Oracle MySQL 8.4 signing key
@@ -444,19 +444,36 @@ commands:
           file: /tmp/mysql.asc
           fingerprint: BCA43417C3B485DD128EC6D4B7B3B788A8D3785C
       - run:
-          name: Oracle MySQL 8.4 client tools
+          name: Oracle MySQL client for << parameters.server_image >>
           command: |
             set -euo pipefail
+            image='<< parameters.server_image >>'; VERSION=${image##*:}
             sudo gpg --dearmor --yes -o /usr/share/keyrings/mysql.gpg /tmp/mysql.asc
             echo "deb [signed-by=/usr/share/keyrings/mysql.gpg] https://repo.mysql.com/apt/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") mysql-8.4-lts" \
               | sudo tee /etc/apt/sources.list.d/mysql.list >/dev/null
-            # Pinned to the server's patch: the LTS repository serves newer (and may keep older) 8.4 patches.
-            sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends \
-              "mysql-community-client=<< parameters.version >>*" "mysql-community-client-core=<< parameters.version >>*" \
-              "mysql-community-client-plugins=<< parameters.version >>*" "mysql-common=<< parameters.version >>*"
+            sudo apt-get update -qq
+            # Pinned to the server's patch: the LTS repository serves the current 8.4 patch, and an
+            # older one may disappear from it once a newer patch ships.
+            if ! sudo apt-get install -y -qq --no-install-recommends \
+                "mysql-community-client=${VERSION}*" "mysql-community-client-core=${VERSION}*" \
+                "mysql-community-client-plugins=${VERSION}*" "mysql-common=${VERSION}*"; then
+              # Oracle's versioned archive (bundle naming per the 8.4 manual, Debian package
+              # installation: mysql-server_MVER-DVER_CPU.deb-bundle.tar), with its detached
+              # signature, verified against the keyring that holds only the pinned key.
+              bundle="mysql-server_${VERSION}-1ubuntu$(. /etc/os-release && echo "$VERSION_ID")_amd64.deb-bundle.tar"
+              echo "apt cannot provide ${VERSION}; installing it from Oracle's archive (${bundle})"
+              curl -fsSLo "/tmp/${bundle}" "https://downloads.mysql.com/archives/get/p/23/file/${bundle}"
+              curl -fsSLo "/tmp/${bundle}.asc" "https://downloads.mysql.com/archives/gpg/?file=${bundle}&p=23"
+              gpgv --keyring /usr/share/keyrings/mysql.gpg "/tmp/${bundle}.asc" "/tmp/${bundle}" \
+                || { echo "the archive bundle's signature does not verify with the pinned key"; exit 1; }
+              mkdir -p /tmp/mysql-debs
+              tar -xf "/tmp/${bundle}" -C /tmp/mysql-debs --wildcards \
+                'mysql-common_*.deb' 'mysql-community-client_*.deb' 'mysql-community-client-core_*.deb' 'mysql-community-client-plugins_*.deb'
+              sudo apt-get install -y -qq --no-install-recommends /tmp/mysql-debs/*.deb
+            fi
             # Output is captured first: under pipefail, `cmd | grep -q` can fail on SIGPIPE.
-            version=$(mysql --version); echo "$version"
-            case "$version" in *"Ver << parameters.version >> "*) ;; *) echo "the installed mysql client is not << parameters.version >>"; exit 1 ;; esac
+            installed=$(mysql --version); echo "$installed"
+            case "$installed" in *"Ver ${VERSION} "*) ;; *) echo "the installed mysql client is not ${VERSION}"; exit 1 ;; esac
             mysqldump --version
             # G8's restore preflight runs the client with --binary-mode --system-command=OFF (infra,
             # 91b2bb9); --system-command needs 8.4.3+.
@@ -469,8 +486,9 @@ commands:
   install-mariadb-client:
     description: MariaDB client tools (mariadb-dump, mariadb) of the server's exact version, from the MariaDB archive; the key file is checked by check-signing-key.
     parameters:
-      version:
+      server_image:
         type: string
+        description: The MariaDB service image; its tag is the client version installed (one place for both).
     steps:
       - run:
           name: MariaDB signing key
@@ -479,20 +497,21 @@ commands:
           file: /tmp/mariadb.asc
           fingerprint: 177F4010FE56CA3336300305F1656F24C74CD1D8
       - run:
-          name: MariaDB << parameters.version >> client tools
+          name: MariaDB client for << parameters.server_image >>
           command: |
             set -euo pipefail
+            image='<< parameters.server_image >>'; VERSION=${image##*:}
             sudo gpg --dearmor --yes -o /usr/share/keyrings/mariadb.gpg /tmp/mariadb.asc
-            echo "deb [signed-by=/usr/share/keyrings/mariadb.gpg] https://archive.mariadb.org/mariadb-<< parameters.version >>/repo/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") main" \
+            echo "deb [signed-by=/usr/share/keyrings/mariadb.gpg] https://archive.mariadb.org/mariadb-${VERSION}/repo/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") main" \
               | sudo tee /etc/apt/sources.list.d/mariadb.list >/dev/null
             # Only the archive's packages: Ubuntu's own mariadb-client could otherwise win the
             # version comparison. Then the exact server version, asserted after install.
             printf 'Package: *\nPin: origin archive.mariadb.org\nPin-Priority: 1001\n' \
               | sudo tee /etc/apt/preferences.d/mariadb-archive >/dev/null
-            sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends "mariadb-client=1:<< parameters.version >>*"
+            sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends "mariadb-client=1:${VERSION}*"
             # Output is captured first: under pipefail, `cmd | grep -q` can fail on SIGPIPE.
-            version=$(mariadb --version); echo "$version"
-            case "$version" in *"<< parameters.version >>-MariaDB"*) ;; *) echo "the installed mariadb client is not << parameters.version >>"; exit 1 ;; esac
+            installed=$(mariadb --version); echo "$installed"
+            case "$installed" in *"${VERSION}-MariaDB"*) ;; *) echo "the installed mariadb client is not ${VERSION}"; exit 1 ;; esac
             mariadb-dump --version
             # G8's restore preflight runs the client with --binary-mode --sandbox (infra, 91b2bb9);
             # --sandbox needs 10.11.8+ / 11.4.2+.
@@ -1206,7 +1225,7 @@ jobs:
             MOZQ_DISPOSABLE: 'yes'
             MOZQ_IMAGE: mozq-core:g15
             MOZQ_DB_ENGINE: mariadb
-            MOZQ_DB_IMAGE: mariadb:11.4.13
+            MOZQ_DB_IMAGE: *mariadb114-image
           command: bash scripts/qualification/g15-docker-runtime.sh
       - store_artifacts:
           path: test-results
@@ -1504,14 +1523,14 @@ workflows:
       - extended-mf-production-install:
           name: extended-production-install-php8.4-mysql84
           engine: mysql84
-          db_image: mysql:8.4.13
+          db_image: *mysql84-image
           mozq_engine: mysql
           requires:
             - approve-extended-mysql-family
       - extended-mf-data-gates:
           name: extended-data-gates-php8.4-mysql84
           engine: mysql84
-          db_image: mysql:8.4.13
+          db_image: *mysql84-image
           mozq_engine: mysql
           client:
             - install-mysql84-client
@@ -1520,14 +1539,14 @@ workflows:
       - extended-mf-realtime-gateway:
           name: extended-realtime-gateway-php8.4-mysql84
           engine: mysql84
-          db_image: mysql:8.4.13
+          db_image: *mysql84-image
           mozq_engine: mysql
           requires:
             - approve-extended-mysql-family
       - extended-mf-integration:
           name: extended-integration-run-php8.4-mysql84
           engine: mysql84
-          db_image: mysql:8.4.13
+          db_image: *mysql84-image
           db_connection: mysql
           integration_service: mysql
           requires:
@@ -1535,7 +1554,7 @@ workflows:
       - extended-mf-integration:
           name: extended-e2e-full-php8.4-mysql84
           engine: mysql84
-          db_image: mysql:8.4.13
+          db_image: *mysql84-image
           db_connection: mysql
           integration_service: mysql
           command: e2e full
@@ -1545,31 +1564,31 @@ workflows:
       - extended-mf-production-install:
           name: extended-production-install-php8.4-mariadb1011
           engine: mariadb1011
-          db_image: mariadb:10.11.19
+          db_image: *mariadb1011-image
           mozq_engine: mariadb
           requires:
             - approve-extended-mysql-family
       - extended-mf-data-gates:
           name: extended-data-gates-php8.4-mariadb1011
           engine: mariadb1011
-          db_image: mariadb:10.11.19
+          db_image: *mariadb1011-image
           mozq_engine: mariadb
           client:
             - install-mariadb-client:
-                version: '10.11.19'
+                server_image: *mariadb1011-image
           requires:
             - approve-extended-mysql-family
       - extended-mf-realtime-gateway:
           name: extended-realtime-gateway-php8.4-mariadb1011
           engine: mariadb1011
-          db_image: mariadb:10.11.19
+          db_image: *mariadb1011-image
           mozq_engine: mariadb
           requires:
             - approve-extended-mysql-family
       - extended-mf-integration:
           name: extended-integration-run-php8.4-mariadb1011
           engine: mariadb1011
-          db_image: mariadb:10.11.19
+          db_image: *mariadb1011-image
           db_connection: mariadb
           integration_service: mariadb1011
           requires:
@@ -1577,7 +1596,7 @@ workflows:
       - extended-mf-integration:
           name: extended-e2e-full-php8.4-mariadb1011
           engine: mariadb1011
-          db_image: mariadb:10.11.19
+          db_image: *mariadb1011-image
           db_connection: mariadb
           integration_service: mariadb1011
           command: e2e full
@@ -1587,31 +1606,31 @@ workflows:
       - extended-mf-production-install:
           name: extended-production-install-php8.4-mariadb114
           engine: mariadb114
-          db_image: mariadb:11.4.13
+          db_image: *mariadb114-image
           mozq_engine: mariadb
           requires:
             - approve-extended-mysql-family
       - extended-mf-data-gates:
           name: extended-data-gates-php8.4-mariadb114
           engine: mariadb114
-          db_image: mariadb:11.4.13
+          db_image: *mariadb114-image
           mozq_engine: mariadb
           client:
             - install-mariadb-client:
-                version: '11.4.13'
+                server_image: *mariadb114-image
           requires:
             - approve-extended-mysql-family
       - extended-mf-realtime-gateway:
           name: extended-realtime-gateway-php8.4-mariadb114
           engine: mariadb114
-          db_image: mariadb:11.4.13
+          db_image: *mariadb114-image
           mozq_engine: mariadb
           requires:
             - approve-extended-mysql-family
       - extended-mf-integration:
           name: extended-integration-run-php8.4-mariadb114
           engine: mariadb114
-          db_image: mariadb:11.4.13
+          db_image: *mariadb114-image
           db_connection: mariadb
           integration_service: mariadb
           requires:
