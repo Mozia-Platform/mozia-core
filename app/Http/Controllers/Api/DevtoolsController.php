@@ -18,13 +18,96 @@ use Modules\Apps\app\Models\App;
 use Modules\Collections\app\Models\Collection;
 use Modules\Records\app\Models\Record;
 
+/**
+ * DevTools API (off unless MOZIA_DEVTOOLS_ENABLED=true; every route then needs
+ * `devtools.read`, replay `devtools.replay`). Only dashboard members reach it: no app key
+ * type holds either capability, and app users are not dashboard users.
+ *
+ * What each route may return:
+ *  - record diagnostics (record versions, records by collection, query explain): record
+ *    data, so they also need `records.read`, and each record passes its read ACL and
+ *    loses its hidden fields, as on the records API;
+ *  - request logs and replay: method, endpoint, status, duration, address and redacted
+ *    headers for anyone with `devtools.read`. The stored request and response bodies are
+ *    other callers' traffic, which no record ACL or field privacy filtered for this
+ *    reader, so they are returned only to a reader who can read all of the app's data
+ *    anyway (canReadLoggedBodies); for everyone else they are null and
+ *    `bodies_withheld` is true;
+ *  - everything passes SensitiveDataRedactor: keys, tokens, secrets, passwords, cookies,
+ *    credentials and email addresses never leave, whoever reads.
+ */
 class DevtoolsController extends Controller
 {
+    public const DEFAULT_LOG_LIMIT = 100;
+
+    /** The most request logs one call returns: the size of the API debugger page. */
+    public const MAX_LOG_LIMIT = 200;
+
     public function __construct(private readonly SensitiveDataRedactor $redactor) {}
+
+    /**
+     * The number of request logs actually returned for a requested one.
+     *
+     * `limit` used to reach the query as sent. A negative value makes the query builder
+     * drop the LIMIT clause, so `?limit=-1` returned every stored request of the app
+     * (30 days by default), as did any very large value.
+     */
+    public static function clampLogLimit(int $limit): int
+    {
+        return max(1, min($limit, self::MAX_LOG_LIMIT));
+    }
+
+    /**
+     * Whether the caller may see the stored request and response bodies of the app's
+     * logged requests.
+     *
+     * Those bodies are what other principals sent and received: an app user's private
+     * record, a field hidden from this member's role. Re-serving them under
+     * `devtools.read` alone let a member read data the records API refuses them. They
+     * are shown only to a caller who could read every record and field of the app
+     * already: one who may manage the app's keys (`keys.manage`, AppPolicy::manageKeys),
+     * which means they can create a master key, and that key bypasses record ACL and
+     * field privacy. The owner and the admin role qualify; super admins pass
+     * Gate::before.
+     */
+    public static function canReadLoggedBodies(App $app): bool
+    {
+        return Gate::allows('manageKeys', $app);
+    }
+
+    /**
+     * One request log as DevTools returns it: redacted, with the bodies withheld unless
+     * $showBodies.
+     *
+     * @return array<string, mixed>
+     */
+    public static function presentLog(ApiRequestLog $log, SensitiveDataRedactor $redactor, bool $showBodies): array
+    {
+        $payload = $log->toArray();
+
+        if (! $showBodies) {
+            $payload['request_body'] = null;
+            $payload['response_body'] = null;
+        }
+
+        $payload = $redactor->redact($payload);
+        $payload['bodies_withheld'] = ! $showBodies;
+
+        return $payload;
+    }
+
+    /**
+     * Record diagnostics return record data: `devtools.read` and `records.read`.
+     */
+    protected function authorizeRecordDiagnostics(App $app): void
+    {
+        Gate::authorize('viewDevtools', $app);
+        Gate::authorize('readRecords', $app);
+    }
 
     public function recordVersions(Request $request, App $app): JsonResponse
     {
-        Gate::authorize('viewDevtools', $app);
+        $this->authorizeRecordDiagnostics($app);
 
         $request->validate([
             'record_id' => 'required|integer',
@@ -60,7 +143,7 @@ class DevtoolsController extends Controller
 
     public function recordsByCollection(Request $request, App $app): JsonResponse
     {
-        Gate::authorize('viewDevtools', $app);
+        $this->authorizeRecordDiagnostics($app);
 
         $request->validate([
             'collection_id' => 'required|integer',
@@ -89,7 +172,7 @@ class DevtoolsController extends Controller
 
     public function queryExplain(Request $request, App $app): JsonResponse
     {
-        Gate::authorize('viewDevtools', $app);
+        $this->authorizeRecordDiagnostics($app);
 
         $request->validate([
             'collection_id' => 'required|integer',
@@ -158,11 +241,13 @@ class DevtoolsController extends Controller
     {
         Gate::authorize('viewDevtools', $app);
 
+        $showBodies = self::canReadLoggedBodies($app);
+
         $logs = ApiRequestLog::where('app_id', $app->id)
             ->orderByDesc('created_at')
-            ->limit((int) $request->input('limit', 100))
+            ->limit(self::clampLogLimit((int) $request->input('limit', self::DEFAULT_LOG_LIMIT)))
             ->get()
-            ->map(fn (ApiRequestLog $log): mixed => $this->redactor->redact($log->toArray()));
+            ->map(fn (ApiRequestLog $log): mixed => self::presentLog($log, $this->redactor, $showBodies));
 
         return response()->json([
             'success' => true,
@@ -182,12 +267,15 @@ class DevtoolsController extends Controller
             ->where('id', $request->input('log_id'))
             ->firstOrFail();
 
+        $showBodies = self::canReadLoggedBodies($app);
+
         return response()->json([
             'success' => true,
             'data' => [
                 'method' => $log->method,
                 'endpoint' => $log->endpoint,
-                'request_body' => $this->redactor->redact($log->request_body),
+                'request_body' => $showBodies ? $this->redactor->redact($log->request_body) : null,
+                'bodies_withheld' => ! $showBodies,
                 'original_status' => $log->status_code,
                 'original_duration_ms' => $log->duration_ms,
             ],

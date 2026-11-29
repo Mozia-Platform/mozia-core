@@ -143,6 +143,17 @@ class AppPolicy
         return $app->userHasPermission($user, Permission::AnalyticsWrite);
     }
 
+    /**
+     * Determine if the user can read the app's records.
+     *
+     * Used by the DevTools record diagnostics, which return record data: `devtools.read`
+     * on its own is not a grant to read records.
+     */
+    public function readRecords(User $user, App $app): bool
+    {
+        return $app->userHasPermission($user, Permission::RecordsRead);
+    }
+
     public function readFiles(User $user, App $app): bool
     {
         return $app->userHasPermission($user, Permission::FilesRead);

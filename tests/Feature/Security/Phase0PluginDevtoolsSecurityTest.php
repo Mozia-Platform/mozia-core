@@ -333,11 +333,12 @@ it('applies record and field ACLs to devtools record diagnostics', function (): 
     config()->set('mozia.devtools.enabled', true);
     $app = App::factory()->create();
     $reader = User::factory()->create();
+    // Record diagnostics need records.read as well as devtools.read (RC2 refinement 5.7).
     AppRole::query()->create([
         'app_id' => $app->id,
         'name' => 'Diagnostics Reader',
         'slug' => 'diagnostics-reader',
-        'permissions' => [Permission::DevtoolsRead->value => true],
+        'permissions' => [Permission::DevtoolsRead->value => true, Permission::RecordsRead->value => true],
         'is_system' => false,
     ]);
     $app->users()->attach($reader->id, ['role' => 'diagnostics-reader']);
