@@ -6,18 +6,24 @@ use App\Http\Middleware\AuthenticateAppUser;
 use App\Http\Middleware\ResolveAppContext;
 use App\Http\Middleware\ThrottleSdkRequests;
 use App\Http\Middleware\ThrottleUnauthenticatedSdkRequests;
+use App\Models\ApiRequestLog;
 use App\Models\AppPlugin;
 use App\Models\User;
 use App\Support\Plugins\PluginManager;
 use Illuminate\Routing\Middleware\SubstituteBindings;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Testing\TestResponse;
+use Modules\Analytics\app\Http\Requests\StoreAnalyticRequest;
 use Modules\Analytics\app\Models\Analytic;
+use Modules\Analytics\app\Services\AnalyticsService;
 use Modules\Apps\app\Models\App;
 use Modules\Apps\app\Models\AppKey;
 use Modules\Apps\app\Models\AppRole;
 use Modules\Apps\app\Models\AppSession;
 use Modules\Apps\app\Models\AppUser;
+use Modules\Collections\app\Models\Collection;
+use Modules\Records\app\Models\Record;
+use Plugins\Payments\PaymentIntentRules;
 use Plugins\Payments\PaymentsPlugin;
 use Plugins\Payments\StripePaymentIntents;
 
@@ -317,7 +323,8 @@ test('analytics.write records events but reads nothing', function (): void {
     test()->postJson("/api/apps/{$app->id}/analytics", ['event' => 'prs_event'], prsKey($app, AppKeyType::JavascriptKey))
         ->assertCreated();
 
-    // A member whose role holds analytics.write only still tracks (membership) but reads nothing.
+    // A member whose role holds analytics.write only tracks (RC2 5.7: the permission, not
+    // membership) but reads nothing.
     test()->actingAs(prsMember($app, 'tracker', [Permission::AnalyticsWrite]), 'sanctum');
     test()->postJson("/api/apps/{$app->id}/analytics", ['event' => 'prs_event'])->assertCreated();
     prsAssertDenied(prsAnalytics($app, ''));
@@ -770,4 +777,479 @@ test('rate-limit config keeps its authorization', function (): void {
     test()->getJson($url, prsKey(prsApp(), AppKeyType::MasterKey))->assertForbidden();
     test()->getJson($url, prsSession(prsApp()))->assertUnauthorized();
     test()->getJson($url)->assertUnauthorized();
+});
+
+/*
+|--------------------------------------------------------------------------
+| RC2 refinement 5.7: analytics ingestion (POST /analytics)
+|--------------------------------------------------------------------------
+|
+| A client ingestion endpoint: keys holding analytics.write (public client keys included)
+| and members whose role holds analytics.write. App users stay refused. Authorization
+| runs before validation; the app comes from the route; names under `platform.` are
+| Core's own; event names and payloads have limits.
+*/
+
+function prsTrack(App $app, array $body, array $headers = []): TestResponse
+{
+    return test()->postJson("/api/apps/{$app->id}/analytics", $body, $headers);
+}
+
+function prsTracked(App $app, string $event = 'ing_event'): int
+{
+    return Analytic::query()->where('app_id', $app->id)->where('event', $event)->count();
+}
+
+test('keys holding analytics.write ingest into their own app only', function (AppKeyType $type, ?array $scopes): void {
+    $app = prsApp();
+    $other = prsApp();
+
+    prsTrack($app, ['event' => 'ing_event', 'payload' => ['page' => '/home'], 'app_id' => $other->id], prsKey($app, $type, $scopes))
+        ->assertCreated()
+        ->assertJsonPath('data.event', 'ing_event')
+        ->assertJsonPath('data.app_id', $app->id);
+
+    // The body's app_id is ignored: the event belongs to the route's app.
+    expect(prsTracked($app))->toBe(1)
+        ->and(prsTracked($other))->toBe(0);
+})->with([
+    'javascript key' => [AppKeyType::JavascriptKey, null],
+    'client key' => [AppKeyType::ClientKey, null],
+    'dotnet key' => [AppKeyType::DotnetKey, null],
+    'rest api key' => [AppKeyType::RestApiKey, null],
+    'rest api key scoped to analytics.write' => [AppKeyType::RestApiKey, ['analytics.write']],
+    'write key' => [AppKeyType::Write, null],
+    'admin key' => [AppKeyType::Admin, null],
+    'master key' => [AppKeyType::MasterKey, null],
+]);
+
+test('keys without analytics.write, app users and outsiders cannot ingest', function (string $who, int $status): void {
+    $app = prsApp();
+    $other = prsApp();
+
+    $headers = match ($who) {
+        'read key' => prsKey($app, AppKeyType::Read),
+        'file key' => prsKey($app, AppKeyType::FileKey),
+        'webhook key' => prsKey($app, AppKeyType::WebhookKey),
+        'rest key scoped to records.read' => prsKey($app, AppKeyType::RestApiKey, ['records.read']),
+        'app user session' => prsSession($app),
+        'app user session with a dashboard login' => prsSession($app),
+        'key of another app' => prsKey($other, AppKeyType::MasterKey),
+        'session of another app' => prsSession($other),
+        'non-member dashboard user', 'no credentials' => [],
+    };
+
+    if ($who === 'app user session with a dashboard login') {
+        test()->actingAs(User::query()->findOrFail($app->owner_id), 'sanctum');
+    }
+
+    if ($who === 'non-member dashboard user') {
+        test()->actingAs(User::query()->findOrFail($other->owner_id), 'sanctum');
+    }
+
+    prsTrack($app, ['event' => 'ing_event'], $headers)->assertStatus($status)->assertJsonPath('success', false);
+
+    expect(prsTracked($app))->toBe(0);
+})->with([
+    ['read key', 403],
+    ['file key', 403],
+    ['webhook key', 403],
+    ['rest key scoped to records.read', 403],
+    ['app user session', 403],
+    ['app user session with a dashboard login', 403],
+    ['key of another app', 403],
+    ['session of another app', 401],
+    ['non-member dashboard user', 403],
+    ['no credentials', 401],
+]);
+
+test('members need analytics.write to ingest, not membership', function (string $who, bool $allowed): void {
+    $app = prsApp();
+
+    $member = match ($who) {
+        'owner' => User::query()->findOrFail($app->owner_id),
+        'custom role with analytics.write' => prsMember($app, 'tracker', [Permission::AnalyticsWrite]),
+        'custom role with analytics.read' => prsMember($app, 'analyst', [Permission::AnalyticsRead]),
+        'custom role with records.read' => prsMember($app, 'reader', [Permission::RecordsRead]),
+        default => tap(User::factory()->create(), fn (User $u) => $app->users()->attach($u->id, ['role' => $who])),
+    };
+
+    test()->actingAs($member, 'sanctum');
+    $response = prsTrack($app, ['event' => 'ing_event']);
+
+    if ($allowed) {
+        $response->assertCreated();
+        expect(prsTracked($app))->toBe(1);
+    } else {
+        $response->assertForbidden()->assertJsonPath('success', false);
+        expect(prsTracked($app))->toBe(0);
+    }
+})->with([
+    ['owner', true],
+    ['admin', true],
+    ['custom role with analytics.write', true],
+    ['editor', false],
+    ['viewer', false],
+    ['custom role with analytics.read', false],
+    ['custom role with records.read', false],
+]);
+
+test('a refused caller gets 403 for an invalid body too, never a 422', function (): void {
+    $app = prsApp();
+    test()->actingAs(tap(User::factory()->create(), fn (User $u) => $app->users()->attach($u->id, ['role' => 'viewer'])), 'sanctum');
+
+    prsTrack($app, [])->assertForbidden();
+    prsTrack($app, ['event' => str_repeat('x', 300)])->assertForbidden();
+    prsTrack($app, ['event' => 'ing_event'], prsKey($app, AppKeyType::Read))->assertForbidden();
+});
+
+test('invalid events are refused with 422 and nothing is stored', function (array $body, string $field): void {
+    $app = prsApp();
+
+    prsTrack($app, $body, prsKey($app, AppKeyType::JavascriptKey))
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors([$field]);
+
+    expect(Analytic::query()->where('app_id', $app->id)->count())->toBe(3);
+})->with([
+    'no event' => [['payload' => ['a' => 1]], 'event'],
+    'event not a string' => [['event' => ['x']], 'event'],
+    'event too long' => [['event' => str_repeat('e', StoreAnalyticRequest::MAX_EVENT_LENGTH + 1)], 'event'],
+    'event with a control character' => [['event' => "ing\u{0007}event"], 'event'],
+    'event with a newline inside' => [['event' => "ing\nevent"], 'event'],
+    'reserved platform. prefix' => [['event' => 'platform.RecordCreated', 'payload' => ['app_user_id' => 1]], 'event'],
+    'reserved prefix, other case' => [['event' => 'Platform.RecordCreated'], 'event'],
+    'payload not an object' => [['event' => 'ing_event', 'payload' => 'text'], 'payload'],
+    'payload too many fields' => [['event' => 'ing_event', 'payload' => array_fill_keys(array_map(fn (int $i): string => "f{$i}", range(1, StoreAnalyticRequest::MAX_PAYLOAD_FIELDS + 1)), 1)], 'payload'],
+    'payload too deep' => [['event' => 'ing_event', 'payload' => ['a' => ['b' => ['c' => ['d' => ['e' => ['f' => 1]]]]]]], 'payload'],
+    'payload too large' => [['event' => 'ing_event', 'payload' => ['blob' => str_repeat('x', StoreAnalyticRequest::MAX_PAYLOAD_BYTES)]], 'payload'],
+]);
+
+test('events at the limits are accepted and stored as sent', function (): void {
+    $app = prsApp();
+    $payload = [
+        'a' => ['b' => ['c' => ['d' => ['e' => 'deepest allowed']]]],
+        'user_id' => 'client-asserted-42',
+        'blob' => str_repeat('x', StoreAnalyticRequest::MAX_PAYLOAD_BYTES - 200),
+    ];
+
+    prsTrack($app, ['event' => 'Checkout: step 2 / ünïcode', 'payload' => $payload], prsKey($app, AppKeyType::JavascriptKey))
+        ->assertCreated();
+    prsTrack($app, ['event' => str_repeat('e', StoreAnalyticRequest::MAX_EVENT_LENGTH)], prsKey($app, AppKeyType::JavascriptKey))
+        ->assertCreated();
+    // `platform` without the dot is an ordinary name.
+    prsTrack($app, ['event' => 'platform_tour_started'], prsKey($app, AppKeyType::JavascriptKey))
+        ->assertCreated();
+
+    $stored = Analytic::query()->where('app_id', $app->id)->where('event', 'Checkout: step 2 / ünïcode')->firstOrFail();
+
+    // Stored as data, no identity derived from it.
+    expect($stored->payload['user_id'])->toBe('client-asserted-42')
+        ->and(array_keys($stored->getAttributes()))->not->toContain('user_id')
+        ->and(StoreAnalyticRequest::depth($payload))->toBe(StoreAnalyticRequest::MAX_PAYLOAD_DEPTH);
+});
+
+test('the server still records its own platform. events', function (): void {
+    $app = prsApp();
+
+    app(AnalyticsService::class)->track($app, [
+        'event' => 'platform.RecordCreated',
+        'payload' => ['app_user_id' => 7],
+    ]);
+
+    expect(prsTracked($app, 'platform.RecordCreated'))->toBe(1);
+});
+
+test('ingestion is rate limited per principal', function (): void {
+    prsLimits(perPrincipal: 2);
+    $app = prsApp();
+    $key = prsKey($app, AppKeyType::JavascriptKey);
+
+    prsTrack($app, ['event' => 'ing_event'], $key)->assertCreated();
+    prsTrack($app, ['event' => 'ing_event'], $key)->assertCreated();
+    prsAssertRateLimited(prsTrack($app, ['event' => 'ing_event'], $key), 2);
+
+    expect(prsTracked($app))->toBe(2);
+});
+
+/*
+|--------------------------------------------------------------------------
+| RC2 refinement 5.7: DevTools contract
+|--------------------------------------------------------------------------
+|
+| Logged request and response bodies are other callers' traffic: only a reader who can
+| read all of the app's data anyway (keys.manage: owner, admin role) gets them. Record
+| diagnostics need records.read, the event log page analytics.read. The log list is
+| clamped to 1..200. Credentials never leave.
+*/
+
+function prsDevtoolsReader(App $app, array $permissions): User
+{
+    return prsMember($app, 'diag-'.substr(md5(serialize($permissions)), 0, 8), $permissions);
+}
+
+function prsLoggedRequest(App $app): ApiRequestLog
+{
+    return ApiRequestLog::query()->create([
+        'app_id' => $app->id,
+        'method' => 'POST',
+        'endpoint' => "api/apps/{$app->id}/collections/1/records",
+        'status_code' => 201,
+        'duration_ms' => 3.5,
+        'request_headers' => ['accept' => 'application/json'],
+        'request_body' => ['data' => ['diary' => 'REQ-BODY-CANARY']],
+        'response_body' => ['data' => ['diary' => 'RESP-BODY-CANARY']],
+        'ip_address' => '203.0.113.9',
+        'created_at' => now(),
+    ]);
+}
+
+test('logged bodies are shown only to readers who can read all of the app data', function (string $who, bool $bodies): void {
+    config()->set('mozia.devtools.enabled', true);
+    $app = prsApp();
+    prsLoggedRequest($app);
+
+    $reader = match ($who) {
+        'owner' => User::query()->findOrFail($app->owner_id),
+        'admin role' => tap(User::factory()->create(), fn (User $u) => $app->users()->attach($u->id, ['role' => 'admin'])),
+        'devtools.read and keys.manage' => prsDevtoolsReader($app, [Permission::DevtoolsRead, Permission::KeysManage]),
+        'devtools.read only' => prsDevtoolsReader($app, [Permission::DevtoolsRead]),
+        'devtools.read and records.read' => prsDevtoolsReader($app, [Permission::DevtoolsRead, Permission::RecordsRead]),
+    };
+
+    $response = test()->actingAs($reader, 'sanctum')->getJson("/api/apps/{$app->id}/devtools/api-logs");
+
+    $response->assertOk()
+        ->assertJsonPath('data.0.method', 'POST')
+        ->assertJsonPath('data.0.ip_address', '203.0.113.9')
+        ->assertJsonPath('data.0.bodies_withheld', ! $bodies);
+
+    if ($bodies) {
+        expect($response->getContent())->toContain('REQ-BODY-CANARY')->toContain('RESP-BODY-CANARY');
+    } else {
+        $response->assertJsonPath('data.0.request_body', null)->assertJsonPath('data.0.response_body', null);
+        expect($response->getContent())->not->toContain('REQ-BODY-CANARY')->not->toContain('RESP-BODY-CANARY');
+    }
+})->with([
+    ['owner', true],
+    ['admin role', true],
+    ['devtools.read and keys.manage', true],
+    ['devtools.read only', false],
+    ['devtools.read and records.read', false],
+]);
+
+test('replay withholds the stored body from a reader who cannot read all of the app data', function (): void {
+    config()->set('mozia.devtools.enabled', true);
+    $app = prsApp();
+    $log = prsLoggedRequest($app);
+    $replayer = prsDevtoolsReader($app, [Permission::DevtoolsRead, Permission::DevtoolsReplay]);
+
+    $response = test()->actingAs($replayer, 'sanctum')
+        ->postJson("/api/apps/{$app->id}/devtools/replay", ['log_id' => $log->id]);
+
+    $response->assertOk()
+        ->assertJsonPath('data.method', 'POST')
+        ->assertJsonPath('data.request_body', null)
+        ->assertJsonPath('data.bodies_withheld', true);
+    expect($response->getContent())->not->toContain('REQ-BODY-CANARY');
+
+    test()->actingAs(User::query()->findOrFail($app->owner_id), 'sanctum')
+        ->postJson("/api/apps/{$app->id}/devtools/replay", ['log_id' => $log->id])
+        ->assertOk()
+        ->assertJsonPath('data.request_body.data.diary', 'REQ-BODY-CANARY')
+        ->assertJsonPath('data.bodies_withheld', false);
+});
+
+test('the API debugger page applies the same body rule', function (): void {
+    config()->set('mozia.devtools.enabled', true);
+    $app = prsApp();
+    prsLoggedRequest($app);
+
+    test()->actingAs(prsDevtoolsReader($app, [Permission::DevtoolsRead]))
+        ->get("/apps/{$app->id}/devtools/api-debugger")
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->component('apps/devtools/api-debugger')
+            ->where('logs.0.request_body', null)
+            ->where('logs.0.response_body', null)
+            ->where('logs.0.bodies_withheld', true));
+
+    test()->actingAs(User::query()->findOrFail($app->owner_id))
+        ->get("/apps/{$app->id}/devtools/api-debugger")
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->where('logs.0.request_body.data.diary', 'REQ-BODY-CANARY')
+            ->where('logs.0.bodies_withheld', false));
+});
+
+test('the request log list is clamped to 1..200', function (mixed $limit, int $returned): void {
+    config()->set('mozia.devtools.enabled', true);
+    $app = prsApp();
+    $now = now()->toDateTimeString();
+    ApiRequestLog::query()->insert(array_map(fn (int $i): array => [
+        'app_id' => $app->id,
+        'method' => 'GET',
+        'endpoint' => "api/clamp/{$i}",
+        'status_code' => 200,
+        'created_at' => $now,
+    ], range(1, 205)));
+
+    $query = $limit === null ? '' : "?limit={$limit}";
+
+    test()->actingAs(User::query()->findOrFail($app->owner_id), 'sanctum')
+        ->getJson("/api/apps/{$app->id}/devtools/api-logs{$query}")
+        ->assertOk()
+        ->assertJsonCount($returned, 'data');
+})->with([
+    'default' => [null, 100],
+    'negative' => [-1, 1],
+    'zero' => [0, 1],
+    'small' => [3, 3],
+    'huge' => [99999, 200],
+]);
+
+test('record diagnostics need records.read as well as devtools.read', function (): void {
+    config()->set('mozia.devtools.enabled', true);
+    $app = prsApp();
+    $collection = Collection::factory()->create(['app_id' => $app->id]);
+    $record = Record::factory()->create([
+        'app_id' => $app->id,
+        'collection_id' => $collection->id,
+        'data' => ['title' => 'DIAG-RECORD-CANARY'],
+    ]);
+
+    $calls = [
+        fn () => test()->getJson("/api/apps/{$app->id}/devtools/record-versions?record_id={$record->id}"),
+        fn () => test()->getJson("/api/apps/{$app->id}/devtools/records-by-collection?collection_id={$collection->id}"),
+        fn () => test()->postJson("/api/apps/{$app->id}/devtools/query/explain", ['collection_id' => $collection->id]),
+    ];
+
+    test()->actingAs(prsDevtoolsReader($app, [Permission::DevtoolsRead]), 'sanctum');
+    foreach ($calls as $call) {
+        $response = $call();
+        $response->assertForbidden();
+        expect($response->getContent())->not->toContain('DIAG-RECORD-CANARY');
+    }
+
+    test()->actingAs(prsDevtoolsReader($app, [Permission::DevtoolsRead, Permission::RecordsRead]), 'sanctum');
+    foreach ($calls as $call) {
+        $call()->assertOk();
+    }
+});
+
+test('the DevTools event log page needs analytics.read as well as devtools.read', function (): void {
+    config()->set('mozia.devtools.enabled', true);
+    $app = prsApp();
+
+    test()->actingAs(prsDevtoolsReader($app, [Permission::DevtoolsRead]))
+        ->get("/apps/{$app->id}/devtools/event-logs")
+        ->assertForbidden();
+
+    test()->actingAs(prsDevtoolsReader($app, [Permission::DevtoolsRead, Permission::AnalyticsRead]))
+        ->get("/apps/{$app->id}/devtools/event-logs")
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page->component('apps/devtools/event-logs')->has('events'));
+});
+
+test('credentials sent by a client never come back through the request log', function (): void {
+    config()->set('mozia.devtools.enabled', true);
+    $app = prsApp();
+    $key = prsKey($app, AppKeyType::JavascriptKey);
+    $session = prsSession($app);
+
+    prsTrack($app, ['event' => 'ing_event', 'payload' => ['password' => 'PW-CANARY', 'api_key' => 'KEY-CANARY']], $key)
+        ->assertCreated();
+    prsTrack($app, ['event' => 'ing_event'], $session)->assertForbidden();
+
+    $response = test()->actingAs(User::query()->findOrFail($app->owner_id), 'sanctum')
+        ->getJson("/api/apps/{$app->id}/devtools/api-logs");
+
+    $response->assertOk();
+    expect(ApiRequestLog::query()->where('app_id', $app->id)->count())->toBeGreaterThanOrEqual(2)
+        ->and($response->getContent())
+        ->not->toContain($key['X-Mozia-App-Key'])
+        ->not->toContain($session['X-Mozia-Session-Token'])
+        ->not->toContain('PW-CANARY')
+        ->not->toContain('KEY-CANARY');
+});
+
+/*
+|--------------------------------------------------------------------------
+| RC2 refinement 5.7: payment amounts
+|--------------------------------------------------------------------------
+|
+| The developer sets the price; Core refuses with 422, before the provider, what the
+| provider could never accept. The provider here is always the fake.
+*/
+
+test('invalid amounts, currencies and metadata are refused before the provider', function (array $body, string $field): void {
+    prsEnablePayments();
+    $provider = prsFakeProvider();
+    $app = prsPaymentsApp();
+
+    $response = prsIntent($app, prsKey($app, AppKeyType::JavascriptKey), $body);
+
+    prsAssertNoCharge($response, $provider, 422);
+    $response->assertJsonValidationErrors([$field]);
+})->with([
+    'no amount' => [['currency' => 'usd'], 'amount'],
+    'zero' => [['amount' => 0], 'amount'],
+    'negative' => [['amount' => -500], 'amount'],
+    'below the floor' => [['amount' => PaymentIntentRules::MIN_AMOUNT - 1], 'amount'],
+    'above eight digits' => [['amount' => PaymentIntentRules::MAX_AMOUNT + 1], 'amount'],
+    'beyond PHP integers' => [['amount' => 1e20], 'amount'],
+    'fraction' => [['amount' => 500.5], 'amount'],
+    'integral float' => [['amount' => 500.0], 'amount'],
+    'decimal string' => [['amount' => '5.00'], 'amount'],
+    'signed string' => [['amount' => '-500'], 'amount'],
+    'exponent string' => [['amount' => '5e2'], 'amount'],
+    'text' => [['amount' => '500abc'], 'amount'],
+    'boolean' => [['amount' => true], 'amount'],
+    'array' => [['amount' => [500]], 'amount'],
+    'three-decimal currency not ending in 0' => [['amount' => 1005, 'currency' => 'kwd'], 'amount'],
+    'unknown currency' => [['amount' => 500, 'currency' => 'xyz'], 'currency'],
+    'precious metal code' => [['amount' => 500, 'currency' => 'xau'], 'currency'],
+    'two letters' => [['amount' => 500, 'currency' => 'us'], 'currency'],
+    'four letters' => [['amount' => 500, 'currency' => 'usdd'], 'currency'],
+    'currency not a string' => [['amount' => 500, 'currency' => 840], 'currency'],
+    'metadata not an object' => [['amount' => 500, 'metadata' => 'order-1'], 'metadata'],
+    'metadata with 50 keys besides app_id' => [['amount' => 500, 'metadata' => array_fill_keys(array_map(fn (int $i): string => "k{$i}", range(1, 50)), 'v')], 'metadata'],
+    'metadata key over 40 characters' => [['amount' => 500, 'metadata' => [str_repeat('k', 41) => 'v']], 'metadata'],
+    'metadata key with brackets' => [['amount' => 500, 'metadata' => ['a[b]' => 'v']], 'metadata'],
+    'metadata nested value' => [['amount' => 500, 'metadata' => ['order' => ['id' => 1]]], 'metadata'],
+    'metadata boolean value' => [['amount' => 500, 'metadata' => ['paid' => true]], 'metadata'],
+    'metadata value over 500 characters' => [['amount' => 500, 'metadata' => ['note' => str_repeat('n', 501)]], 'metadata'],
+]);
+
+test('valid amounts reach the provider normalized', function (array $body, int $amount, string $currency): void {
+    prsEnablePayments();
+    $provider = prsFakeProvider();
+    $app = prsPaymentsApp();
+
+    prsIntent($app, prsKey($app, AppKeyType::JavascriptKey), $body)->assertOk();
+
+    expect($provider->calls)->toHaveCount(1)
+        ->and($provider->calls[0]['params']['amount'])->toBe($amount)
+        ->and($provider->calls[0]['params']['currency'])->toBe($currency);
+})->with([
+    'the floor' => [['amount' => PaymentIntentRules::MIN_AMOUNT], PaymentIntentRules::MIN_AMOUNT, 'usd'],
+    'eight digits' => [['amount' => PaymentIntentRules::MAX_AMOUNT], PaymentIntentRules::MAX_AMOUNT, 'usd'],
+    'digit string' => [['amount' => '500'], 500, 'usd'],
+    'zero-decimal currency, uppercase' => [['amount' => 500, 'currency' => 'JPY'], 500, 'jpy'],
+    'three-decimal currency ending in 0' => [['amount' => 1000, 'currency' => 'kwd'], 1000, 'kwd'],
+    'euro' => [['amount' => 1999, 'currency' => 'eur'], 1999, 'eur'],
+]);
+
+test('metadata at the provider limits is passed with app_id set by Core', function (): void {
+    prsEnablePayments();
+    $provider = prsFakeProvider();
+    $app = prsPaymentsApp();
+    $metadata = array_fill_keys(array_map(fn (int $i): string => "k{$i}", range(1, 49)), str_repeat('v', 500));
+    $metadata[str_repeat('k', 40)] = 7;
+    unset($metadata['k49']);
+
+    prsIntent($app, prsKey($app, AppKeyType::JavascriptKey), ['amount' => 500, 'metadata' => $metadata])->assertOk();
+
+    expect($provider->calls[0]['params']['metadata'])->toHaveCount(PaymentIntentRules::MAX_METADATA_KEYS)
+        ->and($provider->calls[0]['params']['metadata']['app_id'])->toBe((string) $app->id);
 });
