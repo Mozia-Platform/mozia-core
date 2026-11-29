@@ -116,6 +116,18 @@ class AppPolicy
         return $app->userHasPermission($user, Permission::AppUsersRead);
     }
 
+    /**
+     * Determine if the user can export the app's analytics events.
+     *
+     * MZ-2026-008: the analytics export plugin returned the app's events to anyone the
+     * app context admitted. Membership alone is not enough for a bulk export: the role
+     * must carry `analytics.read`, which every system role (admin, editor, viewer) has.
+     */
+    public function viewAnalytics(User $user, App $app): bool
+    {
+        return $app->userHasPermission($user, Permission::AnalyticsRead);
+    }
+
     public function readFiles(User $user, App $app): bool
     {
         return $app->userHasPermission($user, Permission::FilesRead);
