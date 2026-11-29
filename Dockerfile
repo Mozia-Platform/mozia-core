@@ -137,7 +137,10 @@ RUN set -e; \
 
 # MariaDB client tools (mariadb-dump, mariadb) for backups on MariaDB 10.11 and 11.4.
 # mariadb-dump reads servers of its own series or older, so the client must be at least the
-# newest supported series, 11.4; the check fails the build otherwise.
+# newest supported series, 11.4; the check fails the build otherwise. mozia:restore runs the
+# client with --binary-mode --sandbox (MariaDbDumpTool::RESTORE_SAFETY), so no client command
+# in a dump runs; --sandbox exists from MariaDB 11.4.2 / 10.11.8, and the build fails unless
+# this client lists both options.
 #
 # MySQL 8.4 is different. Alpine ships no Oracle client, Oracle's Linux binaries need glibc
 # (this image is musl), and mariadb-dump is not a supported client for MySQL 8.4. By the
@@ -155,7 +158,12 @@ RUN set -e; \
     if [ -z "$series" ] || [ "$major" -lt 11 ] || { [ "$major" -eq 11 ] && [ "$minor" -lt 4 ]; }; then \
         echo "FAIL: mariadb-dump is not MariaDB 11.4 or newer: $version" >&2; exit 1; \
     fi; \
-    mariadb --version; \
+    client="$(mariadb --version)"; echo "$client"; \
+    for option in --binary-mode --sandbox; do \
+        if ! mariadb --help 2>/dev/null | grep -qE -- "(^|[^-[:alnum:]])${option}([^-[:alnum:]]|$)"; then \
+            echo "FAIL: the mariadb client has no ${option} option (needs MariaDB 11.4.2 or newer): $client" >&2; exit 1; \
+        fi; \
+    done; \
     for path in /usr/bin/mysql*; do \
         [ -e "$path" ] || [ -L "$path" ] || continue; \
         case "$(readlink -f "$path" 2>/dev/null)" in \

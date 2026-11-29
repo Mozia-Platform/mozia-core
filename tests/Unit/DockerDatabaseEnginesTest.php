@@ -28,6 +28,8 @@ it('ships mariadb-dump and no MariaDB binary under a MySQL name', function (): v
 
     expect($dockerfile)->toContain('apk add --no-cache mariadb-client')
         ->toContain('mariadb-dump --version')
+        // The restore client's hardening flags exist in the image's client (QA2-DB12-14).
+        ->toContain('for option in --binary-mode --sandbox; do')
         ->toContain('for path in /usr/bin/mysql*; do')
         ->toContain('for tool in mysqldump mysql; do')
         ->toContain('FAIL: $tool is still on PATH')
