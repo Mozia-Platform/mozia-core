@@ -154,8 +154,15 @@ abstract class MySqlFamilyDumpTool implements DatabaseDumpTool
             $this->dumpBinary(),
         ));
 
-        // The dump took its own snapshot; in maintenance mode it must hold the same rows.
-        $this->ensureCovers(MySqlDumpInspection::of($file, MaintenanceWindow::TABLE), 'The dump just made');
+        // The dump took its own snapshot; in maintenance mode it must hold the same rows. A
+        // line the inspection does not know is named here, not left to surface as missing rows.
+        $inspection = MySqlDumpInspection::of($file, MaintenanceWindow::TABLE);
+
+        if ($inspection->unexpected !== null) {
+            throw new RuntimeException("The dump just made contains \"{$inspection->unexpected}\", which is not a line Mozia knows {$this->dumpBinary()} to write.");
+        }
+
+        $this->ensureCovers($inspection, 'The dump just made');
 
         return $result;
     }
