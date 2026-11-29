@@ -2,7 +2,7 @@
 
 namespace Modules\Analytics\app\Services;
 
-use Illuminate\Support\Facades\DB;
+use App\Support\Database\Dialect\DialectResolver;
 use Modules\Analytics\app\Models\Analytic;
 use Modules\Apps\app\Models\App;
 
@@ -95,11 +95,10 @@ class AnalyticsService
     {
         $since = now()->subDays($days)->startOfDay();
 
-        $dateExpr = DB::getDriverName() === 'pgsql'
-            ? 'created_at::date'
-            : 'DATE(created_at)';
+        $query = Analytic::query();
+        $dateExpr = app(DialectResolver::class)->for($query->getConnection())->json()->calendarDate('created_at');
 
-        $results = Analytic::query()
+        $results = $query
             ->where('app_id', $app->id)
             ->where('created_at', '>=', $since)
             ->selectRaw("{$dateExpr} as date, count(*) as count")

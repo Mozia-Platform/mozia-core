@@ -7,7 +7,8 @@ use App\Support\Database\Dialect\SqlFragment;
 
 /**
  * records.data is jsonb. `->` keeps a value as jsonb, `->>` renders it as text, and
- * jsonb_typeof() reads the stored type. Moved unchanged from RecordQueryBuilder.
+ * jsonb_typeof() reads the stored type. Moved unchanged from RecordQueryBuilder, except
+ * the D4 string comparison and sort key.
  */
 class PostgresJsonSql implements JsonSql
 {
@@ -72,14 +73,51 @@ class PostgresJsonSql implements JsonSql
         return new SqlFragment("({$stringExpr} IS NOT NULL AND {$stringExpr} = ?)", [$value]);
     }
 
+    /**
+     * [PG-CHANGE D4] (PGC-4): byte order. Under the database collation (en_US.UTF-8 on
+     * most installs) "a" < "B", and the answer changed with the server's locale; "C"
+     * compares the UTF-8 bytes, which is code point order, the order the MySQL family
+     * gives with a binary comparison.
+     */
     public function stringComparisonValue(string $field): string
     {
-        return $this->stringValue($field);
+        return "({$this->stringValue($field)} COLLATE \"C\")";
     }
 
+    /**
+     * [PG-CHANGE D4, D4a] (PGC-4, PGC-5): strings and booleans only, in byte order.
+     *
+     * The key used to be `data->>'f'`, the text rendering of anything stored, so arrays
+     * and objects sorted among the strings by their jsonb rendering, and numbers did too
+     * on a field declared as text. No other engine renders containers and numbers the same
+     * way (key order, spacing, `1.50` against `1.5`), so they leave the text key: numbers
+     * are ordered by numericValue(), which every ordering now puts first, and containers
+     * and JSON null join the missing group.
+     */
     public function textSortKey(string $field): string
     {
-        return $this->textPath($field);
+        $json = $this->jsonPath($field);
+        $text = $this->textPath($field);
+
+        return "((CASE jsonb_typeof({$json}) WHEN 'string' THEN {$text} WHEN 'boolean' THEN {$text} END) COLLATE \"C\")";
+    }
+
+    /** A bound number is compared as numeric already. */
+    public function numericOperand(): string
+    {
+        return '?';
+    }
+
+    /** The key is never cut on PostgreSQL. */
+    public function textSortOperand(): string
+    {
+        return '?';
+    }
+
+    /** Moved unchanged from AnalyticsService::getEventsOverTime(). */
+    public function calendarDate(string $column): string
+    {
+        return "{$column}::date";
     }
 
     /**

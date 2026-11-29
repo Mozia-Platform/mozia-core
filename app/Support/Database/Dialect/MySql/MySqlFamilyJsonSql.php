@@ -8,14 +8,47 @@ use App\Support\Database\Dialect\SqlFragment;
 /**
  * MySQL stores JSON in a binary, normalised form; MariaDB stores it as LONGTEXT with a
  * JSON_VALID check, verbatim. JSON_EXTRACT returns JSON (a JSON null is not SQL NULL),
- * so the scalar expressions read JSON_TYPE() and unquote. Moved unchanged from
- * RecordQueryBuilder; the P2 path quoting and the P4 text key are DB-4.
+ * so the scalar expressions read JSON_TYPE() and unquote.
+ *
+ * Record order and string comparison are byte order (D4): a binary cast, which is the
+ * same on MySQL and MariaDB whatever the column and connection collations are, compares
+ * the UTF-8 bytes -- code point order -- with trailing spaces significant, as COLLATE "C"
+ * does on PostgreSQL.
  */
 class MySqlFamilyJsonSql implements JsonSql
 {
+    /**
+     * Q7: how much of a text sort key takes part in the order, in bytes. Both engines sort
+     * only the first `max_sort_length` bytes of a string (1024 by default), while `=` and
+     * `>` compare all of it, so an uncut key let the ORDER BY and the cursor comparator
+     * disagree about two long strings that share a prefix, and a walk skipped or repeated
+     * them. The key and the cursor value are cut to the same 1024 bytes instead; strings
+     * equal that far are ordered by id. `max_sort_length` must stay at 1024 or above.
+     */
+    public const SORT_KEY_BYTES = 1024;
+
+    /**
+     * P2: every member is quoted. `$.10` is a syntax error on MySQL (3143) and `$.9lives`
+     * is not a valid unquoted member either, so a digit-leading key -- first-class since R6
+     * -- answered 500. A quoted member is always an object key, never an array index, which
+     * is also what PostgreSQL's `->'10'` means.
+     *
+     * RecordQueryParser::validateFieldName() admits only [a-zA-Z0-9_] segments, so nothing
+     * inside the quotes needs escaping; anything else is refused here rather than built.
+     */
     public function textPath(string $field): string
     {
-        return "json_extract(data, '\$.{$field}')";
+        $members = '';
+
+        foreach (explode('.', $field) as $member) {
+            if (preg_match('/^[a-zA-Z0-9_]+$/', $member) !== 1) {
+                throw new \InvalidArgumentException("Invalid record field path [{$field}].");
+            }
+
+            $members .= ".\"{$member}\"";
+        }
+
+        return "json_extract(data, '\${$members}')";
     }
 
     public function jsonPath(string $field): string
@@ -96,13 +129,50 @@ class MySqlFamilyJsonSql implements JsonSql
         );
     }
 
+    /**
+     * D4: byte order. The comparison used to follow the collation of the JSON_UNQUOTE()
+     * result, which is not the same on MySQL and MariaDB and is PAD SPACE on MariaDB's
+     * utf8mb4_bin. A bound string compared with a binary string is compared as binary.
+     */
     public function stringComparisonValue(string $field): string
     {
-        return $this->stringValue($field);
+        return "CAST({$this->stringValue($field)} AS BINARY)";
     }
 
+    /**
+     * P4, D4, D4a: the text of a stored string or boolean, in byte order, cut to
+     * SORT_KEY_BYTES (Q7). The key used to be the JSON_EXTRACT() result itself: a JSON
+     * value on MySQL, and on MariaDB the quoted rendering, so `"b"` sorted by its quote
+     * mark and containers and numbers sorted among the strings.
+     */
     public function textSortKey(string $field): string
     {
-        return $this->textPath($field);
+        $json = $this->textPath($field);
+        $bytes = self::SORT_KEY_BYTES;
+
+        return "LEFT(CAST((CASE JSON_TYPE({$json}) WHEN 'STRING' THEN JSON_UNQUOTE({$json}) "
+            ."WHEN 'BOOLEAN' THEN JSON_UNQUOTE({$json}) END) AS BINARY), {$bytes})";
+    }
+
+    /**
+     * Q9: MySQL compares a DECIMAL with a string operand as DOUBLE, and PDO sends a PHP
+     * float as a string, so `0.1` was compared inexactly. The operand is made the same
+     * DECIMAL(65,30) as numericValue().
+     */
+    public function numericOperand(): string
+    {
+        return 'CAST(? AS DECIMAL(65,30))';
+    }
+
+    /** Q7: the cursor value cut exactly as textSortKey() cuts the stored one. */
+    public function textSortOperand(): string
+    {
+        return 'LEFT(CAST(? AS BINARY), '.self::SORT_KEY_BYTES.')';
+    }
+
+    /** Moved unchanged from AnalyticsService::getEventsOverTime() (also SQLite's form). */
+    public function calendarDate(string $column): string
+    {
+        return "DATE({$column})";
     }
 }

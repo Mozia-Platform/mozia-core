@@ -209,7 +209,7 @@ it('rolls a failed collection delete back completely: collection, records and fi
     ]);
     $indexes = app(SchemaIndexManager::class);
     $indexes->sync($collection);
-    $indexName = $indexes->indexName($collection->id, 'sku');
+    $indexName = $indexes->indexName($collection->id, 'sku', 'string');
     Record::factory()->count(2)->create(['app_id' => $app->id, 'collection_id' => $collection->id, 'data' => ['sku' => 'a']]);
 
     expect(DB::table('pg_indexes')->where('indexname', $indexName)->exists())->toBeTrue();

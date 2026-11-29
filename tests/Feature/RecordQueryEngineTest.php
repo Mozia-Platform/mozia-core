@@ -403,8 +403,10 @@ test('$and logical operator returns records matching all conditions', function (
     $response->assertOk();
     expect($response->json('meta.total'))->toBe(1);
 })->skip(
-    fn (): bool => DB::connection()->getDriverName() !== 'pgsql',
-    'Requires PostgreSQL: JSON boolean comparison inside $and does not match under SQLite json_extract semantics.',
+    // Typed boolean equality is SQL on every supported engine (FIX-QUERY-C2); only an
+    // unsupported driver such as SQLite lacks it.
+    fn (): bool => ! app(\App\Support\Database\Dialect\DialectResolver::class)->for()->engine()->isSupported(),
+    'Requires a supported engine: SQLite json_extract has no typed boolean comparison.',
 );
 
 test('nested JSON field query with dot notation', function () {
@@ -540,4 +542,36 @@ test('includeTotal=false omits total from meta', function () {
     expect($response->json('meta.total'))->toBeNull()
         ->and($response->json('meta.limit'))->toBe(2)
         ->and($response->json('meta.skip'))->toBe(0);
+});
+
+test('a NUL character in a where value or a cursor is a 422, not a 500', function () {
+    [$user, $app, $collection] = createQueryTestContext();
+
+    Record::factory()->create([
+        'app_id' => $app->id,
+        'collection_id' => $collection->id,
+        'data' => ['title' => 'a'],
+    ]);
+
+    $base = "/api/apps/{$app->id}/collections/{$collection->id}/records";
+
+    // O24: PostgreSQL cannot bind U+0000 (SQLSTATE 22021); every engine refuses it alike.
+    foreach ([
+        ['title' => "a\u{0000}b"],
+        ['title' => ['$ne' => "\u{0000}"]],
+        ['title' => ['$in' => ['a', "x\u{0000}"]]],
+        ['$or' => [['title' => 'a'], ['title' => ['$gt' => "\u{0000}"]]]],
+    ] as $where) {
+        $this->actingAs($user, 'sanctum')
+            ->getJson($base.'?where='.urlencode(json_encode($where)))
+            ->assertStatus(422)
+            ->assertJsonPath('errors.where.0', \App\Support\Query\RecordQueryBuilder::NUL_IN_WHERE);
+    }
+
+    $cursor = base64_encode(json_encode(['id' => 1, 'field' => 'title', 'value' => "a\u{0000}"]));
+
+    $this->actingAs($user, 'sanctum')
+        ->getJson($base.'?order=title&cursor='.urlencode($cursor))
+        ->assertStatus(422)
+        ->assertJsonPath('errors.cursor.0', \App\Support\Query\RecordQueryBuilder::CURSOR_INVALID);
 });

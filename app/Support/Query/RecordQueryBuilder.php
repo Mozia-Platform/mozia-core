@@ -21,11 +21,16 @@ class RecordQueryBuilder
 
     public const CURSOR_MISMATCH = 'The cursor does not match the order of this query.';
 
+    /** O24: the answer to a NUL character in a query value, under `errors.where`. */
+    public const NUL_IN_WHERE = 'Query values may not contain the NUL character (U+0000).';
+
     /**
      * Build a query from a QueryDTO without executing. Used for EXPLAIN / DevTools.
      */
     public function buildForExplain(Collection $collection, QueryDTO $query): Builder
     {
+        self::refuseNulCharacters($query->conditions);
+
         $builder = Record::query()->where('collection_id', $collection->id);
         $this->applyConditions($builder, $query->conditions);
         $this->applyOrdering($builder, $query->orders, $collection);
@@ -46,6 +51,8 @@ class RecordQueryBuilder
      */
     public function execute(Collection $collection, QueryDTO $query, ?RecordReadScope $scope = null): array
     {
+        self::refuseNulCharacters($query->conditions);
+
         // REL-04C: the cursor is read before anything runs, so an unusable one is refused
         // with a 422 rather than costing a count -- or quietly answering page one.
         $decoded = $this->decodeCursor($query->cursor, $this->primaryOrderField($query->orders));
@@ -311,7 +318,9 @@ class RecordQueryBuilder
             throw self::cursorError(self::CURSOR_MISMATCH);
         }
 
-        if ($raw !== null && ! is_scalar($raw)) {
+        // O24: a token this API issues never carries NUL (record strings cannot hold it),
+        // and binding one is a PostgreSQL 500.
+        if (($raw !== null && ! is_scalar($raw)) || (is_string($raw) && str_contains($raw, "\0"))) {
             throw self::cursorError(self::CURSOR_INVALID);
         }
 
@@ -337,6 +346,27 @@ class RecordQueryBuilder
             // the text key needs on an undeclared field.
             'value' => $value,
         ];
+    }
+
+    /**
+     * O24: a string operand holding U+0000 is refused with a 422 before any SQL.
+     *
+     * PostgreSQL cannot carry NUL in text: binding one raised SQLSTATE 22021 and answered
+     * 500. The MySQL family would accept it, so it is refused on every engine alike. No
+     * result is lost: record strings cannot hold NUL either, so such an operand could only
+     * ever match by being unequal to everything.
+     *
+     * @param  array<int, mixed>  $conditions
+     *
+     * @throws ValidationException
+     */
+    protected static function refuseNulCharacters(array $conditions): void
+    {
+        array_walk_recursive($conditions, static function (mixed $value): void {
+            if (is_string($value) && str_contains($value, "\0")) {
+                throw ValidationException::withMessages(['where' => [self::NUL_IN_WHERE]]);
+            }
+        });
     }
 
     protected static function isCursorId(mixed $id): bool
@@ -469,14 +499,17 @@ class RecordQueryBuilder
         $nullCheck = $this->jsonNullCheck($field);
         $missingCheck = $this->jsonKeyMissingCheck($field);
         $rangeExpr = $this->rangeExpression($field, $extract, $value, $useNumeric);
+        // Q9: a number is bound as the engine's exact numeric, so it is compared with the
+        // stored DECIMAL exactly; `?` on PostgreSQL.
+        $operand = $useNumeric ? $this->dialect()->json()->numericOperand() : '?';
 
         match ($operator) {
             Operators::Eq => $this->applyEqCondition($builder, $field, $value),
             Operators::Ne => $this->applyNotEqualCondition($builder, $field, $value, $nullCheck),
-            Operators::Gt => $builder->whereRaw("{$rangeExpr} > ?", [$value]),
-            Operators::Gte => $builder->whereRaw("{$rangeExpr} >= ?", [$value]),
-            Operators::Lt => $builder->whereRaw("{$rangeExpr} < ?", [$value]),
-            Operators::Lte => $builder->whereRaw("{$rangeExpr} <= ?", [$value]),
+            Operators::Gt => $builder->whereRaw("{$rangeExpr} > {$operand}", [$value]),
+            Operators::Gte => $builder->whereRaw("{$rangeExpr} >= {$operand}", [$value]),
+            Operators::Lt => $builder->whereRaw("{$rangeExpr} < {$operand}", [$value]),
+            Operators::Lte => $builder->whereRaw("{$rangeExpr} <= {$operand}", [$value]),
             Operators::In => $this->applyInCondition($builder, $field, (array) $value),
             Operators::Nin => $this->applyNotInCondition($builder, $field, (array) $value, $nullCheck),
             Operators::Exists => $value
@@ -503,10 +536,10 @@ class RecordQueryBuilder
      * The guard is jsonStringExpression(), the same discrimination $eq has used since
      * FIX-QUERY-OPERATORS-01, so there is no second mechanism to keep in step.
      *
-     * Lexical ordering between strings is deliberately UNCHANGED. "10" < "9" still holds,
-     * because these are strings and that is what comparing strings means. Whether that is
-     * the ordering Mozia wants is issue #22 item D2 -- a contract decision, separate from
-     * this correction, and not answered here. Nothing becomes a numeric range.
+     * Lexical ordering between strings is deliberately kept. "10" < "9" still holds,
+     * because these are strings and that is what comparing strings means. Which lexical
+     * order is issue #22 item D2, answered by D4 in 1.2.0: byte order, the same on every
+     * engine (JsonSql::stringComparisonValue()). Nothing becomes a numeric range.
      *
      * $regex keeps using $extract and is untouched; its own type eligibility is item C.
      */
@@ -576,8 +609,9 @@ class RecordQueryBuilder
             // FIX-NUMERIC-01a's expression: NULL for anything not a stored JSON number,
             // so a numeric-looking string is ineligible rather than coerced.
             $expr = $this->jsonNumericExpression($field);
+            $operand = $this->dialect()->json()->numericOperand();
 
-            return ["({$expr} IS NOT NULL AND {$expr} = ?)", [$value]];
+            return ["({$expr} IS NOT NULL AND {$expr} = {$operand})", [$value]];
         }
 
         if (is_string($value)) {
@@ -936,34 +970,41 @@ class RecordQueryBuilder
      * expression from the cursor payload's PHP type, which meant the boundary moved
      * whenever a page happened to start on a row of a different type.
      *
-     * Three cases, decided by the collection's declared schema and never by a value:
+     * Two cases, decided by the collection's declared schema and never by a value:
      *
      *   number / integer   one numeric key. Anything that is not a stored JSON number
      *                      yields NULL and joins the missing group.
-     *   any other declared text ordering, unchanged. "10" before "2" is correct for a
-     *   type               string, and this change must not touch it.
-     *   undeclared         numeric key, then text key. A collection is only schemaless
-     *                      until someone stores something, and `strict` is off by
-     *                      default, so an undeclared field genuinely holds mixed data:
-     *                      numbers sort numerically first, then the remaining values
-     *                      sort as text, then missing. Sorting the whole thing as text
-     *                      is what produced C4's `10, 2, 9`, and sorting it all
-     *                      numerically would collapse every string into one group.
+     *   anything else      numeric key, then text key (D4a). `strict` is off by
+     *                      default, so a field holds whatever was stored, declared or
+     *                      not: numbers sort numerically first, then strings and
+     *                      booleans in byte order (D4), then missing. Sorting the whole
+     *                      thing as text is what produced C4's `10, 2, 9`, and sorting
+     *                      it all numerically would collapse every string into one
+     *                      group. "10" before "2" still holds between strings.
      *
-     * @return array<int, array{expr: string, numeric: bool}>
+     * A declared text type used to get the text key alone, which was the rendering of
+     * whatever was stored; under D4 the text key holds only strings and booleans, so a
+     * number stored there needs the numeric key in front of it or it would sort as
+     * missing. Arrays, objects and JSON null have neither key and sort with the missing
+     * group (D4a): no engine renders them the same way, so no portable text order exists.
+     *
+     * `operand` is the placeholder the cursor comparator binds this key's value through.
+     *
+     * @return array<int, array{expr: string, numeric: bool, operand: string}>
      */
     protected function sortKeys(string $field, Collection $collection): array
     {
         $type = $this->declaredFieldType($field, $collection);
+        $json = $this->dialect()->json();
 
-        $numeric = ['expr' => $this->jsonNumericExpression($field), 'numeric' => true];
-        $text = ['expr' => $this->dialect()->json()->textSortKey($field), 'numeric' => false];
+        $numeric = ['expr' => $this->jsonNumericExpression($field), 'numeric' => true, 'operand' => $json->numericOperand()];
+        $text = ['expr' => $json->textSortKey($field), 'numeric' => false, 'operand' => $json->textSortOperand()];
 
         if (in_array($type, ['number', 'integer'], true)) {
             return [$numeric];
         }
 
-        return $type !== null ? [$text] : [$numeric, $text];
+        return [$numeric, $text];
     }
 
     /**
@@ -1005,6 +1046,12 @@ class RecordQueryBuilder
      * A numeric key takes the number or nothing: `(float) "abc"` is 0.0, which would put
      * the page boundary in the middle of the real values and drop every row between zero
      * and the one the caller was actually on.
+     *
+     * The text key takes what textSortKey() holds for the same stored value: a string as
+     * it is, a boolean as 'true' or 'false', and nothing for a number (D4a). F-1: a
+     * boolean used to become "1" or "" through (string), while the key held 'true' and
+     * 'false', so a walk ordered by a boolean field repeated or skipped rows at the page
+     * edge; a number used to become its PHP rendering, which the key no longer holds.
      */
     protected function sortKeyValue(array $key, mixed $value): mixed
     {
@@ -1012,7 +1059,11 @@ class RecordQueryBuilder
             return is_int($value) || is_float($value) ? $value : null;
         }
 
-        return $value === null ? null : (string) $value;
+        return match (true) {
+            is_string($value) => $value,
+            is_bool($value) => $value ? 'true' : 'false',
+            default => null,
+        };
     }
 
     /**
@@ -1078,7 +1129,12 @@ class RecordQueryBuilder
             return $value instanceof Carbon ? $value->toISOString() : $value;
         }
 
-        return data_get($record->data, $primaryField);
+        // D4a: an array or object has no sort key, so its position is the missing group
+        // and the token carries null. Carrying the container itself made decodeCursor()
+        // refuse the next page with CURSOR_INVALID whenever a page ended on one.
+        $value = data_get($record->data, $primaryField);
+
+        return is_array($value) ? null : $value;
     }
 
     /**
@@ -1153,7 +1209,7 @@ class RecordQueryBuilder
     }
 
     /**
-     * @param  array{expr: string, numeric: bool}  $key
+     * @param  array{expr: string, numeric: bool, operand: string}  $key
      */
     protected function whereSortKeyEquals(Builder $builder, array $key, mixed $value): void
     {
@@ -1163,28 +1219,30 @@ class RecordQueryBuilder
             return;
         }
 
-        $builder->whereRaw("{$key['expr']} = ?", [$value]);
+        $builder->whereRaw("{$key['expr']} = {$key['operand']}", [$value]);
     }
 
     /**
      * Rows strictly past the cursor on one key, with the missing group in its place.
      *
-     * @param  array{expr: string, numeric: bool}  $key
+     * @param  array{expr: string, numeric: bool, operand: string}  $key
      */
     protected function whereSortKeyBeyond(Builder $builder, array $key, mixed $value, string $operator, bool $forward): void
     {
+        $operand = $key['operand'];
+
         if (! $forward) {
             // Going back, the missing group is behind us: from inside it every present
             // value is earlier, and from a present value only earlier present values are.
             $value === null
                 ? $builder->whereRaw("{$key['expr']} IS NOT NULL")
-                : $builder->whereRaw("({$key['expr']} IS NOT NULL AND {$key['expr']} {$operator} ?)", [$value]);
+                : $builder->whereRaw("({$key['expr']} IS NOT NULL AND {$key['expr']} {$operator} {$operand})", [$value]);
 
             return;
         }
 
         $builder->whereRaw(
-            "(({$key['expr']} IS NOT NULL AND {$key['expr']} {$operator} ?) OR {$key['expr']} IS NULL)",
+            "(({$key['expr']} IS NOT NULL AND {$key['expr']} {$operator} {$operand}) OR {$key['expr']} IS NULL)",
             [$value],
         );
     }
