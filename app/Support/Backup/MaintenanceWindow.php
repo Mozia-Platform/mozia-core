@@ -2,23 +2,27 @@
 
 namespace App\Support\Backup;
 
+use App\Support\Database\Dialect\DialectResolver;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
- * The current maintenance window, kept in the database (Stage 2 DB-12; QA2-DB12-3, -7, -8, -9).
+ * The maintenance windows, kept in the database (Stage 2 DB-12; QA2-DB12-3, -7, -8, -9;
+ * ARCH_REVIEW_WAVE2 §18).
  *
  * A dump made outside this container must be made inside the window, or it can miss writes
- * made before `php artisan down`. Laravel records nothing about a window, so when `down` fires
- * MaintenanceModeEnabled, Core writes a fresh random token and the UTC start into the one row
- * of `maintenance_windows` (BackupServiceProvider); `up` deletes it.
+ * made before `php artisan down`. Laravel records nothing about a window, so on MySQL and
+ * MariaDB -- the only engines whose dumps can be made outside and adopted -- `down` inserts a
+ * row into `maintenance_windows` with a fresh random token and the UTC start
+ * (BackupServiceProvider), and `up` sets its ended_at. PostgreSQL's `down` writes nothing.
  *
  * The token is the proof. A --single-transaction dump reads one snapshot taken when it
- * starts, so the token is in the dump's data only if the dump began after `down` committed
- * it: exact, whatever the dump client's time zone, and on any server that shares the
- * database. The start time stays for the secondary checks on the dump's completion time.
+ * starts, so the open window's token is in the dump's rows only if the dump began after
+ * `down` committed it: exact, whatever the dump client's time zone, and on any server that
+ * shares the database. The start time stays for the secondary checks on the dump's
+ * completion time.
  */
 final class MaintenanceWindow
 {
@@ -28,43 +32,54 @@ final class MaintenanceWindow
     public const FUTURE_ALLOWANCE_MINUTES = 5;
 
     /**
-     * A new window: a fresh token and the start. A failure is logged, not raised: `down` must
-     * still take the site down; a dump made outside is then refused for want of a token.
+     * A new window on MySQL and MariaDB: a fresh token and the start; any window left open
+     * is closed first. Never raises: `down` must take the site down whatever happens here. A
+     * failure is logged (class only), and `--database-dump` then refuses for want of a token.
      */
     public static function open(): void
     {
         try {
-            DB::table(self::TABLE)->updateOrInsert(['id' => 1], [
-                'token' => bin2hex(random_bytes(32)),
-                'started_at' => CarbonImmutable::now('UTC')->format('Y-m-d H:i:s'),
-            ]);
+            if (! self::recorded()) {
+                return;
+            }
+
+            $now = CarbonImmutable::now('UTC')->format('Y-m-d H:i:s');
+
+            DB::transaction(function () use ($now): void {
+                DB::table(self::TABLE)->whereNull('ended_at')->update(['ended_at' => $now]);
+                DB::table(self::TABLE)->insert(['token' => bin2hex(random_bytes(32)), 'started_at' => $now]);
+            });
         } catch (Throwable $e) {
             Log::warning('Could not record the maintenance window; a database dump made outside this container cannot be adopted in it ('.get_class($e).').');
         }
     }
 
+    /** `up`: the open window ends. Never raises. */
     public static function close(): void
     {
         try {
-            DB::table(self::TABLE)->delete();
+            if (self::recorded()) {
+                DB::table(self::TABLE)->whereNull('ended_at')->update(['ended_at' => CarbonImmutable::now('UTC')->format('Y-m-d H:i:s')]);
+            }
         } catch (Throwable $e) {
-            Log::warning('Could not clear the maintenance window record ('.get_class($e).').');
+            Log::warning('Could not record the end of the maintenance window ('.get_class($e).').');
         }
     }
 
     /**
-     * The open window's token and start, or null when the site is up or no window was recorded.
+     * The open window's token and start, or null when the site is up, the engine records no
+     * windows, or none is open.
      *
      * @return array{token: string, started_at: CarbonImmutable}|null
      */
     public static function current(): ?array
     {
-        if (! app()->isDownForMaintenance()) {
-            return null;
-        }
-
         try {
-            $row = DB::table(self::TABLE)->where('id', 1)->first();
+            if (! app()->isDownForMaintenance() || ! self::recorded()) {
+                return null;
+            }
+
+            $row = DB::table(self::TABLE)->whereNull('ended_at')->orderByDesc('id')->first();
         } catch (Throwable) {
             return null;
         }
@@ -74,6 +89,12 @@ final class MaintenanceWindow
         }
 
         return ['token' => (string) $row->token, 'started_at' => CarbonImmutable::parse((string) $row->started_at, 'UTC')];
+    }
+
+    /** Windows are recorded on the engines whose dumps can be made outside: MySQL, MariaDB. */
+    private static function recorded(): bool
+    {
+        return app(DialectResolver::class)->for()->engine()->isMySqlFamily();
     }
 
     /**

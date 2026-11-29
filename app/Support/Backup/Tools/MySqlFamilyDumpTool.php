@@ -61,11 +61,11 @@ abstract class MySqlFamilyDumpTool implements DatabaseDumpTool
     protected array $inspections = [];
 
     /**
-     * Tables whose rows may change while the site is down or across `down`/`up` (the database
-     * cache driver; the maintenance-window record), so only their presence is compared, not
-     * their row count. The window record is checked by its token instead.
+     * Tables whose rows may change while the site is down (the database cache driver), so
+     * only their presence is compared, not their row count. maintenance_windows is counted
+     * like any other table: its rows change only at `down` and `up`.
      */
-    public const VOLATILE_TABLES = ['cache', 'cache_locks', MaintenanceWindow::TABLE];
+    public const VOLATILE_TABLES = ['cache', 'cache_locks'];
 
     public function __construct(protected Connection $connection) {}
 

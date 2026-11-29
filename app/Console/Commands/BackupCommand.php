@@ -86,7 +86,7 @@ class BackupCommand extends Command
             $window = MaintenanceWindow::current();
 
             if ($window === null) {
-                return $this->refuse('There is no record of this maintenance window, so the dump cannot be shown to come from it. Run `php artisan up`, then `php artisan down` (Mozia records the window), make the dump, and run mozia:backup again. Nothing was written.');
+                return $this->refuse('There is no current maintenance window token, so the dump cannot be shown to come from this window. Run `php artisan up`, then `php artisan down` (Mozia records the window), make the dump, and run mozia:backup again. Nothing was written.');
             }
 
             // Every check on the dump itself runs now, before anything is written.
@@ -96,8 +96,16 @@ class BackupCommand extends Command
                 return $this->refuse("The database dump {$external} cannot be used: ".$e->getMessage().' Nothing was written.');
             }
 
-            if (! in_array($window['token'], $inspection->tokens, true)) {
-                return $this->refuse("The database dump {$external} was not made inside this maintenance window: its data does not hold the window's token, so its snapshot was taken before `php artisan down` or of another database. Make the dump after `php artisan down`, then run mozia:backup again. Nothing was written.");
+            $table = MaintenanceWindow::TABLE;
+            $outside = match (true) {
+                ! in_array($table, $inspection->tables, true) => "it does not include the {$table} table (made with --ignore-table or a table list?), so it cannot show which window it comes from",
+                in_array($window['token'], $inspection->tokens, true) => null,
+                $inspection->tokens === [] => "its {$table} rows hold no window token, so its snapshot was taken before `php artisan down` recorded this window",
+                default => "its {$table} rows hold only other windows' tokens, so its snapshot was taken before `php artisan down` recorded this window",
+            };
+
+            if ($outside !== null) {
+                return $this->refuse("The database dump {$external} was not made inside this maintenance window: {$outside}. Make a whole dump after `php artisan down`, then run mozia:backup again. Nothing was written.");
             }
 
             // Secondary: the dump's own completion time, read as UTC.

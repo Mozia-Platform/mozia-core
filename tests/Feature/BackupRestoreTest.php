@@ -327,7 +327,7 @@ test('backup refuses clearly when no compatible client is present, and writes no
  * this database and server, `apps` and the maintenance-window table with their data
  * sections, the window's row when $token is given, and the completion trailer.
  */
-function brDump(string $completedAt, ?string $token = null): string
+function brDump(string $completedAt, ?string $token = null, bool $windowTable = true): string
 {
     $server = (string) DB::selectOne('select version() as v')->v;
     preg_match('/^\d+\.\d+\.\d+/', $server, $m);
@@ -337,27 +337,40 @@ function brDump(string $completedAt, ?string $token = null): string
     $file = brDir().'/sidecar.sql';
     file_put_contents($file, "{$header}\n--\n-- Host: 127.0.0.1    Database: ".DB::connection()->getConfig('database')."\n-- ------------------------------------------------------\n-- Server version\t{$server}\n\n"
         ."CREATE TABLE `apps` (\n  `id` bigint\n);\n\n--\n-- Dumping data for table `apps`\n--\n\n"
-        ."CREATE TABLE `maintenance_windows` (\n  `id` tinyint unsigned NOT NULL,\n  `token` char(64) NOT NULL,\n  `started_at` datetime NOT NULL\n);\n\n--\n-- Dumping data for table `maintenance_windows`\n--\n\n"
-        .($token === null ? '' : "INSERT INTO `maintenance_windows` VALUES (1,'{$token}','{$completedAt}');\n")
+        .($windowTable ? "CREATE TABLE `maintenance_windows` (\n  `id` bigint unsigned NOT NULL AUTO_INCREMENT,\n  `token` char(64) NOT NULL,\n  `started_at` datetime NOT NULL,\n  `ended_at` datetime DEFAULT NULL\n);\n\n--\n-- Dumping data for table `maintenance_windows`\n--\n\n" : '')
+        .($windowTable && $token !== null ? "INSERT INTO `maintenance_windows` VALUES (1,'{$token}','{$completedAt}',NULL);\n" : '')
         ."\n-- Dump completed on {$completedAt}\n");
 
     return $file;
 }
 
-test('php artisan down records a fresh window token and up removes it', function (): void {
+test('php artisan down opens a window with a fresh token on MySQL and MariaDB, and up ends it', function (): void {
+    $windows = fn () => DB::table('maintenance_windows')->orderBy('id')->get(['token', 'ended_at']);
+
     $this->artisan('down');
-    $first = DB::table('maintenance_windows')->value('token');
+    $first = $windows();
     $this->artisan('up');
-    $afterUp = DB::table('maintenance_windows')->count();
+    $afterUp = $windows();
     $this->artisan('down');
-    $second = DB::table('maintenance_windows')->value('token');
+    $second = $windows();
     $this->artisan('up');
 
-    expect($first)->toMatch('/^[0-9a-f]{64}$/')
-        ->and($second)->toMatch('/^[0-9a-f]{64}$/')
-        ->and($second)->not->toBe($first)
-        ->and($afterUp)->toBe(0)
-        ->and(DB::table('maintenance_windows')->count())->toBe(0);
+    if (! brEngine()->isMySqlFamily()) {
+        // PostgreSQL's down and up write nothing new.
+        expect($first)->toHaveCount(0)->and($second)->toHaveCount(0)->and($windows())->toHaveCount(0);
+
+        return;
+    }
+
+    expect($first)->toHaveCount(1)
+        ->and($first[0]->token)->toMatch('/^[0-9a-f]{64}$/')
+        ->and($first[0]->ended_at)->toBeNull()
+        ->and($afterUp[0]->ended_at)->not->toBeNull()
+        ->and($second)->toHaveCount(2)
+        ->and($second[1]->token)->toMatch('/^[0-9a-f]{64}$/')
+        ->and($second[1]->token)->not->toBe($first[0]->token)
+        ->and($second[1]->ended_at)->toBeNull()
+        ->and($windows()->whereNull('ended_at'))->toHaveCount(0);
 });
 
 test('a dump made outside is taken in on MySQL and MariaDB only, and only if its data holds this window\'s token', function (): void {
@@ -377,14 +390,19 @@ test('a dump made outside is taken in on MySQL and MariaDB only, and only if its
         $destination = brDir();
         expect($token)->not->toBeNull();
 
-        // No token: the dump's snapshot predates `down` (whatever its completion time says).
+        // The table left out of the dump (--ignore-table): no proof either way.
+        $this->artisan('mozia:backup', ['destination' => $destination, '--database-dump' => brDump($now->format('Y-m-d H:i:s'), $token, windowTable: false)])
+            ->expectsOutputToContain('does not include the maintenance_windows table')
+            ->assertExitCode(1);
+
+        // No row with a token: the dump's snapshot predates `down` (whatever its time says).
         $this->artisan('mozia:backup', ['destination' => $destination, '--database-dump' => brDump($now->format('Y-m-d H:i:s'))])
-            ->expectsOutputToContain('was not made inside this maintenance window')
+            ->expectsOutputToContain('was not made inside this maintenance window: its maintenance_windows rows hold no window token')
             ->assertExitCode(1);
 
         // Another window's token is no better.
         $this->artisan('mozia:backup', ['destination' => $destination, '--database-dump' => brDump($now->format('Y-m-d H:i:s'), str_repeat('0', 64))])
-            ->expectsOutputToContain('was not made inside this maintenance window')
+            ->expectsOutputToContain("hold only other windows' tokens")
             ->assertExitCode(1);
 
         // The token, but a completion time ahead of this clock (A-17-1, secondary).
@@ -405,13 +423,13 @@ test('a dump made outside is taken in on MySQL and MariaDB only, and only if its
     }
 });
 
-test('a dump made outside is refused when this maintenance window has no record', function (): void {
+test('a dump made outside is refused when there is no current window token', function (): void {
     $this->artisan('down');
     MaintenanceWindow::close();
 
     try {
         $expected = brEngine()->isMySqlFamily()
-            ? 'There is no record of this maintenance window'
+            ? 'There is no current maintenance window token'
             : '--database-dump is for MySQL and MariaDB';
 
         // On PostgreSQL the option is refused before the file is read.
