@@ -22,7 +22,8 @@ it('PRB-24 C ordering, the ICU collation and level-0 path queries on PostgreSQL'
     $db = ProbeTargets::connect($engine);
     ProbeTargets::table($db, $engine, 'probe_prb24', 'id INT PRIMARY KEY, data jsonb NOT NULL');
 
-    $fixture = ['b', 'A', 'a', 'B', 'é', 'e', 'Z', 'aa', 'a ', ' a', '_', '0', 'É', 'ä', 'z', '😀', ''];
+    // The same fixture PRB-11 sorts with the MySQL-family binary casts.
+    $fixture = ProbeTargets::BYTE_ORDER_FIXTURE;
     foreach ($fixture as $i => $s) {
         $db->insert('INSERT INTO probe_prb24 (id, data) VALUES (?, ?)', [$i + 1, json_encode(['s' => $s])]);
     }

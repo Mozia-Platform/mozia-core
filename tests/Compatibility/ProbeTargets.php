@@ -33,6 +33,13 @@ final class ProbeTargets
 
     public const MYSQL_FAMILY = ['mysql', 'mariadb1011', 'mariadb114'];
 
+    /**
+     * The D4 byte-order fixture. PRB-11 sorts it with the MySQL-family binary casts, PRB-24
+     * with pg COLLATE "C"; both must equal its PHP byte order (sort SORT_STRING), so the
+     * engines agree with each other. Includes 'B' < 'a' < 'é' < '日' and a trailing space.
+     */
+    public const BYTE_ORDER_FIXTURE = ['b', 'B', 'a', 'A', 'a ', ' a', 'aa', 'é', 'É', 'e', 'ä', '日', 'Z', 'z', '_', '0', '😀', ''];
+
     /** Server version prefix each engine key must report. */
     private const SERIES = [
         'pgsql' => '16.',

@@ -81,3 +81,120 @@ it('PRB-11 the binary NO PAD collation behaves as the dialect assumes', function
         expect($observed['json_unquote_collation'])->toBe(['ok' => 'utf8mb4_bin']);
     }
 })->with(ProbeTargets::MYSQL_FAMILY)->group('PRB-11');
+
+/*
+ * DB-4 (a871c8d, contract 4.1 as amended by the architect) does not use the collations
+ * above for record strings: `stringComparisonValue` is `CAST(<stringValue> AS BINARY)`
+ * against a bound string, and `textSortKey` is `LEFT(CAST(<string or boolean> AS BINARY),
+ * 1024)`. These are the exact expressions, so the probe pins what the code runs. The
+ * collation probes above stay, because DB-3 still sets those connection defaults.
+ */
+it('PRB-11 CAST(... AS BINARY) compares and sorts in UTF-8 byte order (DB-4 forms)', function (string $engine): void {
+    $db = ProbeTargets::connect($engine);
+    ProbeTargets::table($db, $engine, 'probe_prb11b', 'id INT PRIMARY KEY, data JSON NOT NULL');
+
+    $fixture = ProbeTargets::BYTE_ORDER_FIXTURE;
+    $n = count($fixture);
+    foreach ($fixture as $i => $s) {
+        // json_encode's default flags, as Core writes: MariaDB keeps the \u escapes verbatim.
+        $db->insert('INSERT INTO probe_prb11b (id, data) VALUES (?, ?)', [$i + 1, json_encode(['s' => $s])]);
+    }
+
+    // label => [stored text, expected HEX of the unquoted bytes]
+    $bytes = [
+        'escaped_e_acute' => ['{"s": "é"}', 'C3A9'],
+        'raw_e_acute' => ['{"s": "é"}', 'C3A9'],
+        'escaped_cjk' => ['{"s": "日"}', 'E697A5'],
+        'raw_cjk' => ['{"s": "日"}', 'E697A5'],
+        'escaped_surrogate_pair' => ['{"s": "😀"}', 'F09F9880'],
+        'escaped_quote' => ['{"s": "a\"b"}', '612262'],
+        'trailing_space' => ['{"s": "a "}', '6120'],
+    ];
+    $id = 100;
+    foreach ($bytes as $label => [$doc]) {
+        $db->insert('INSERT INTO probe_prb11b (id, data) VALUES (?, ?)', [++$id, $doc]);
+    }
+
+    $json = "json_extract(data, '$.\"s\"')";
+    $stringValue = "(CASE WHEN JSON_TYPE({$json}) = 'STRING' THEN JSON_UNQUOTE({$json}) END)";
+    $comparison = "CAST({$stringValue} AS BINARY)";
+    $sortKey = "LEFT(CAST((CASE JSON_TYPE({$json}) WHEN 'STRING' THEN JSON_UNQUOTE({$json}) WHEN 'BOOLEAN' THEN JSON_UNQUOTE({$json}) END) AS BINARY), 1024)";
+
+    $strings = fn (string $where, string $order, array $bindings = []) => ProbeReport::attempt(fn () => array_map(
+        fn ($row) => $fixture[(int) $row->id - 1],
+        $db->select("SELECT id FROM probe_prb11b WHERE id <= {$n} AND {$where} ORDER BY {$order}, id", $bindings)
+    ));
+
+    $unquoted = [];
+    $id = 100;
+    foreach (array_keys($bytes) as $label) {
+        $unquoted[$label] = $db->scalar("SELECT HEX({$comparison}) FROM probe_prb11b WHERE id = ?", [++$id]);
+    }
+
+    $observed = [
+        'order_by_sort_key' => $strings('1 = 1', $sortKey),
+        'order_by_comparison_value' => $strings('1 = 1', $comparison),
+        'greater_than_bind_a' => $strings("{$comparison} > ?", $comparison, ['a']),
+        'less_than_bind_e_acute' => $strings("{$comparison} < ?", $comparison, ['é']),
+        'equal_bind_a' => $strings("{$comparison} = ?", $comparison, ['a']),
+        'equal_bind_a_space' => $strings("{$comparison} = ?", $comparison, ['a ']),
+        'equal_bind_upper_a' => $strings("{$comparison} = ?", $comparison, ['A']),
+        'sort_key_vs_operand_greater' => $strings("{$sortKey} > LEFT(CAST(? AS BINARY), 1024)", $sortKey, ['a']),
+        'literal_trailing_space_equal' => ProbeReport::attempt(fn () => (int) $db->scalar("SELECT CAST('a' AS BINARY) = CAST('a ' AS BINARY)")),
+        'literal_a_before_a_space' => ProbeReport::attempt(fn () => (int) $db->scalar("SELECT CAST('a' AS BINARY) < CAST('a ' AS BINARY)")),
+        'unquoted_bytes' => $unquoted,
+    ];
+
+    foreach ($observed as $name => $value) {
+        ProbeReport::observe('PRB-11', $engine, "binary_{$name}", $value);
+    }
+
+    $byteOrder = $fixture;
+    sort($byteOrder, SORT_STRING);
+    $after = fn (string $bound) => array_values(array_filter($byteOrder, fn ($s) => strcmp($s, $bound) > 0));
+    $before = fn (string $bound) => array_values(array_filter($byteOrder, fn ($s) => strcmp($s, $bound) < 0));
+
+    expect($observed['order_by_sort_key'])->toBe(['ok' => $byteOrder])
+        ->and($observed['order_by_comparison_value'])->toBe(['ok' => $byteOrder])
+        ->and($observed['greater_than_bind_a'])->toBe(['ok' => $after('a')])
+        ->and($observed['less_than_bind_e_acute'])->toBe(['ok' => $before('é')])
+        ->and($observed['equal_bind_a'])->toBe(['ok' => ['a']])
+        ->and($observed['equal_bind_a_space'])->toBe(['ok' => ['a ']])
+        ->and($observed['equal_bind_upper_a'])->toBe(['ok' => ['A']])
+        ->and($observed['sort_key_vs_operand_greater'])->toBe(['ok' => $after('a')])
+        ->and($observed['literal_trailing_space_equal'])->toBe(['ok' => 0])
+        ->and($observed['literal_a_before_a_space'])->toBe(['ok' => 1])
+        ->and($unquoted)->toBe(array_map(fn ($case) => $case[1], $bytes));
+})->with(ProbeTargets::MYSQL_FAMILY)->group('PRB-11');
+
+/*
+ * Follow-up F-DB4-1: `stringEquals` still compares with `=` in the collation of the
+ * JSON_UNQUOTE result. On MariaDB that is the connection collation, so equality is only
+ * case- and space-exact once DB-3's binary NO PAD default is in place. Recorded on a
+ * connection without a configured collation (server default), next to the contract one.
+ */
+it('PRB-11 records the JSON_UNQUOTE collation with and without the contract collation (F-DB4-1)', function (string $engine): void {
+    $contract = ProbeTargets::connect($engine);
+    $serverDefault = ProbeTargets::connect($engine, 'srvcoll', ['collation' => null]);
+    ProbeTargets::table($contract, $engine, 'probe_prb11c', 'id INT PRIMARY KEY, data JSON NOT NULL');
+    $contract->insert('INSERT INTO probe_prb11c (id, data) VALUES (1, ?)', ['{"s": "a"}']);
+
+    $e = "JSON_UNQUOTE(JSON_EXTRACT(data, '$.\"s\"'))";
+    $guarded = "({$e} IS NOT NULL AND {$e} = ? AND CHAR_LENGTH({$e}) = CHAR_LENGTH(?))";
+
+    $read = fn ($db) => [
+        'collation_connection' => $db->scalar('SELECT @@SESSION.collation_connection'),
+        'json_unquote_collation' => $db->scalar("SELECT COLLATION({$e}) FROM probe_prb11c WHERE id = 1"),
+        'equals_upper_a' => (int) $db->scalar("SELECT COUNT(*) FROM probe_prb11c WHERE {$e} = ?", ['A']),
+        'string_equals_upper_a' => (int) $db->scalar("SELECT COUNT(*) FROM probe_prb11c WHERE {$guarded}", ['A', 'A']),
+        'string_equals_a' => (int) $db->scalar("SELECT COUNT(*) FROM probe_prb11c WHERE {$guarded}", ['a', 'a']),
+    ];
+
+    $observed = ['contract' => $read($contract), 'server_default' => $read($serverDefault)];
+
+    ProbeReport::observe('PRB-11', $engine, 'f_db4_1_json_unquote_collation', $observed);
+
+    // Asserted only under the contract collation; the server-default row is the evidence for F-DB4-1.
+    expect($observed['contract']['string_equals_upper_a'])->toBe(0)
+        ->and($observed['contract']['string_equals_a'])->toBe(1);
+})->with(ProbeTargets::MYSQL_FAMILY)->group('PRB-11');
