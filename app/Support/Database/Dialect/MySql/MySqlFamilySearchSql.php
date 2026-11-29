@@ -58,7 +58,7 @@ class MySqlFamilySearchSql implements SearchSql
         $open = $this->fieldsMatch($data, null);
 
         if ($subject === null) {
-            return new SqlFragment($open, [$pattern, $pattern]);
+            return new SqlFragment($this->topLevel($open), [$pattern, $pattern]);
         }
 
         [$typed, $untyped] = $this->hiddenEntries($acl, $subject);
@@ -239,6 +239,34 @@ class MySqlFamilySearchSql implements SearchSql
     protected function collation(): string
     {
         return self::COLLATIONS[$this->engine() === Engine::MariaDb ? 'mariadb' : 'mysql'];
+    }
+
+    /**
+     * The open match when it is the whole search condition (no subject: master and secret
+     * keys, super admins), so it sits AND-ed at the top of the WHERE clause.
+     *
+     * F1 on MySQL 8.4 (run 4ca0c93f): there the master-key search returned the right 16 rows
+     * but COUNT(*) over the same WHERE returned 0. A top-level correlated EXISTS over
+     * JSON_TABLE is a semijoin candidate on MySQL, and the count lost every row; the same
+     * EXISTS inside CASE or OR (the redacted branch, the record ACL) was not affected. On
+     * MySQL it is therefore asked as a scalar count, which the optimizer does not turn into
+     * a semijoin; same rows, same bindings. MariaDB was right and keeps the EXISTS.
+     */
+    protected function topLevel(string $exists): string
+    {
+        if ($this->engine() !== Engine::MySql) {
+            return $exists;
+        }
+
+        $subquery = preg_replace('/^\(EXISTS \(SELECT 1 FROM /', '(SELECT COUNT(*) FROM ', $exists, 1, $replaced);
+
+        if ($replaced !== 1 || ! str_ends_with($subquery, ')')) {
+            throw new \LogicException('The open search match no longer starts with (EXISTS (SELECT 1 FROM.');
+        }
+
+        // "(EXISTS (SELECT ...))" -> "((SELECT COUNT(*) ...) > 0)": the outer parenthesis stays,
+        // the subquery's own one now closes the scalar.
+        return '('.substr($subquery, 0, -1).' > 0)';
     }
 
     protected function engine(): Engine

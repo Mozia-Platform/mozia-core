@@ -173,3 +173,20 @@ test('MariaDB: string values are enumerated and compared under the collation, no
         ->and($mysqlOpen->sql)->toContain('JSON_SEARCH(')
         ->and($mysqlOpen->sql)->not->toContain('search_values');
 });
+
+test('MySQL: the open match without a subject is a scalar count, not a top-level EXISTS (F1 run 4ca0c93f)', function () {
+    $mysql = new MySqlFamilySearchSql(fn () => Engine::MySql);
+    $maria = new MySqlFamilySearchSql(fn () => Engine::MariaDb);
+
+    $open = $mysql->visibleTermMatch('d', 'a', 'x', null);
+    $hidden = $mysql->visibleTermMatch('d', 'a', 'x', HiddenFieldSubject::appUser(5));
+
+    expect($open->sql)->toStartWith('((SELECT COUNT(*) FROM JSON_TABLE(COALESCE(JSON_KEYS(d), JSON_ARRAY())')
+        ->and($open->sql)->toEndWith(' > 0)')
+        ->and($open->sql)->not->toStartWith('(EXISTS')
+        ->and(substr_count($open->sql, '('))->toBe(substr_count($open->sql, ')'))
+        ->and($open->bindings)->toHaveCount(2)
+        // Inside CASE (a subject with hidden fields) and on MariaDB the EXISTS form stays.
+        ->and($hidden->sql)->not->toContain('SELECT COUNT(*)')
+        ->and($maria->visibleTermMatch('d', 'a', 'x', null)->sql)->toStartWith('(EXISTS (SELECT 1 FROM JSON_TABLE(');
+});
