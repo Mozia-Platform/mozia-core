@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Stage 2 engine probes (DB-15, PRB-01..25).
+
+    Each probe pins one engine behaviour the 1.2.0 SQL dialect relies on, against the real
+    server, before any implementation depends on it. Probes boot the application but use
+    no migrations and no RefreshDatabase: they reach each server through a probe_<engine>
+    connection (tests/Compatibility/ProbeTargets.php), create their own probe_* tables and
+    drop them. An engine whose PROBE_<ENGINE>_PORT is unset is not in the run and its
+    probes skip.
+
+    tests/Compatibility is in no testsuite in phpunit.xml, so `artisan test` and the
+    backend suite never collect these. Run one probe with its group, e.g. `group PRB-14`.
+
+    The default connection is an in-memory SQLite database on purpose: nothing a probe
+    does by accident can reach a server it did not name.
+-->
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="vendor/autoload.php"
+         colors="true"
+         stopOnError="false"
+         stopOnFailure="false"
+>
+    <testsuites>
+        <testsuite name="Probes">
+            <directory suffix="Test.php">tests/Compatibility/Probes</directory>
+        </testsuite>
+    </testsuites>
+    <php>
+        <env name="APP_ENV" value="testing" force="true"/>
+        <env name="APP_MAINTENANCE_DRIVER" value="file"/>
+        <env name="BCRYPT_ROUNDS" value="4"/>
+        <env name="BROADCAST_CONNECTION" value="null"/>
+        <env name="CACHE_STORE" value="array" force="true"/>
+        <env name="DB_CONNECTION" value="sqlite" force="true"/>
+        <env name="DB_DATABASE" value=":memory:" force="true"/>
+        <env name="MAIL_MAILER" value="array"/>
+        <env name="QUEUE_CONNECTION" value="sync" force="true"/>
+        <env name="SESSION_DRIVER" value="array" force="true"/>
+        <env name="PULSE_ENABLED" value="false"/>
+        <env name="TELESCOPE_ENABLED" value="false"/>
+        <env name="NIGHTWATCH_ENABLED" value="false"/>
+    </php>
+</phpunit>
