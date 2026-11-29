@@ -32,16 +32,7 @@ const PATTERNS = [
 
 /** file => owning task. Remove the line in the commit that removes the check. */
 const PENDING = [
-    'app/Support/Query/RecordReadScope.php' => 'DB-6 record read ACL',
-    'app/Support/Security/FieldVisibility.php' => 'DB-7 search (carriesHiddenFields)',
-    'plugins/search/SearchService.php' => 'DB-7 search',
-    'app/Support/Schema/LegacyRelationDeleteRules.php' => 'DB-8 relation references',
-    'app/Console/Commands/DeploymentCheckCommand.php' => 'DB-3 engine requirements',
-    'app/Console/Commands/RecordsOrphansCommand.php' => 'DB-10 orphans on all engines',
-    'app/Console/Commands/BackupCommand.php' => 'DB-12 backup per engine',
-    'app/Console/Commands/RestoreCommand.php' => 'DB-12 restore per engine',
-    'Modules/Analytics/app/Services/AnalyticsService.php' => 'DB-4 (JsonSql::calendarDate, a871c8d)',
-    'app/Console/Commands/BootstrapAdmin.php' => 'DB-8 (LockingSql application lock, 6db7997)',
+    'app/Console/Commands/DeploymentCheckCommand.php' => 'DB-3 engine requirements (infra fixing)',
 ];
 
 /**
