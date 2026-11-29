@@ -18,6 +18,7 @@ use App\Models\User;
 use App\Realtime\RealtimeEventBroadcaster;
 use App\Services\NullQuotaService;
 use App\Services\NullQuotaUsageTracker;
+use App\Support\Database\Dialect\DialectResolver;
 use App\Support\Plugins\PluginManager;
 use App\Support\PrincipalDTO;
 use App\Support\Security\AppKeyCapabilityRegistry;
@@ -46,6 +47,7 @@ class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->singleton(PluginManager::class);
+        $this->app->singleton(DialectResolver::class);
 
         // Bind quota interfaces to null implementations when mozia-cloud has not already bound them.
         if (! $this->app->bound(QuotaServiceInterface::class)) {

@@ -2,6 +2,7 @@
 
 namespace App\Support\Database;
 
+use App\Support\Database\Dialect\DialectResolver;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Modules\Collections\app\Models\Collection;
@@ -14,9 +15,13 @@ use Modules\Collections\app\Models\Collection;
  */
 class SchemaIndexManager
 {
+    /**
+     * D5: PostgreSQL only. On the MySQL family `indexed: true` is a documented no-op
+     * (64 secondary indexes per InnoDB table, no functional indexes on MariaDB).
+     */
     public function isSupported(): bool
     {
-        return DB::getDriverName() === 'pgsql';
+        return app(DialectResolver::class)->for(DB::connection())->capabilities()->fieldIndexes;
     }
 
     /**

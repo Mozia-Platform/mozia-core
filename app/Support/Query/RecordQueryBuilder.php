@@ -2,6 +2,9 @@
 
 namespace App\Support\Query;
 
+use App\Support\Database\Dialect\DialectResolver;
+use App\Support\Database\Dialect\QueryErrorKind;
+use App\Support\Database\Dialect\SqlDialect;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\QueryException;
@@ -59,10 +62,12 @@ class RecordQueryBuilder
      * transaction (a savepoint when one is already open), so the limit covers the count and
      * the page and cannot reach any later statement on the connection. Stored values are
      * not bounded in size, so this -- not the pattern checks in RecordQueryParser -- is what
-     * bounds the work. PostgreSQL only: Core 1.0 supports no other engine.
+     * bounds the work. The limit and its scoping are the dialect's (SessionSql); an engine
+     * whose limit has not landed yet (Capabilities::$statementTimeout) reads unbounded, as
+     * before.
      *
-     * A timeout (57014) and a pattern PostgreSQL rejects (2201B) answer 422 under `where`;
-     * neither carries the SQL.
+     * A timeout and a pattern the engine rejects answer 422 under `where`; neither carries
+     * the SQL.
      *
      * @param  array<int, mixed>  $conditions
      * @param  callable(): array<string, mixed>  $read
@@ -70,29 +75,20 @@ class RecordQueryBuilder
      */
     protected function boundedRegexRead(array $conditions, callable $read): array
     {
-        $connection = Record::query()->getConnection();
+        $dialect = $this->dialect();
 
-        if ($connection->getDriverName() !== 'pgsql') {
+        if (! $dialect->capabilities()->statementTimeout) {
             return $read();
         }
 
-        $timeout = max(1, (int) config('mozia.query.regex.timeout_ms', 2000)).'ms';
+        $timeout = max(1, (int) config('mozia.query.regex.timeout_ms', 2000));
 
         try {
-            return $connection->transaction(function () use ($connection, $read, $timeout): array {
-                $previous = $connection->selectOne("select current_setting('statement_timeout') as v")->v;
-                $connection->select("select set_config('statement_timeout', ?, true)", [$timeout]);
-                $result = $read();
-                // Inside an outer transaction RELEASE SAVEPOINT would keep the local setting
-                // until that transaction ends; put it back first.
-                $connection->select("select set_config('statement_timeout', ?, true)", [$previous]);
-
-                return $result;
-            });
+            return $dialect->session()->withStatementTimeout($timeout, $read);
         } catch (QueryException $e) {
-            $message = match ($e->getCode()) {
-                '57014' => 'The $regex query exceeded its time limit. Use a simpler pattern or narrow the filter.',
-                '2201B' => 'Invalid regex pattern for '.(self::regexFieldIn($conditions) ?? 'this field').'.',
+            $message = match ($dialect->errors()->classify($e)) {
+                QueryErrorKind::StatementTimeout => 'The $regex query exceeded its time limit. Use a simpler pattern or narrow the filter.',
+                QueryErrorKind::InvalidRegex => 'Invalid regex pattern for '.(self::regexFieldIn($conditions) ?? 'this field').'.',
                 default => null,
             };
 
@@ -520,7 +516,7 @@ class RecordQueryBuilder
             return $extract;
         }
 
-        return is_string($value) ? $this->jsonStringExpression($field) : $extract;
+        return is_string($value) ? $this->dialect()->json()->stringComparisonValue($field) : $extract;
     }
 
     /**
@@ -585,18 +581,11 @@ class RecordQueryBuilder
         }
 
         if (is_string($value)) {
-            $expr = $this->jsonStringExpression($field);
+            // FIX-QUERY-C5: on the MySQL family the dialect adds a length guard, because the
+            // collation behind MariaDB's comparison is PAD SPACE.
+            $equals = $this->dialect()->json()->stringEquals($this->jsonStringExpression($field), $value);
 
-            if (Record::query()->getConnection()->getDriverName() === 'pgsql') {
-                return ["({$expr} IS NOT NULL AND {$expr} = ?)", [$value]];
-            }
-
-            // FIX-QUERY-C5: the MySQL family needs the length guard, because the collation
-            // behind MariaDB's comparison is PAD SPACE and would equate "John" with "John ".
-            return [
-                "({$expr} IS NOT NULL AND {$expr} = ? AND CHAR_LENGTH({$expr}) = CHAR_LENGTH(?))",
-                [$value, $value],
-            ];
+            return [$equals->sql, $equals->bindings];
         }
 
         if ($value === null) {
@@ -624,16 +613,7 @@ class RecordQueryBuilder
      */
     protected function jsonStringExpression(string $field): string
     {
-        if (Record::query()->getConnection()->getDriverName() === 'pgsql') {
-            $json = $this->jsonPathAsJson($field);
-            $text = $this->jsonPathExpression($field);
-
-            return "(CASE WHEN jsonb_typeof({$json}) = 'string' THEN {$text} END)";
-        }
-
-        $json = $this->jsonPathExpression($field);
-
-        return "(CASE WHEN JSON_TYPE({$json}) = 'STRING' THEN JSON_UNQUOTE({$json}) END)";
+        return $this->dialect()->json()->stringValue($field);
     }
 
     protected function applyEqCondition(Builder $builder, string $field, mixed $value): void
@@ -769,32 +749,12 @@ class RecordQueryBuilder
      */
     protected function jsonBooleanExpression(string $field): string
     {
-        $driver = Record::query()->getConnection()->getDriverName();
-
-        if ($driver === 'pgsql') {
-            $json = $this->jsonPathAsJson($field);
-            $text = $this->jsonPathExpression($field);
-
-            return "(CASE WHEN jsonb_typeof({$json}) = 'boolean' THEN {$text} END)";
-        }
-
-        // MariaDB stores JSON as LONGTEXT, so the value still has to be unquoted before
-        // it can be compared; MySQL needs the same unquote to leave JSON-typed comparison
-        // behind, which is what made it match the string row.
-        $json = $this->jsonPathExpression($field);
-
-        return "(CASE WHEN JSON_TYPE({$json}) = 'BOOLEAN' THEN JSON_UNQUOTE({$json}) END)";
+        return $this->dialect()->json()->booleanValue($field);
     }
 
     protected function applyRegexCondition(Builder $builder, string $extract, string $value): void
     {
-        $driver = Record::query()->getConnection()->getDriverName();
-
-        if ($driver === 'pgsql') {
-            $builder->whereRaw("{$extract} ~ ?", [$value]);
-        } else {
-            $builder->whereRaw("{$extract} REGEXP ?", [$value]);
-        }
+        $builder->whereRaw($this->dialect()->regex()->matches($extract), [$value]);
     }
 
     /**
@@ -849,18 +809,12 @@ class RecordQueryBuilder
      */
     protected function jsonIsNullExpression(string $field): string
     {
-        if (Record::query()->getConnection()->getDriverName() === 'pgsql') {
-            return "(jsonb_typeof({$this->jsonPathAsJson($field)}) = 'null')";
-        }
-
-        return "(JSON_TYPE({$this->jsonPathExpression($field)}) = 'NULL')";
+        return $this->dialect()->json()->isJsonNull($field);
     }
 
     protected function jsonKeyMissingCheck(string $field): string
     {
-        $path = $this->jsonPathAsJson($field);
-
-        return "({$path} IS NULL)";
+        return $this->dialect()->json()->keyMissing($field);
     }
 
     /**
@@ -868,9 +822,7 @@ class RecordQueryBuilder
      */
     protected function jsonNullCheck(string $field): string
     {
-        $path = $this->jsonPathExpression($field);
-
-        return "({$path} IS NULL)";
+        return $this->dialect()->json()->textIsNull($field);
     }
 
     /**
@@ -962,36 +914,7 @@ class RecordQueryBuilder
      */
     protected function jsonNumericExpression(string $field): string
     {
-        $driver = Record::query()->getConnection()->getDriverName();
-
-        if ($driver === 'pgsql') {
-            $json = $this->jsonPathAsJson($field);
-            $text = $this->jsonPathExpression($field);
-
-            return "(CASE WHEN jsonb_typeof({$json}) = 'number' THEN ({$text})::numeric END)";
-        }
-
-        $json = $this->jsonPathExpression($field);
-
-        // UNSIGNED INTEGER belongs in this list.
-        //
-        // MySQL reports a large positive JSON integer as UNSIGNED INTEGER, not INTEGER,
-        // so omitting it sent every such row down the ELSE branch to NULL and silently
-        // dropped it from the result -- 9007199254740992, 9007199254740993 and the int64
-        // maximum all vanished on MySQL while MariaDB, which reports INTEGER, kept them.
-        // Run 41574261041 read every stage separately and found storage, extraction, the
-        // cast, the PHP operand and both bindings exact on MySQL, which left the type
-        // name as the only candidate. The earlier guess that DECIMAL(65,10) was too
-        // narrow was wrong: scale 10 of 65 digits leaves 35 integral digits and those
-        // values need nineteen.
-        //
-        // Scale 30 rather than 10 is an approved experiment, not a settled contract. At
-        // scale 10 a stored 0.00000000001 rounded to zero, so it was neither greater than
-        // nor less than zero and disappeared from both sides of a range query. Scale 30
-        // fixes the cases measured so far; it does not make precision unlimited, and
-        // 65 digits still bound the whole representation to 35 integral digits.
-        return "(CASE WHEN JSON_TYPE({$json}) IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL') "
-            ."THEN CAST(JSON_UNQUOTE({$json}) AS DECIMAL(65,30)) END)";
+        return $this->dialect()->json()->numericValue($field);
     }
 
     /**
@@ -1001,16 +924,7 @@ class RecordQueryBuilder
      */
     protected function jsonPathAsJson(string $field): string
     {
-        if (Record::query()->getConnection()->getDriverName() !== 'pgsql') {
-            return $this->jsonPathExpression($field);
-        }
-
-        $parts = array_map(
-            fn (string $p): string => "'".str_replace("'", "''", $p)."'",
-            explode('.', $field),
-        );
-
-        return 'data'.implode('', array_map(static fn (string $p): string => "->{$p}", $parts));
+        return $this->dialect()->json()->jsonPath($field);
     }
 
     /**
@@ -1043,7 +957,7 @@ class RecordQueryBuilder
         $type = $this->declaredFieldType($field, $collection);
 
         $numeric = ['expr' => $this->jsonNumericExpression($field), 'numeric' => true];
-        $text = ['expr' => $this->jsonExtract($field), 'numeric' => false];
+        $text = ['expr' => $this->dialect()->json()->textSortKey($field), 'numeric' => false];
 
         if (in_array($type, ['number', 'integer'], true)) {
             return [$numeric];
@@ -1109,14 +1023,9 @@ class RecordQueryBuilder
      */
     protected function jsonExtract(string $field, bool $forNumericComparison = false): string
     {
-        $path = $this->jsonPathExpression($field);
-        $driver = Record::query()->getConnection()->getDriverName();
+        $json = $this->dialect()->json();
 
-        if ($driver === 'pgsql') {
-            return $forNumericComparison ? "({$path})::numeric" : $path;
-        }
-
-        return $path;
+        return $forNumericComparison ? $json->textAsNumeric($field) : $json->textPath($field);
     }
 
     /**
@@ -1124,23 +1033,15 @@ class RecordQueryBuilder
      */
     protected function jsonPathExpression(string $field): string
     {
-        $driver = Record::query()->getConnection()->getDriverName();
+        return $this->dialect()->json()->textPath($field);
+    }
 
-        if ($driver === 'pgsql') {
-            $parts = explode('.', $field);
-            $parts = array_map(fn (string $p) => "'".str_replace("'", "''", $p)."'", $parts);
-            if (count($parts) === 1) {
-                return "data->>{$parts[0]}";
-            }
-            $chain = 'data';
-            foreach (array_slice($parts, 0, -1) as $p) {
-                $chain .= "->{$p}";
-            }
-
-            return "{$chain}->>{$parts[array_key_last($parts)]}";
-        }
-
-        return "json_extract(data, '\$.{$field}')";
+    /**
+     * The SQL dialect of the connection records are read on.
+     */
+    protected function dialect(): SqlDialect
+    {
+        return app(DialectResolver::class)->for(Record::query()->getConnection());
     }
 
     protected function normalizeOrderField(string $field): string
