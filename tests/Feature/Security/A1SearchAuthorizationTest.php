@@ -873,7 +873,8 @@ function a1Salary(int $i): array
 
 test('malformed field maps never fail an app user search and never expose a hidden value', function (): void {
     [$app, $collection] = a1Fixture();
-    $ann = AppUser::factory()->create(['app_id' => $app->id]);
+    // A small id: $indexed is a list as long as it (Tests\Support\SmallAppUserId).
+    $ann = \Tests\Support\SmallAppUserId::create($app);
     $id = (string) $ann->id;
 
     $indexed = array_fill(0, $ann->id + 1, null);

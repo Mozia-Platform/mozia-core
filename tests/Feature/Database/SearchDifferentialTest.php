@@ -42,7 +42,8 @@ function sdiffFixture(): array
         'public_key_permissions' => ['read' => true],
     ]);
 
-    $ann = AppUser::factory()->create(['app_id' => $app->id]);
+    // A small id: the list-index ACL below is a list as long as it (Tests\Support\SmallAppUserId).
+    $ann = \Tests\Support\SmallAppUserId::create($app);
     $bob = AppUser::factory()->create(['app_id' => $app->id]);
     $member = User::factory()->create();
     $app->users()->attach($member->id, ['role' => 'member']);
@@ -115,6 +116,32 @@ function sdiffFixture(): array
     return compact('app', 'collection', 'subjects');
 }
 
+/**
+ * F1 instrumentation (MySQL 8.4 run: the Pest process was OOM-killed at about 4 GiB in
+ * this file). One STDERR line per subject/term batch, and a test failure instead of a kill
+ * once the process holds more than SDIFF_MEMORY_LIMIT bytes.
+ */
+const SDIFF_MEMORY_LIMIT = 1_610_612_736; // 1.5 GiB
+
+function sdiffCheckpoint(string $test, string $batch, int $rows, float $started): void
+{
+    $memory = memory_get_usage(true);
+    $line = sprintf(
+        '[sdiff] %s | %s | engine=%s | memory=%d (peak %d) | rows=%d | elapsed=%.3fs',
+        $test,
+        $batch,
+        DB::connection()->getDriverName(),
+        $memory,
+        memory_get_peak_usage(true),
+        $rows,
+        microtime(true) - $started,
+    );
+
+    fwrite(STDERR, $line.PHP_EOL);
+
+    expect($memory)->toBeLessThanOrEqual(SDIFF_MEMORY_LIMIT, 'memory limit passed: '.$line);
+}
+
 /** @return array<int, string> */
 function sdiffTerms(): array
 {
@@ -147,10 +174,17 @@ it('matches in SQL exactly what the D1 reference matches, for every subject and 
     $f = sdiffFixture();
     $service = app(SearchService::class);
 
+    sdiffCheckpoint('matches', 'fixture', Record::query()->where('collection_id', $f['collection']->id)->count(), microtime(true));
+
     foreach ($f['subjects'] as $label => [$principal, $subject]) {
         foreach (sdiffTerms() as $term) {
+            $started = microtime(true);
             $expected = sdiffExpected($f, $principal, $subject, $term);
+            sdiffCheckpoint('matches', "{$label} [{$term}] oracle", count($expected), $started);
+
+            $started = microtime(true);
             $result = $service->search($f['app'], $term, limit: 1000, principal: $principal);
+            sdiffCheckpoint('matches', "{$label} [{$term}] search", $result['items']->count(), $started);
 
             expect($result['items']->pluck('id')->all())->toBe($expected, "{$label}, term [{$term}]")
                 ->and($result['total'])->toBe(count($expected), "{$label}, term [{$term}] total");
@@ -170,7 +204,9 @@ it('pages over the same set the total counts', function (): void {
             $walked = [];
 
             for ($skip = 0; $skip <= count($expected); $skip += 3) {
+                $started = microtime(true);
                 $page = $service->search($f['app'], $term, limit: 3, skip: $skip, principal: $principal);
+                sdiffCheckpoint('pages', "{$label} [{$term}] skip {$skip}", $page['items']->count(), $started);
 
                 expect($page['total'])->toBe(count($expected), "{$label} [{$term}] total at skip {$skip}");
                 $walked = array_merge($walked, $page['items']->pluck('id')->all());
