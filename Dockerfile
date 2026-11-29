@@ -139,13 +139,13 @@ RUN set -e; \
 # mariadb-dump reads servers of its own series or older, so the client must be at least the
 # newest supported series, 11.4; the check fails the build otherwise.
 #
-# MySQL 8.4 is different. Alpine ships no Oracle client, and mariadb-dump is not a supported
-# client for MySQL 8.4 (Stage 2 ruling Q7). The package also installs its binaries under the
-# MySQL names (mysql, mysqldump, ...). Those names are removed here, so nothing in the image
-# can pick a MariaDB binary for a MySQL server by name. MySQL 8.4 backups use Oracle client
-# tools supplied by the operator through MOZIA_MYSQL_BIN_DIR, as MOZIA_PG_BIN_DIR does for
-# PostgreSQL. Oracle's Linux binaries link against glibc and this image uses musl, so in
-# practice the operator runs MySQL backups from a host or sidecar with the Oracle client.
+# MySQL 8.4 is different. Alpine ships no Oracle client, Oracle's Linux binaries need glibc
+# (this image is musl), and mariadb-dump is not a supported client for MySQL 8.4. By the
+# owner's decision on Q7, MySQL 8.4 backups run with the official Oracle client on a host
+# (MOZIA_MYSQL_BIN_DIR) or in a sidecar (mozia:backup --database-dump; BACKUP_RESTORE.md), and
+# inside this image mozia:backup refuses. The package also installs MariaDB binaries under
+# MySQL names (mysql, mysqldump, ...): every /usr/bin/mysql* that is MariaDB's is removed, so
+# nothing in the image can pick a MariaDB binary for a MySQL server by name.
 RUN set -e; \
     apk add --no-cache mariadb-client; \
     version="$(mariadb-dump --version)"; \
@@ -156,15 +156,21 @@ RUN set -e; \
         echo "FAIL: mariadb-dump is not MariaDB 11.4 or newer: $version" >&2; exit 1; \
     fi; \
     mariadb --version; \
-    for tool in mysql mysqldump mysqladmin mysqlcheck mysqlimport mysqlshow mysqlbinlog; do \
-        path="$(command -v "$tool" || true)"; \
-        if [ -n "$path" ] && "$path" --version 2>&1 | grep -q MariaDB; then \
+    for path in /usr/bin/mysql*; do \
+        [ -e "$path" ] || [ -L "$path" ] || continue; \
+        case "$(readlink -f "$path" 2>/dev/null)" in \
+            *mariadb*) mariadb_name=yes ;; \
+            *) if "$path" --version </dev/null 2>&1 | grep -q MariaDB; then mariadb_name=yes; else mariadb_name=no; fi ;; \
+        esac; \
+        if [ "$mariadb_name" = yes ]; then \
             rm -f "$path"; echo "removed $path: a MariaDB binary under a MySQL name"; \
         fi; \
     done; \
-    if command -v mysqldump >/dev/null 2>&1; then \
-        echo "FAIL: mysqldump is still on PATH: $(mysqldump --version 2>&1)" >&2; exit 1; \
-    fi
+    for tool in mysqldump mysql; do \
+        if command -v "$tool" >/dev/null 2>&1; then \
+            echo "FAIL: $tool is still on PATH: $("$tool" --version 2>&1)" >&2; exit 1; \
+        fi; \
+    done
 
 # PHP config
 RUN mv "$PHP_INI_DIR/php.ini-production" "$PHP_INI_DIR/php.ini"

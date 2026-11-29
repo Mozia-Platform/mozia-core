@@ -63,7 +63,7 @@ $pdo = new PDO(getenv('MOZQ_REVOKE_DSN'), getenv('MOZQ_DB_USER'), getenv('MOZQ_D
 $pdo->prepare('delete from app_sessions where token_hash = ?')->execute([getenv('MOZQ_REVOKE_HASH')]);
 PHP
 BASE=$BASE WS_PORT=$WS REVERB_KEY=mozqkey PUSHER_JS="$REPO/node_modules/pusher-js" EVENTS_OUT="$W/events.json" \
-    MOZQ_REVOKE_DSN="$(pdo_dsn $DB)" MOZQ_REVOKE_HASH="$ANN_HASH" REVOKE_CMD="php $W/revoke.php" \
+    MOZQ_REVOKE_DSN="$(pdo_dsn $DB)" MOZQ_REVOKE_HASH="$ANN_HASH" REVOKE_CMD="php \"$W/revoke.php\"" \
     node "$QDIR/g13-realtime-acceptance.cjs" "$F" | tee -a "$RESULTS/G13.txt"
 fi
 expect "two-client acceptance (19 checks) exit" "${PIPESTATUS[0]}" "0"

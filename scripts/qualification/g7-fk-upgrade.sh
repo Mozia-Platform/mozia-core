@@ -11,7 +11,7 @@
 #
 # The timing is the lock time on THIS machine; it says nothing about production hardware.
 
-MOZQ_GATE=G7
+MOZQ_GATE=G7 MOZQ_ENGINES=pgsql
 source "$(dirname "$0")/lib.sh"
 
 ROWS=${MOZQ_FK_RECORDS:-600000}

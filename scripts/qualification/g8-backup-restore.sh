@@ -52,6 +52,7 @@ case "$MOZQ_DB_ENGINE" in
     mysql) CLIENT="${MOZQ_MYSQL_BIN_DIR:+$MOZQ_MYSQL_BIN_DIR/}mysql" TLS="" ;;
     mariadb) CLIENT="${MOZQ_MARIADB_BIN_DIR:+$MOZQ_MARIADB_BIN_DIR/}mariadb" TLS="skip-ssl" ;;
 esac
+case "$DBADMINPASS" in *[\"\\]*) echo "refusing: a MOZQ_DB_PASSWORD with \" or \\ cannot be written to an option file" >&2; exit 2 ;; esac
 ( umask 077; printf '[client]\nhost=%s\nport=%s\nuser=%s\npassword="%s"\n%s\n' "$DBHOST" "$DBPORT" "$DBADMIN" "$DBADMINPASS" "$TLS" > "$W/client.cnf" )
 log "${DB_LABEL} server $(server_version); gate client $("$CLIENT" --version 2>&1 | head -1); mozia:backup chooses its own client (recorded in the manifest)"
 LABEL="json_unquote(json_extract(data, '\$.label'))"

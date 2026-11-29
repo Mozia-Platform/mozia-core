@@ -81,7 +81,9 @@ else
 # by the shell's builtin printf: never on a command line, never in a process environment.
 # --defaults-extra-file must come first.
 APP_CNF=/tmp/mozq-app.cnf ROOT_CNF=/tmp/mozq-root.cnf
-write_cnf() { printf '[client]\nuser=%s\npassword="%s"\n' "$2" "$3" | docker exec -i $DBC sh -c "umask 077; cat > $1"; }
+# Passwords here are generated hex; anything an option file cannot hold verbatim is refused.
+cnf_safe() { case "$1" in *[\"\\]*) echo "refusing: a password with \" or \\ cannot be written to an option file" >&2; exit 2 ;; esac; }
+write_cnf() { cnf_safe "$3"; printf '[client]\nuser=%s\npassword="%s"\n' "$2" "$3" | docker exec -i $DBC sh -c "umask 077; cat > $1"; }
 sql() { docker exec $DBC $DB_CLI --defaults-extra-file=$APP_CNF -N -B -e "$2" "$1"; }
 rootsql() { docker exec $DBC $DB_CLI --defaults-extra-file=$ROOT_CNF -N -B -e "$1"; }
 # A TCP login works only once the entrypoint's initialisation (networking off) is over.
@@ -144,7 +146,12 @@ write_cnf $APP_CNF mozia "$PW"; write_cnf $ROOT_CNF root "$RPW"
 docker run -d --name $P-redis --network "$NET" redis:7-alpine >/dev/null
 wait_for 120 db_ready up || { fail "$LABEL did not start"; }
 fi
-docker run -d --name $P-app --network "$NET" -p 127.0.0.1:$PORT:80 --env-file "$W/app.env" "$IMAGE" >/dev/null
+# MySQL: the sidecar procedure shares a directory between the official client and the app.
+APP_MOUNT=()
+if [ "$ENGINE" = mysql ]; then
+    SHARE=$W/share; mkdir -p "$SHARE" && chmod 755 "$SHARE"; APP_MOUNT=(-v "$SHARE:/backups")
+fi
+docker run -d --name $P-app --network "$NET" -p 127.0.0.1:$PORT:80 ${APP_MOUNT[@]+"${APP_MOUNT[@]}"} --env-file "$W/app.env" "$IMAGE" >/dev/null
 wait_for 90 "curl -s -o /dev/null -w '%{http_code}' $BASE/up" 200 || fail "$BASE/up did not answer 200"
 if [ "$ENGINE" = pgsql ]; then
 log "image $IMAGE; PostgreSQL $(sql mozq_app 'show server_version'); PHP $(app php -r 'echo PHP_VERSION;'); pg_dump in the image: $(app pg_dump --version | grep -Eo '[0-9]+\.[0-9]+' | head -1)"
@@ -212,21 +219,40 @@ fi
 section "4. Backup and restore inside the image"
 if [ "$ENGINE" = mysql ]; then
 # Owner decision on Q7: the image carries no MySQL client, so in the image the command must
-# refuse, and name the sidecar route.
+# refuse, name the sidecar route, and write nothing.
 app php artisan down >/dev/null 2>&1
 app php artisan mozia:backup /tmp/mozq-refused > "$W/refused.log" 2>&1
-expect "mozia:backup in the image without a MySQL client" "$([ $? != 0 ] && echo refused) $(grep -c -- '--database-dump' "$W/refused.log")" "refused 1"
-# The sidecar: the official client in the database container, during the same window.
-docker exec $DBC mysqldump --defaults-extra-file=$APP_CNF --single-transaction --routines --triggers --hex-blob \
-    --default-character-set=utf8mb4 --no-tablespaces --set-gtid-purged=OFF mozq_app > "$W/sidecar.sql" 2>> "$W/commands.log"
-docker cp "$W/sidecar.sql" $P-app:/tmp/sidecar.sql >/dev/null && docker exec $P-app chmod 644 /tmp/sidecar.sql
-expect_cmd "mozia:backup --database-dump (sidecar dump, maintenance mode)" 0 app php artisan mozia:backup /tmp/mozq-backup --database-dump=/tmp/sidecar.sql
+expect "mozia:backup in the image without a MySQL client: exit / names --database-dump / backup directories" \
+    "$([ $? != 0 ] && echo refused) $(grep -c -- '--database-dump' "$W/refused.log") $(app sh -c 'ls -d /tmp/mozq-refused/mozia-backup-* 2>/dev/null | wc -l' | tr -d ' ')" "refused 1 0"
+app php artisan up >/dev/null 2>&1
+# The documented sidecar procedure (BACKUP_RESTORE.md): the official image, `docker run --rm`,
+# the client options in a read-only option file, the dump into a directory the app container
+# also mounts. The option file is named *.env so this gate's cleanup removes it.
+( umask 077; printf '[client]\nhost=%s\nuser=mozia\npassword="%s"\n' "$DBC" "$PW" > "$W/sidecar-client.env" )
+sidecar() { docker run --rm -i --network "$NET" --user "$(id -u):$(id -g)" -v "$W/sidecar-client.env:/etc/mozia-client.cnf:ro" -v "$SHARE:/backups" "$DB_IMAGE" "$@"; }
+sidecar_dump() { sidecar mysqldump --defaults-extra-file=/etc/mozia-client.cnf --single-transaction --routines --triggers --hex-blob \
+    --default-character-set=utf8mb4 --no-tablespaces --skip-add-drop-table --set-gtid-purged=OFF --result-file="/backups/$1" mozq_app; }
+# A dump made before the window began does not hold the window's token (written by `down`):
+# refused, and nothing is written.
+expect_cmd "sidecar dump before maintenance mode" 0 sidecar_dump early.sql
+sleep 2
+app php artisan down >/dev/null 2>&1
+app php artisan mozia:backup /tmp/mozq-early --database-dump=/backups/early.sql > "$W/early.log" 2>&1
+expect "--database-dump of a dump from before the window: exit / reason / backup directories" \
+    "$([ $? != 0 ] && echo refused) $(grep -c 'was not made inside this maintenance window' "$W/early.log") $(app sh -c 'ls -d /tmp/mozq-early/mozia-backup-* 2>/dev/null | wc -l' | tr -d ' ')" "refused 1 0"
+expect_cmd "sidecar dump during maintenance mode" 0 sidecar_dump mozia-db.sql
+expect_cmd "mozia:backup --database-dump (sidecar dump, maintenance mode)" 0 app php artisan mozia:backup /tmp/mozq-backup --database-dump=/backups/mozia-db.sql
 app php artisan up >/dev/null 2>&1
 B=$(app sh -c 'ls -d /tmp/mozq-backup/mozia-backup-* | head -1')
 expect_cmd "mozia:backup-verify" 0 app php artisan mozia:backup-verify "$B"
-expect "manifest records the external dump" "$(app php -r '$m=json_decode(file_get_contents($argv[1]."/manifest.json"),true); echo $m["database"]["dump"]," ",$m["database"]["client"];' "$B")" "external mysqldump"
+expect "manifest records the external dump and the rows it holds" "$(app php -r '$m=json_decode(file_get_contents($argv[1]."/manifest.json"),true); echo $m["database"]["dump"]," ",$m["database"]["client"]," ",$m["database"]["tables"]["records"] ?? "none";' "$B")" "external mysqldump $(sql mozq_app 'select count(*) from records')"
 rootsql "create database mozq_restore character set utf8mb4 collate utf8mb4_0900_bin; grant all on mozq_restore.* to 'mozia'@'%'" >/dev/null
-app cat "$B/database.dump" | docker exec -i $DBC mysql --defaults-extra-file=$APP_CNF --default-character-set=utf8mb4 mozq_restore 2>> "$W/commands.log"
+# The documented sidecar restore, into the empty database (the dump has no USE and no DROP).
+# The same client settings as mozia:restore: utf8mb4, and Laravel's strict SQL mode (never
+# NO_BACKSLASH_ESCAPES), the settings the dump inspection lexed the dump under (QA2-DB12-12).
+app cat "$B/database.dump" | sidecar mysql --defaults-extra-file=/etc/mozia-client.cnf --default-character-set=utf8mb4 \
+    "--init-command=SET SESSION sql_mode='ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'" \
+    mozq_restore 2>> "$W/commands.log"
 expect "sidecar restore of database.dump" "$?" "0"
 docker run -d --name $P-app2 --network "$NET" --env-file "$W/app2.env" "$IMAGE" >/dev/null
 wait_for 60 "docker exec $P-app2 sh -c 'wget -q -O /dev/null http://127.0.0.1/up && echo up'" up || true
