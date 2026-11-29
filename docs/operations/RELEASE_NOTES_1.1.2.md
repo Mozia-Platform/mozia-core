@@ -15,18 +15,18 @@
 - **Do not run `php artisan cache:clear`** for this upgrade, or for the legacy ACL audit.
   No cache action is needed; see [Operator actions](#operator-actions).
 - **Android and Flutter SDK 1.0.0 apps can fail on responses 1.1.2 sends.** A create or
-  update can now answer with a receipt that has no `data`. See
-  [Client SDK compatibility](#client-sdk-compatibility).
+  update can now answer with a receipt that has no `data`. Fixed SDK versions are pending
+  release. See [Client SDK compatibility](#client-sdk-compatibility).
 - **Only the app owner, the system Admin role and super admins manage master keys.**
   Members of a custom role with `keys.manage`, and `admin` API keys, are refused. See
   [Master keys](#master-keys-are-managed-only-by-the-owner-the-system-admin-role-and-super-admins-49).
 
 1.1.2 is a security and correctness patch on top of 1.1.1. It has **no database
-migrations**, no dependency changes and no new settings. It supports PostgreSQL 16 only,
-like 1.1.1; MySQL and MariaDB are not supported in 1.1.2. Some API answers change on
-purpose; each change is listed in
-[Behaviour changes at a glance](#behaviour-changes-at-a-glance), with how to keep the old
-behaviour where that is possible.
+migrations**, no dependency changes and no new settings. PostgreSQL 16 is the only
+supported database engine, as in 1.1.1. MySQL and MariaDB are not yet supported: support
+is planned for 1.2.0 and has not been qualified. Some API answers change on purpose; each
+change is listed in [Behaviour changes at a glance](#behaviour-changes-at-a-glance), with
+how to keep the old behaviour where that is possible.
 
 ## Included changes
 
@@ -338,17 +338,20 @@ analytics routes refuse the same member:
 - **Request logs** (`GET devtools/api-logs`, the API debugger page, replay) returned the
   stored request and response bodies of every caller: an app user's private record, a
   field hidden from the reader. The bodies are now returned only to a reader who may manage
-  the app's keys (`keys.manage`); other readers get `null` bodies and
-  `bodies_withheld: true`. `limit` is clamped to 1–200 (default 100); a negative `limit`
+  the app's master keys, by the same rule as master keys themselves (#49): the app's owner,
+  a member of the system Admin role that still grants `keys.manage`, and super admins.
+  Every other reader with `devtools.read` gets `null` bodies and `bodies_withheld: true`,
+  a member of a custom role with `keys.manage` included. `keys.manage` without `devtools.read` gives no
+  DevTools access (`403`). `limit` is clamped to 1–200 (default 100); a negative `limit`
   returned every stored request.
 - **Record diagnostics** (record versions, records by collection, query explain) also need
   `records.read`. Record ACL and field privacy were already applied.
 - **The event log page** also needs `analytics.read`.
 
 Credentials were already redacted everywhere and still are
-([FEATURE_AVAILABILITY.md](FEATURE_AVAILABILITY.md#devtools-conditional)). Since #49 a custom
-role with `keys.manage` can no longer create a master key, so for such a role the logged
-bodies reach further than its record access: see [Known open issues](#known-open-issues).
+([FEATURE_AVAILABILITY.md](FEATURE_AVAILABILITY.md#devtools-conditional)). The bodies go
+only to readers who could already read every record and field of the app through a master
+key, so they never show a reader more than that reader could otherwise reach.
 
 ### Payments: amounts are validated and the routes are rate-limited (#50)
 
@@ -356,8 +359,9 @@ The payments plugin is off by default (`MOZIA_PAYMENTS_ENABLED`).
 
 - **Validation before the provider.** `create-intent` accepted any integer from 50 up, any
   three-character currency and any metadata, and passed them to the provider. It now
-  refuses with `422`, before the provider is called: an amount that is not a whole number
-  of the currency's smallest unit (floats such as `500.0` included), above 99999999
+  refuses with `422`, before the provider is called: an amount that is neither a JSON
+  integer nor a string of digits only (every JSON float, `1000.0` and `500.0` included,
+  signs, exponents, booleans, `null`, arrays and objects are refused), above 99999999
   (Stripe's eight-digit maximum), or not ending in 0 in a three-decimal currency; a
   currency that is not an ISO 4217 code of a circulating currency; metadata over Stripe's
   limits (50 keys with Core's `app_id`, 40-character names, 500-character values, no
@@ -505,7 +509,8 @@ behaviour above; they change none.
 - **Stale statements corrected:** README no longer advertises version history and roles
   without qualification, and no longer says an update returns the full record to any
   writer; FIELD_CONFIDENTIALITY no longer says the roster and push pages serve emails to
-  every member, and states what the hidden-field 422 can reveal; GETTING_STARTED no longer
+  every member, states what the hidden-field 422 can reveal, and states what `?include=`
+  gives app users and public keys since #51; GETTING_STARTED no longer
   says Core serves push and functions to server keys; IDENTIFIER_DISCLOSURE lists the
   remaining email-address oracle.
 
@@ -577,7 +582,7 @@ that is possible.
 | `POST /analytics` with an invalid body by a caller who may not track | `422` | `403 FORBIDDEN` | none |
 | `POST /analytics` with an event name starting with `platform.` | recorded | `422 VALIDATION_ERROR` on `event` | use another name |
 | `POST /analytics` with control characters in `event`, or a payload over 100 top-level fields, 5 levels or 16384 bytes | recorded | `422 VALIDATION_ERROR` | shorten the payload |
-| DevTools request logs and replay, for a reader without `keys.manage` | bodies returned | `request_body`/`response_body` `null`, `bodies_withheld: true` | grant `keys.manage` (see [Known open issues](#known-open-issues)) |
+| DevTools request logs, replay and the API debugger page, for a reader who may not manage master keys (anyone but the owner, a system Admin member with `keys.manage` and a super admin; a custom role with `keys.manage` included) | bodies returned | `request_body`/`response_body` `null`, `bodies_withheld: true` | none; the owner, a system Admin member or a super admin reads them |
 | DevTools `api-logs` with `limit` below 1 or above 200 | below 0: every request; above: as asked | clamped to 1–200 | none |
 | DevTools record diagnostics without `records.read`; event log page without `analytics.read` | answered | `403` | grant the permission |
 
@@ -585,7 +590,7 @@ that is possible.
 
 | Request | 1.1.1 | 1.1.2 | Opt out |
 |---|---|---|---|
-| Payments `create-intent` with an integral float amount (`500.0`), above 99999999, a non-ISO 4217 currency, a three-decimal amount not ending in 0, or metadata over Stripe's limits | sent to the provider | `422 VALIDATION_ERROR` | none |
+| Payments `create-intent` with an `amount` that is not a JSON integer or a string of digits (any JSON float, `1000.0` included; a sign, an exponent, a boolean, `null`, an object), above 99999999, a non-ISO 4217 currency, a three-decimal amount not ending in 0, or metadata over Stripe's limits | sent to the provider | `422 VALIDATION_ERROR` | none |
 | Payments `create-intent` and `config`, `rate-limit/config` over budget | no limit | `429 RATE_LIMIT`; spends the caller's SDK budget | raise the SDK limits |
 | Payments and `rate-limit/config` with a key of another app | `401` | `403 FORBIDDEN` | none |
 | Rate-limit plugin `requests_per_minute` | stored, not enforced | lowers the app's per-principal SDK limit | disable the plugin or clear the setting |
@@ -629,11 +634,28 @@ Two response shapes matter:
 | CLI 0.2.0 | printed as received | printed as received | printed as received |
 
 The failures on list-shaped `data` exist against 1.1.1 too (1.1.1 turned more maps into
-lists); the Android receipt crash is new with 1.1.2. The `409 RELATION_DELETE_RESTRICTED` error reaches every SDK as an
-error with that code. Search, analytics and collection schemas are not exposed by any SDK.
+lists); the Android receipt crash is new with 1.1.2. The `409 RELATION_DELETE_RESTRICTED`
+error reaches every SDK as an error with that code. Search, analytics and collection schemas are not exposed by any SDK.
 
-**Fixed SDK versions are being prepared** for Android, Flutter and the JS types; these
-notes will name them once they are published. Until then:
+**1.1.2 needs SDK changes.** None of the fixed versions below has been published or tested
+against 1.1.2 yet; each is **pending release**, and these notes will be updated when they
+are out.
+
+- **Android and Flutter must be fixed before the public launch.** The first fixed versions
+  are planned as **Android 1.0.1** (decodes a receipt and list-shaped `data`, `acl` and
+  `included`) and **Flutter 1.0.1** (decodes list-shaped `data`, `acl` and `included`),
+  both pending release. A later **1.1.0** of each adds a `readable` flag that tells a
+  receipt from an empty record.
+- **JS and React Native types:** **`@mozia/js` 0.4.0** adds the receipt type, `readable`
+  and an `isReadable()` guard, and turns list-shaped `data` into an object;
+  **`@mozia/react-native` 0.3.0** follows it. Both are pending release. In `0.x` these are
+  breaking changes: code that reads `result.data.data` after a create or update must
+  narrow the result first.
+- **iOS:** lower priority. 1.0.0 does not fail; it decodes non-empty list `data` as an empty
+  dictionary. **iOS 1.1.0** (pending release) keeps those values and adds `readable`.
+- **CLI 0.2.0:** no change needed; it prints responses as received.
+
+Until the fixed versions are out:
 
 - **Every client:** check `readable === false` (or a missing `data`) before reading fields
   from a create or update result. To get the record, keep what you sent, or `GET` it with a
@@ -659,8 +681,9 @@ Other changes a client sees, all through status codes and bodies that already ex
   now arrives as a JSON object, as realtime already delivered it. A client that read the
   renumbered list by position must read by key.
 - Records: an app user's relation to another app user who is not granted by the record's
-  ACL gets `422`, as for a missing user; `?include=` gives app users and public keys only
-  the id of other app users.
+  ACL gets `422`, as for a missing user; `?include=` gives app users and public keys
+  `{id, app_id, data: {}, created_at: null, updated_at: null}` for other app users. Such an
+  entry has no `collection_id`, and its timestamps are `null`.
 - Collections: `schema.fields[*].on_delete` is returned as stored, as in 1.1.1; sending a
   new or changed non-null value gets `422 VALIDATION_ERROR` with
   `errors["schema.fields.N.on_delete"]`.
@@ -724,7 +747,8 @@ No new settings, and no default changes.
    analytics export, list, summary and page; `analytics.write` for members who send events;
    `records.read` and `analytics.read` for DevTools diagnostics and the event log.
 8. **Master keys** are now created, rotated and revoked only by the owner, members of the
-   system Admin role and super admins. Move that task, or those members, accordingly.
+   system Admin role and super admins, and only they see DevTools logged bodies. Move
+   those tasks, or those members, accordingly.
 9. **Scripts and tools that send schemas** must not add or change `on_delete`; they now get
    `422`. Sending back a stored value unchanged, `null`, or no key is accepted.
 10. **Several operators behind one address** share the 6-a-minute budget for forgot and
@@ -735,7 +759,8 @@ No new settings, and no default changes.
 The full list is in [FEATURE_AVAILABILITY.md](FEATURE_AVAILABILITY.md#known-limitations).
 
 - **Android and Flutter SDK 1.0.0** do not handle the write receipt (Android) or
-  list-shaped `data` (both): see [Client SDK compatibility](#client-sdk-compatibility).
+  list-shaped `data` (both). Fixed versions are pending release: see
+  [Client SDK compatibility](#client-sdk-compatibility).
 - **F1 and F2 are not fixed.** A record's creator keeps access to it whatever its ACL says,
   and a membership change does not touch the ACLs of existing records (F1). Readers cannot
   see a record's author (F2). No Core change for them is scheduled: parent-derived
@@ -765,10 +790,6 @@ The full list is in [FEATURE_AVAILABILITY.md](FEATURE_AVAILABILITY.md#known-limi
   with hidden fields, including records the caller cannot read; `resend-verification`
   mails a link during the request for an unverified account; an app user's
   forgot-password stores a token for a known address.
-- **DevTools logged bodies go to every member with `keys.manage`.** That includes a custom
-  role with `keys.manage`, which since 1.1.2 cannot create a master key, so the bodies can
-  show it records its role cannot read. DevTools are off by default; give `devtools.read`
-  and `keys.manage` together only to roles trusted with all of the app's data.
 - **A member with `roles.manage` can change role permissions**, including their own custom
   role's, as before. That still does not give master-key authority.
 - **Some routes have no SDK rate limit:** `POST /apps/{app}/auth/logout`,

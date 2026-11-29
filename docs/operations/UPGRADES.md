@@ -93,7 +93,9 @@ Follow the procedure above; `migrate` reports nothing to run. What changes is be
 - **Master keys are managed by the owner, the system Admin role and super admins only.**
   Members of a custom role with `keys.manage` and `admin` API keys get `403` for a master
   key, and an expiring key cannot create or rotate a key that outlives it
-  ([APP_KEYS.md](../APP_KEYS.md#managing-keys-with-a-key)). Review the keys an `admin` key
+  ([APP_KEYS.md](../APP_KEYS.md#managing-keys-with-a-key)). Where DevTools are on, the
+  same rule decides who sees logged request and response bodies: members of a custom role
+  with `keys.manage` get `bodies_withheld: true`. Review the keys an `admin` key
   may have issued ([RELEASE_NOTES_1.1.2.md](RELEASE_NOTES_1.1.2.md#operator-actions)).
 - **Writes can answer with a receipt.** A create or update of a record the caller may not
   read returns `readable: false` and no `data`. The Android SDK 1.0.0 does not handle it,

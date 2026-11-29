@@ -116,13 +116,12 @@ Who can read what (since 1.1.2):
   endpoint, status, duration, client address and redacted headers to anyone with
   `devtools.read`. The stored request and response bodies are other callers' traffic, which
   no record ACL or field privacy filtered for the reader, so they are returned only to a
-  reader who may manage the app's keys (`keys.manage`: the owner, the admin role, a super
-  admin, and any custom role granted it). For anyone else they are `null` and
-  `bodies_withheld` is `true`. `limit` is clamped to 1–200 (default 100); up to 1.1.1 a
-  negative `limit` returned every stored request. Since 1.1.2 a custom role with
-  `keys.manage` cannot create a master key, so for such a role the bodies can show records
-  it could not otherwise read: grant `devtools.read` and `keys.manage` together only to
-  roles trusted with all of the app's data.
+  reader who may manage the app's master keys, and so could already read every record and
+  field through one: the owner, a member of the system Admin role that still grants
+  `keys.manage`, and a super admin (see [Keys](#keys)). For anyone else, a member of a
+  custom role with `keys.manage` included, they are `null` and `bodies_withheld` is
+  `true`. `keys.manage` alone, without `devtools.read`, gets `403`. `limit` is clamped to
+  1–200 (default 100); up to 1.1.1 a negative `limit` returned every stored request.
 - **The event log page** lists the app's analytics events, so it also needs
   `analytics.read`.
 
@@ -174,7 +173,7 @@ it with **422 `VALIDATION_ERROR` before the provider is called** (since 1.1.2):
 
 | Field | Accepted |
 |---|---|
-| `amount` | A whole number in the currency's smallest unit: a JSON integer, or a string of digits. `500` is $5.00 in `usd` and ¥500 in `jpy`. Fractions, floats (`500.0` too), booleans, signs and exponents are refused. |
+| `amount` | A whole number in the currency's smallest unit: a JSON integer, or a string of digits only (`"500"`, for form-encoded bodies). `500` is $5.00 in `usd` and ¥500 in `jpy`. Every JSON float (`1000.0` and `500.0` too), fractions, signs, exponents, booleans, `null`, arrays and objects are refused. |
 | | From 50 (Core's floor since 1.0: $0.50, ¥50) to 99999999 (Stripe's eight-digit maximum, $999,999.99). |
 | | In the three-decimal currencies `bhd`, `jod`, `kwd`, `omr` and `tnd`, the last digit must be 0 (Stripe's rule). |
 | `currency` | Optional, default `usd`. A three-letter ISO 4217 code of a circulating currency, in either case; it is sent lowercase. Zero-decimal currencies (`bif`, `clp`, `djf`, `gnf`, `jpy`, `kmf`, `krw`, `mga`, `pyg`, `rwf`, `ugx`, `vnd`, `vuv`, `xaf`, `xof`, `xpf`) take whole units. |
@@ -376,8 +375,8 @@ What remains:
 - **Timing is not addressed.** Records that carry `field_access.hidden_fields` cost more to
   match, so a search's duration can depend on how many such records the searched
   collections hold, including records the caller cannot read.
-- **PostgreSQL 16 only**, like the rest of Core 1.1.2. MySQL and MariaDB are not
-  supported in 1.1.2.
+- **PostgreSQL 16 only**, like the rest of Core 1.1.2. MySQL and MariaDB are not yet
+  supported; support is planned for 1.2.0 and has not been qualified.
 - **Substring only.** No ranking, stemming or full-text index.
 
 ### Identifiers and names
@@ -385,7 +384,9 @@ What remains:
 - Since 1.1.2 (R4) an app user may name in a relation to `app_users` only themselves, the
   app users the record's ACL grants, and ids already on a record they can read. Any other
   id is refused with the same `422` whether it exists or not, and `?include=` on such a
-  relation gives app users and public keys only the id, except an app user's own entry.
+  relation gives app users and public keys
+  `{id, app_id, data: {}, created_at: null, updated_at: null}`, except an app user's own
+  entry ([FIELD_CONFIDENTIALITY.md](FIELD_CONFIDENTIALITY.md)).
   File upload ACLs from app users no longer refuse unknown ids; they are left out of the
   stored ACL. See [IDENTIFIER_DISCLOSURE.md](IDENTIFIER_DISCLOSURE.md).
 - Signup ("This email is already registered for this app.") reveals whether an email

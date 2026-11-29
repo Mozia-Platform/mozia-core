@@ -84,7 +84,9 @@ Three ways around the gates above, each fixed here:
 - **Logged response bodies kept addresses out of reach of the redactor.** `email` was not
   in `SensitiveDataRedactor`'s key pattern, so an operator with `app_users.read` fetching
   a relation include persisted end-user addresses into the devtools API debugger, which
-  is gated on `devtools.read` alone. Added.
+  was then gated on `devtools.read` alone. Added. (Since 1.1.2 the logged bodies go only
+  to members who may manage master keys; see
+  [FEATURE_AVAILABILITY.md](FEATURE_AVAILABILITY.md#devtools-conditional).)
 
 ## Reading this in code
 
