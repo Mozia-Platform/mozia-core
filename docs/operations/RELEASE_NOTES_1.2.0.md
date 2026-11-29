@@ -45,22 +45,33 @@ Install fresh and move the data through the API.
 
 ### Requirements on MySQL and MariaDB
 
-Core sets these on its `mysql` and `mariadb` connections, and `mozia:deployment-check`
-fails a production installation that does not meet them:
+Use `DB_CONNECTION=mysql` for MySQL and `DB_CONNECTION=mariadb` for MariaDB;
+`mozia:deployment-check` warns when the `mysql` driver points at a MariaDB server.
+
+**Session settings Core applies.** Core sets these on every connection of its `mysql` and
+`mariadb` drivers, so the server needs no configuration for them. Overriding them through
+`DB_COLLATION`, `DB_ISOLATION_LEVEL`, `DB_TIMEZONE`, `DB_STRICT` or `DB_ENGINE` to other values
+fails `mozia:deployment-check`.
 
 | Setting | MySQL 8.4 | MariaDB 10.11 / 11.4 |
 |---|---|---|
-| Connection (`DB_CONNECTION`) | `mysql` | `mariadb` (the `mysql` driver against a MariaDB server is a warning) |
 | Character set | `utf8mb4` | `utf8mb4` |
-| Collation, connection and every Core table | `utf8mb4_0900_bin` (binary, NO PAD) | `utf8mb4_nopad_bin` (`utf8mb4_bin` pads and is refused) |
+| Collation, session and every Core table | `utf8mb4_0900_bin` (binary, NO PAD) | `utf8mb4_nopad_bin` (`utf8mb4_bin` pads and is refused) |
 | Transaction isolation | `READ COMMITTED` | `READ COMMITTED` |
 | Session time zone | `+00:00` (UTC) | `+00:00` (UTC) |
 | SQL mode | strict (`STRICT_TRANS_TABLES`) | strict |
-| Storage engine | InnoDB for every Core table | InnoDB |
-| Binary log | if enabled, `ROW` or `MIXED` format | same |
+| Storage engine of new tables | InnoDB | InnoDB |
 
-The defaults can be overridden through the environment; overriding them to other values is
-refused by `mozia:deployment-check` in production.
+**Server prerequisites.** These are server settings, checked by `mozia:deployment-check`:
+
+| Setting | Required | deployment-check |
+|---|---|---|
+| Server version | MySQL 8.4.x; MariaDB 10.11.x or 11.4.x | FAIL in production on another series (WARN elsewhere) |
+| Storage engine | every Core table InnoDB | FAIL |
+| Binary log | off, or `binlog_format` `ROW` or `MIXED` | FAIL |
+| `max_sort_length` | 1024 or more (the server default) | FAIL (`database_sort_length`): below 1024, paging through long strings can skip or repeat records |
+| Timestamp columns | no `TIMESTAMP` column in Core tables (Core creates `DATETIME`) | FAIL |
+| Composite key | `records(collection_id, app_id)` foreign key present | FAIL |
 
 ### What differs between engines
 
@@ -82,13 +93,19 @@ API reports them.
 ### Backups on MySQL 8.4
 
 The Docker image is Alpine-based and cannot run Oracle's MySQL 8.4 client, so `mozia:backup`
-inside the image refuses on MySQL 8.4 and says what to install:
+inside the image refuses on MySQL 8.4 and names two routes:
 
-- **Docker deployments:** back up and restore from the host, or from a sidecar container
-  running the official `mysql:8.4.x` image, with its `mysqldump` and `mysql` clients.
 - **Host and VM installations (glibc):** set `MOZIA_MYSQL_BIN_DIR` to the directory of the
-  Oracle `mysqldump` and `mysql` clients, or put them on `PATH`. Core refuses a missing or
-  unrunnable client, and a MariaDB client, with the sidecar procedure.
+  Oracle `mysqldump` and `mysql` clients, or put them on `PATH`, and run the usual commands.
+  Core refuses a missing, older or unrunnable client, and a MariaDB client.
+- **Docker deployments:** a sidecar container from the official `mysql:8.4` image makes the
+  dump and restores the database; Core adopts the dump with
+  `mozia:backup --database-dump=<file>` and finishes a restore with
+  `mozia:restore --database-restored-externally`, checking each step
+  ([BACKUP_RESTORE.md](BACKUP_RESTORE.md#mysql-84-from-a-sidecar-or-another-host)). Take the
+  dump after `php artisan down`; restore into an empty database.
+
+The database user needs `ALL` on the Mozia database; no `PROCESS` privilege.
 
 MariaDB backs up with `mariadb-dump` of the server's series or newer
 (`MOZIA_MARIADB_BIN_DIR`, or `PATH`). The Docker image ships a MariaDB 11.4 or newer client,
@@ -104,6 +121,8 @@ Details: [BACKUP_RESTORE.md](BACKUP_RESTORE.md#mysql-and-mariadb-core-120-not-qu
 - **Same engine only, and not into an older server series.** Manifests from before 1.2.0
   count as PostgreSQL.
 - **`mozia:backup-verify`** refuses a truncated MySQL or MariaDB dump.
+- **The manifest** records the engine, the server and client versions, and whether the dump
+  was made by Core or adopted from outside.
 - **`mozia:deployment-check`** gains a `backup_tool` line on every engine, PostgreSQL
   included: OK with the client and version, or WARN with the reason a backup would be
   refused; never FAIL. On PostgreSQL it warns when `pg_dump` is older than the server.
@@ -301,7 +320,7 @@ php artisan mozia:records:canonicalize-shapes --apply    # after a backup
 
 `--app=<id>` limits it to one app and `--batch=<n>` sets the batch size. It is idempotent and
 does not change `updated_at`, version history or realtime. Stored record versions are not
-rewritten. `mozia:deployment-check` reports the number of such records (capped at 10,000) as
+rewritten. `mozia:deployment-check` reports the exact number of such records (a full scan) as
 a warning, and names the command.
 
 ## Upgrading a PostgreSQL installation

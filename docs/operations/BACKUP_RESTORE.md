@@ -181,8 +181,10 @@ Then re-enter each plugin's secrets, and have users re-enrol two-factor authenti
 The commands are the same (`mozia:backup`, `mozia:backup-verify`, `mozia:restore`); what
 differs is the client, the consistency rule and how a failed restore behaves.
 
-**Which client.** `mozia:backup` checks the client before it writes anything, and records the
-server and client versions in the manifest, with the engine.
+**Which client.** `mozia:backup` checks the client before it writes anything. The manifest
+records the engine, the server version, the client and its version, and whether the dump was
+made by Core (`local`) or adopted from outside (`external`, see
+[MySQL 8.4 from a sidecar](#mysql-84-from-a-sidecar-or-another-host)).
 
 | Engine | Client | Where Core looks |
 |---|---|---|
@@ -194,9 +196,13 @@ server and client versions in the manifest, with the engine.
   or newer. A missing client, an older client, or a MariaDB binary named `mysqldump` is
   refused with what to install.
 - **MySQL 8.4 and the Docker image:** the image is Alpine-based and cannot run Oracle's
-  client (it ships no binary under a MySQL name), so `mozia:backup` refuses on MySQL 8.4 inside the image and says what to install.
-  Run the backup and restore on the host, or in a sidecar container from the official
-  `mysql:8.4.x` image. Host and VM installations (glibc) use `MOZIA_MYSQL_BIN_DIR` or `PATH`.
+  client (it ships no binary under a MySQL name), so `mozia:backup` refuses on MySQL 8.4
+  inside the image and names the two routes: a host with PHP and the Oracle client
+  (`MOZIA_MYSQL_BIN_DIR` or `PATH`, the commands as above with no extra flags), or the
+  [sidecar procedure](#mysql-84-from-a-sidecar-or-another-host).
+- **MariaDB** needs none of this: the image's `mariadb-dump` is used.
+- **Database user:** `ALL` on the Mozia database. No `PROCESS` privilege is needed (the dump
+  runs with `--no-tablespaces`).
 - Credentials go to the client in a temporary option file (mode 0600, removed afterwards),
   never on the command line. TLS follows the application's own connection: with
   `MYSQL_ATTR_SSL_CA` set, the client gets that CA; otherwise MariaDB's client is told not to
@@ -225,6 +231,65 @@ recomputed.
   can leave a partly restored database. `mozia:restore` then refuses that target
   ("recreate the target"): drop and recreate the database yourself, empty, and run the
   restore again.
+
+### MySQL 8.4 from a sidecar or another host
+
+For a Docker deployment on MySQL 8.4, the dump and the database restore run with the official
+`mysql:8.4` image as a sidecar, and Core adopts and checks the result. Core does not trust the
+dump: it verifies it.
+
+**`mozia:backup --database-dump=<file>`** (MySQL and MariaDB; refused on PostgreSQL, and
+together with `--online`) adopts the dump only if it is:
+
+- whole, made by this engine's client (its header and the `-- Dump completed` trailer);
+- of this database (`-- Host: … Database: <name>`);
+- from this server's series (`-- Server version`);
+- made by a client of that series or newer (`Distrib x.y.z`);
+- newer than the maintenance-mode marker (`storage/framework/down`), so no write from before
+  `php artisan down` can be missing.
+
+If a check fails, nothing is written. The file list is read in a consistent snapshot, and the
+manifest records `dump: external` with the client version.
+
+**`mozia:restore --database-restored-externally`** (MySQL and MariaDB) runs after you have
+restored `database.dump` into an **empty** database with the official client. Core checks that
+the database holds this backup (the same migrations and the same number of `files` rows; a
+partial or different database fails), then restores and verifies the files and the encrypted
+data as usual.
+
+Docker Compose example; adapt the network, volume, service and database names. The flags must
+stay as shown. The password goes in an option file mounted read-only, never on a command line.
+
+```sh
+# 0. One-time setup: a client option file readable only by you
+#    (mozia-client.cnf: [client] host=mysql user=mozia password="...").
+
+# 1. Stop writes
+docker compose exec app php artisan down
+
+# 2. Dump with the official client, into a volume the app container also mounts
+docker run --rm --network mozia_default \
+  -v "$PWD/mozia-client.cnf:/etc/mozia-client.cnf:ro" -v mozia-backups:/backups \
+  mysql:8.4 mysqldump --defaults-extra-file=/etc/mozia-client.cnf \
+    --single-transaction --routines --triggers --hex-blob --default-character-set=utf8mb4 \
+    --no-tablespaces --set-gtid-purged=OFF --result-file=/backups/mozia-db.sql mozia
+
+# 3. Record it in a Mozia backup, with the files, while still down
+docker compose exec app php artisan mozia:backup /backups --database-dump=/backups/mozia-db.sql
+docker compose exec app php artisan up
+docker compose exec app php artisan mozia:backup-verify /backups/mozia-backup-<timestamp>
+
+# Restore: an EMPTY database, then the official client, then Core for the files and checks
+docker run --rm -i --network mozia_default -v "$PWD/mozia-client.cnf:/etc/mozia-client.cnf:ro" \
+  mysql:8.4 mysql --defaults-extra-file=/etc/mozia-client.cnf --default-character-set=utf8mb4 mozia \
+  < /path/to/mozia-backup-<timestamp>/database.dump
+docker compose exec app php artisan mozia:restore /backups/mozia-backup-<timestamp> --yes --database-restored-externally
+```
+
+- Take the dump only after `php artisan down`; Core refuses an older dump.
+- The restore target must be empty before the official client runs.
+- As with any MySQL-family restore, a failed client restore can leave partial data: drop and
+  recreate the database, empty, and start the restore again.
 
 ## Rehearsal evidence
 
