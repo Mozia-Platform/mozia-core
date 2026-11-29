@@ -42,7 +42,8 @@ function sdiffFixture(): array
         'public_key_permissions' => ['read' => true],
     ]);
 
-    $ann = AppUser::factory()->create(['app_id' => $app->id]);
+    // A small id: the list-index ACL below is a list as long as it (Tests\Support\SmallAppUserId).
+    $ann = \Tests\Support\SmallAppUserId::create($app);
     $bob = AppUser::factory()->create(['app_id' => $app->id]);
     $member = User::factory()->create();
     $app->users()->attach($member->id, ['role' => 'member']);
