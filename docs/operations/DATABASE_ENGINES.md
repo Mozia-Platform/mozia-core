@@ -19,6 +19,14 @@ Core never supported MySQL or MariaDB before 1.2.0. An installation that ran on 
 anyway is not migrated: 1.2.0 does not convert its tables, columns or data, and running it
 against such a database is not supported. Install fresh and move the data through the API.
 
+## PostgreSQL: Unicode search prerequisite
+
+Case-insensitive search folds Unicode letters only when the database was created with a UTF-8
+`LC_CTYPE` (for example `en_US.UTF-8`; not `C` or `POSIX`) or with the ICU locale
+provider. ICU merely installed on the server does not count. Otherwise search folds only ASCII
+letters, and `mozia:deployment-check` reports `database_unicode` as WARN. Choose the ctype or
+provider when you create the database; it cannot be changed in place.
+
 ## Session settings Core applies (MySQL and MariaDB)
 
 Core sets these on every connection of its `mysql` and `mariadb` drivers, so the server needs
@@ -81,7 +89,7 @@ otherwise ([QUERY_SEMANTICS_CONTRACT.md](QUERY_SEMANTICS_CONTRACT.md)).
 | `database_composite_key` | MySQL family | FAIL when the `records(collection_id, app_id)` foreign key is missing |
 | `database_field_indexes` | MySQL family | INFO: `indexed: true` is not applied |
 | `partitions` | all | PostgreSQL: the partition check; MySQL family: INFO, not partitioned |
-| `database_unicode` | PostgreSQL | WARN when there is no ICU collation and `LC_CTYPE` is `C`/`POSIX` or not UTF-8 |
+| `database_unicode` | PostgreSQL | OK when the database was created with a UTF-8 `LC_CTYPE` (not `C`/`POSIX`) or the ICU locale provider; WARN otherwise. ICU merely installed on the server does not count |
 | `database_security_paths` | all (shown only when failing) | FAIL in every environment if an engine would filter records in PHP |
 | `record_shapes` | all | OK, or WARN with the count of records stored as a top-level list and the command `mozia:records:canonicalize-shapes`; a full scan of `records` |
 | `backup_tool` | all | OK with the client and version, or WARN with the reason `mozia:backup` would refuse; never FAIL |

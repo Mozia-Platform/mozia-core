@@ -172,11 +172,13 @@ The PostgreSQL behaviour in this table is PostgreSQL-only; do not rely on it if 
 installation may move to MySQL or MariaDB.
 
 <!-- PGC-1/PGC-7 WORDING, pending PRB-24. Keep exactly one of the two paragraphs below when the probe result is known, and adjust the PGC-7 section and upgrade step 4 to match.
-(A) No ICU (current code): On PostgreSQL, case folding follows the database's `LC_CTYPE`: `mozia:deployment-check` warns when it is `C` or `POSIX` and no ICU collation is available (PGC-7).
+(A) No ICU (current code): On PostgreSQL, Unicode case-insensitive search needs a database created with a UTF-8 `LC_CTYPE` (not `C` or `POSIX`) or with the ICU locale provider. ICU merely installed on the server does not count. `mozia:deployment-check` reports `database_unicode` as OK in those cases and WARN otherwise; with a `C` or `POSIX` ctype, search folds only ASCII letters (PGC-7).
 (B) ICU adopted: On PostgreSQL, case folding uses the ICU root collation (`und-x-icu`) when the server provides it, so it no longer depends on `LC_CTYPE`; `mozia:deployment-check` warns only when neither ICU nor a UTF-8 `LC_CTYPE` is available (PGC-7).
 -->
-On PostgreSQL, case folding follows the database's `LC_CTYPE`: `mozia:deployment-check` warns
-when it is `C` or `POSIX` and no ICU collation is available (PGC-7).
+On PostgreSQL, Unicode case-insensitive search needs a database created with a UTF-8
+`LC_CTYPE` (not `C` or `POSIX`) or with the ICU locale provider. ICU merely installed on the
+server does not count. `mozia:deployment-check` reports `database_unicode` as OK in those
+cases and WARN otherwise; with a `C` or `POSIX` ctype, search folds only ASCII letters (PGC-7).
 
 **Migration advice:** to find records by a number or boolean, use a field filter
 (`where`) instead of search. Search for top-level names or string values only.
@@ -250,8 +252,11 @@ they serve the new order. The rebuild happens on upgrade (migration
 
 ### deployment-check warns about a `C` ctype (PGC-7)
 
-`mozia:deployment-check` warns when the database has no ICU collation and its `LC_CTYPE` is
-`C` or `POSIX`, because case-insensitive search then folds only ASCII.
+`mozia:deployment-check` has a `database_unicode` line on PostgreSQL. It is OK when the
+database was created with a UTF-8 `LC_CTYPE` (not `C` or `POSIX`) or with the ICU locale
+provider, and WARN otherwise, because case-insensitive search then folds only ASCII. ICU
+merely installed on the server does not make it OK. The fix is a database created with a
+UTF-8 ctype or the ICU provider; an existing database's ctype cannot be changed in place.
 
 ### Record `data` and `included` are always JSON objects (PGC-8)
 
