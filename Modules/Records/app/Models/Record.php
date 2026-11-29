@@ -134,10 +134,9 @@ class Record extends Model
      * nobody — see the note on dashboardUserIdsIn() for why it cannot be read as
      * either principal type.
      *
-     * @param  array<string, mixed>|null  $side
      * @return array<int, int>
      */
-    protected static function appUserIdsIn(?array $side): array
+    protected static function appUserIdsIn(mixed $side): array
     {
         return self::principalIdsIn($side, 'app_users');
     }
@@ -145,12 +144,15 @@ class Record extends Model
     /**
      * Integer ids under one explicit key of one half of an ACL.
      *
-     * @param  array<string, mixed>|null  $side
+     * $side is whatever was stored under `read` or `write`. A scalar there names nobody
+     * (D2: a malformed grant fails closed) instead of raising a TypeError that answered
+     * 500 to every read or write of the record.
+     *
      * @return array<int, int>
      */
-    protected static function principalIdsIn(?array $side, string $key): array
+    protected static function principalIdsIn(mixed $side, string $key): array
     {
-        if ($side === null || ! is_array($side[$key] ?? null)) {
+        if (! is_array($side) || ! is_array($side[$key] ?? null)) {
             return [];
         }
 
@@ -262,10 +264,9 @@ class Record extends Model
      * canPrincipalRead()/canPrincipalWrite() admit the creator via `created_by`, not
      * via the ACL, so owner-scoped records keep working untouched.
      *
-     * @param  array<string, mixed>|null  $side
      * @return array<int, int>
      */
-    protected static function dashboardUserIdsIn(?array $side): array
+    protected static function dashboardUserIdsIn(mixed $side): array
     {
         return self::principalIdsIn($side, 'dashboard_users');
     }
@@ -548,11 +549,14 @@ class Record extends Model
             return true;
         }
 
-        // Check role-level read permission (now supports custom roles)
+        // Role-level read permission (custom roles too). D2: strict, so only the slug
+        // itself as a string grants -- never `true`, and never a number for a numeric
+        // slug -- and a `roles` that is not a list or object grants nothing.
         if (isset($acl['read']['roles']) && $app) {
             $userRoleSlug = $app->getUserRoleSlug($user);
+            $roles = $acl['read']['roles'];
 
-            if ($userRoleSlug && in_array($userRoleSlug, $acl['read']['roles'])) {
+            if ($userRoleSlug && is_array($roles) && in_array($userRoleSlug, $roles, true)) {
                 return true;
             }
         }
@@ -587,11 +591,13 @@ class Record extends Model
             return true;
         }
 
-        // Check role-level write permission (now supports custom roles)
+        // Role-level write permission, as strict as read (D2): a malformed `roles`
+        // denies instead of raising a TypeError (a 500 on every write of the record).
         if (isset($acl['write']['roles']) && $app) {
             $userRoleSlug = $app->getUserRoleSlug($user);
+            $roles = $acl['write']['roles'];
 
-            if ($userRoleSlug && in_array($userRoleSlug, $acl['write']['roles'])) {
+            if ($userRoleSlug && is_array($roles) && in_array($userRoleSlug, $roles, true)) {
                 return true;
             }
         }

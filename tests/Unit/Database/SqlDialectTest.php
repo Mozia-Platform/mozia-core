@@ -110,7 +110,7 @@ test('capabilities state the D5 and D7 differences and the security paths still 
         'field_indexes' => false,
         'transactional_ddl' => false,
         'statement_timeout' => false,
-        'sql_record_acl' => false,
+        'sql_record_acl' => true,
         'sql_search' => false,
         'sql_relation_references' => false,
         'temporal_type' => 'datetime',
@@ -192,4 +192,107 @@ test('PostgreSQL error codes keep their meaning', function (string $sqlState, ?Q
 test('the resolver is a container singleton', function () {
     expect(app(DialectResolver::class))->toBe(app(DialectResolver::class))
         ->and(app(DialectResolver::class)->for(DB::connection('pgsql')))->toBeInstanceOf(SqlDialect::class);
+});
+
+/*
+|--------------------------------------------------------------------------
+| DB-6: record read ACL (RecordAclSql)
+|--------------------------------------------------------------------------
+|
+| unrestrictedRead, publicRead and principalIdGrant are what RecordReadScope sent to
+| PostgreSQL before DB-6, byte for byte. roleGrant is [PG-CHANGE D2]: strict, string only;
+| the `OR e.v = 'true'::jsonb` arms and the numeric-slug md5 pre-read are gone.
+*/
+
+test('DB-6: PostgreSQL record ACL clauses are the pre-1.2 SQL, roles strict (D2)', function () {
+    $acl = new \App\Support\Database\Dialect\Postgres\PostgresRecordAclSql;
+    $path = "acl->'read'->'app_users'";
+    $roles = "acl->'read'->'roles'";
+
+    $id = $acl->principalIdGrant('acl', 'app_users', 42);
+    $role = $acl->roleGrant('acl', '7');
+
+    expect($acl->unrestrictedRead('acl')->sql)->toBe("COALESCE(jsonb_typeof(acl->'read'), 'null') = 'null'")
+        ->and($acl->unrestrictedRead('acl')->bindings)->toBe([])
+        ->and($acl->publicRead('acl')->sql)->toBe("(acl->'read'->'public') = 'true'::jsonb")
+        ->and($id->sql)->toBe(
+            "EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof({$path}) = 'array' THEN {$path} ELSE '[]'::jsonb END) AS e(v) WHERE jsonb_typeof(e.v) = 'number' AND e.v::text = ?)"
+            ." OR EXISTS (SELECT 1 FROM jsonb_each(CASE WHEN jsonb_typeof({$path}) = 'object' THEN {$path} ELSE '{}'::jsonb END) AS e(k, v) WHERE jsonb_typeof(e.v) = 'number' AND e.v::text = ?)"
+        )
+        ->and($id->bindings)->toBe(['42', '42'])
+        ->and($role->sql)->toBe(
+            "EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof({$roles}) = 'array' THEN {$roles} ELSE '[]'::jsonb END) AS e(v) WHERE jsonb_typeof(e.v) = 'string' AND e.v #>> '{}' = ?)"
+            ." OR EXISTS (SELECT 1 FROM jsonb_each(CASE WHEN jsonb_typeof({$roles}) = 'object' THEN {$roles} ELSE '{}'::jsonb END) AS e(k, v) WHERE jsonb_typeof(e.v) = 'string' AND e.v #>> '{}' = ?)"
+        )
+        ->and($role->bindings)->toBe(['7', '7'])
+        ->and($role->sql)->not->toContain("'true'::jsonb")
+        ->and($acl->principalIdGrant('acl', 'dashboard_users', 1)->sql)->toContain("acl->'read'->'dashboard_users'");
+});
+
+test('DB-6: MySQL-family record ACL clauses', function () {
+    $acl = new \App\Support\Database\Dialect\MySql\MySqlFamilyRecordAclSql;
+    $entry = "JSON_EXTRACT(acl, '\$.\"read\".\"app_users\"')";
+    $values = "(CASE JSON_TYPE({$entry}) WHEN 'ARRAY' THEN {$entry} WHEN 'OBJECT' THEN COALESCE(JSON_EXTRACT({$entry}, '\$.*'), '[]') ELSE '[]' END)";
+    $value = "JSON_EXTRACT({$values}, CONCAT('\$[', acl_values.i - 1, ']'))";
+    $public = "JSON_EXTRACT(acl, '\$.\"read\".\"public\"')";
+
+    $id = $acl->principalIdGrant('acl', 'app_users', 42);
+    $role = $acl->roleGrant('acl', 'member');
+
+    expect($acl->unrestrictedRead('acl')->sql)->toBe("(COALESCE(JSON_TYPE(JSON_EXTRACT(acl, '\$.\"read\"')), 'NULL') = 'NULL')")
+        ->and($acl->publicRead('acl')->sql)->toBe("(JSON_TYPE({$public}) = 'BOOLEAN' AND JSON_UNQUOTE({$public}) = 'true')")
+        ->and($id->sql)->toBe(
+            "(EXISTS (SELECT 1 FROM JSON_TABLE({$values}, '\$[*]' COLUMNS (i FOR ORDINALITY)) AS acl_values"
+            ." WHERE JSON_TYPE({$value}) IN ('INTEGER', 'UNSIGNED INTEGER') AND CAST({$value} AS CHAR) = ?))"
+        )
+        ->and($id->bindings)->toBe(['42'])
+        ->and($role->sql)->toContain("JSON_EXTRACT(acl, '\$.\"read\".\"roles\"')")
+        ->and($role->sql)->toContain("= 'STRING' AND CAST(JSON_UNQUOTE(")
+        ->and($role->sql)->toContain('AS BINARY) = CAST(? AS BINARY)')
+        ->and($role->bindings)->toBe(['member']);
+
+    // JSON_CONTAINS and MEMBER OF compare numbers numerically (5.0 would equal 5).
+    foreach ([$id->sql, $role->sql] as $sql) {
+        expect($sql)->not->toContain('JSON_CONTAINS')->and($sql)->not->toContain('MEMBER OF');
+    }
+});
+
+test('DB-6: an unknown principal key is refused before it reaches the SQL', function (string $class) {
+    expect(fn () => (new $class)->principalIdGrant('acl', "app_users') OR 1=1 --", 1))
+        ->toThrow(InvalidArgumentException::class);
+})->with([
+    'PostgreSQL' => [\App\Support\Database\Dialect\Postgres\PostgresRecordAclSql::class],
+    'MySQL family' => [\App\Support\Database\Dialect\MySql\MySqlFamilyRecordAclSql::class],
+]);
+
+test('DB-6: the record ACL is SQL on the three supported engines and nowhere else', function () {
+    $resolver = new DialectResolver;
+
+    expect($resolver->for(connectionWithDriver('pgsql'))->capabilities()->sqlRecordAcl)->toBeTrue()
+        ->and($resolver->for(connectionWithDriver('mysql'))->capabilities()->sqlRecordAcl)->toBeTrue()
+        ->and($resolver->for(connectionWithDriver('mariadb'))->capabilities()->sqlRecordAcl)->toBeTrue()
+        ->and($resolver->for(connectionWithDriver('sqlite'))->capabilities()->sqlRecordAcl)->toBeFalse()
+        ->and($resolver->for(connectionWithDriver('pgsql'))->recordAcl())
+        ->not->toBeInstanceOf(\App\Support\Database\Dialect\Contracts\Pending::class);
+});
+
+test('DB-6: RecordReadScope refuses an engine without the SQL instead of filtering in PHP', function () {
+    $connection = connectionWithDriver('sqlite');
+    $builder = Mockery::mock(\Illuminate\Database\Eloquent\Builder::class);
+    $builder->shouldReceive('getConnection')->andReturn($connection);
+    $builder->shouldNotReceive('where', 'cursor', 'whereIntegerInRaw', 'get');
+
+    $scope = \App\Support\Query\RecordReadScope::resolve(null, new \Modules\Apps\app\Models\App);
+
+    expect(fn () => $scope->apply($builder))
+        ->toThrow(\App\Support\Database\Dialect\UnsupportedEngineException::class);
+});
+
+test('DB-6: RecordReadScope has no model-evaluated path left', function () {
+    $source = file_get_contents(app_path('Support/Query/RecordReadScope.php'));
+
+    expect($source)->not->toContain('cursor()')
+        ->and($source)->not->toContain('whereIntegerInRaw')
+        ->and($source)->not->toContain('getDriverName')
+        ->and($source)->not->toContain('grantingRoleLists');
 });

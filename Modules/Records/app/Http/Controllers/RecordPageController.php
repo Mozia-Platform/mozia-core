@@ -131,12 +131,23 @@ class RecordPageController extends Controller
         // A picker is a read of the target collection. It was neither ACL-checked nor
         // field-filtered, so the label -- built from name/title/email/slug -- published
         // records the viewer cannot open, and redacted fields of ones they can.
-        return Record::query()
+        //
+        // The read ACL is part of the query (RecordReadScope, as on the records page), so
+        // the 100 options are the 100 newest READABLE records. Up to 1.1 the 100 newest
+        // records were fetched and the unreadable ones dropped in PHP, which left the
+        // picker short -- or empty -- whenever newer records were hidden from the viewer.
+        $query = Record::query()
             ->where('app_id', $app->id)
-            ->where('collection_id', $targetCollection->id)
+            ->where('collection_id', $targetCollection->id);
+
+        RecordReadScope::resolve($user, $app)->apply($query);
+
+        return $query
             ->latest('id')
             ->limit(100)
             ->get()
+            // Defence in depth over the returned rows only (contract rule 2): the query
+            // already admitted exactly these, so this drops nothing unless the two disagree.
             ->filter(fn (Record $record): bool => $record->canUserRead($user, $app))
             ->map(fn (Record $record): array => [
                 'id' => $record->id,

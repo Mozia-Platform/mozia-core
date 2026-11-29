@@ -3,6 +3,10 @@
 namespace App\Support\Query;
 
 use App\Models\User;
+use App\Support\Database\Dialect\Contracts\RecordAclSql;
+use App\Support\Database\Dialect\DialectResolver;
+use App\Support\Database\Dialect\SqlFragment;
+use App\Support\Database\Dialect\UnsupportedEngineException;
 use App\Support\PrincipalDTO;
 use Illuminate\Database\Eloquent\Builder;
 use Modules\Apps\app\Models\App;
@@ -26,14 +30,16 @@ use Modules\Records\app\Models\Record;
  *   app user                                Record::canPrincipalRead
  *   any other key, or no principal          ACL absent or `read` absent/null only
  *
- * PostgreSQL gets an exact SQL translation (records.acl is jsonb there). Every other
- * driver gets ids computed by the model methods themselves over the ACL columns of the
- * match set -- exact by construction, and the only path on engines that are not certified.
+ * Every supported engine gets the rules as SQL from its dialect (RecordAclSql): records.acl
+ * is jsonb on PostgreSQL and JSON on MySQL and MariaDB. An engine without that SQL refuses
+ * the read with UnsupportedEngineException; until 1.2 every non-PostgreSQL driver had ids
+ * computed by the model over the ACL columns of the whole match set instead, which read
+ * ACL metadata of records the caller cannot read and is no longer allowed.
  *
- * Where the PHP rules THROW on a malformed ACL (a scalar `read`, `app_users` or `roles`),
- * the listing used to answer 500. Here the malformed part grants nothing and the record
- * is excluded unless another clause grants it. That fails closed and is the one deliberate
- * difference from the PHP rules.
+ * D2: a malformed ACL part (a scalar `read`, `app_users` or `roles`) grants nothing, and
+ * the record is excluded unless another clause grants it. The model rules agree since 1.2
+ * (they no longer throw on those shapes), and role grants are strict on both sides: only a
+ * JSON string equal to the slug byte for byte.
  */
 class RecordReadScope
 {
@@ -113,61 +119,40 @@ class RecordReadScope
         return $this->kind;
     }
 
+    /**
+     * The ACL as a WHERE clause, composed from the engine's own clauses. An engine without
+     * them refuses the read: there is no in-memory fallback that would read the ACLs of
+     * records the caller cannot read and decide membership in PHP (contract rule 2).
+     */
     public function apply(Builder $builder): void
     {
         if ($this->kind === self::FULL) {
             return;
         }
 
-        if ($this->translatesToSql($builder)) {
-            $grantingRoleLists = $this->grantingRoleLists($builder);
-            $builder->where(fn (Builder $q) => $this->applyPostgres($q, $grantingRoleLists));
+        $dialect = app(DialectResolver::class)->for($builder->getConnection());
 
-            return;
+        if (! $dialect->capabilities()->sqlRecordAcl) {
+            throw UnsupportedEngineException::for($dialect->engine(), 'The record read ACL');
         }
 
-        // Every other driver: the model decides, over the ACL columns of the match set only.
-        // This reads ACL metadata of unreadable rows into memory -- never their data -- and
-        // is linear in the match count; it is the price of exactness on engines that are not
-        // certified and have no SQL translation yet.
-        $ids = (clone $builder)
-            ->select(['id', 'acl', 'created_by'])
-            ->reorder()
-            ->cursor()
-            ->filter(fn (Record $record): bool => $this->allows($record))
-            ->map(fn (Record $record): int => $record->id)
-            ->values()
-            ->all();
+        $sql = $dialect->recordAcl();
 
-        $builder->whereIntegerInRaw('id', $ids);
+        $builder->where(fn (Builder $q) => $this->applyClauses($q, $sql));
     }
 
     /**
-     * records.acl is jsonb only on PostgreSQL; the translation below is written for it.
-     * Overridable so a test can drive the model-evaluated path on the same engine.
-     */
-    protected function translatesToSql(Builder $builder): bool
-    {
-        return $builder->getConnection()->getDriverName() === 'pgsql';
-    }
-
-    /**
-     * The model's own answer for one record -- the non-PostgreSQL path, and the reference
-     * the SQL translation is tested against.
+     * The model's own answer for one record: the reference the SQL is tested against
+     * (RecordAclDifferentialTest), never a filter of the match set.
      */
     public function allows(Record $record): bool
     {
-        try {
-            return match ($this->kind) {
-                self::FULL => true,
-                self::UNRESTRICTED_ONLY => self::unrestricted($record),
-                self::APP_USER => $record->canPrincipalRead($this->principal, $this->app),
-                self::DASHBOARD_USER => $record->canUserRead($this->user, $this->app),
-            };
-        } catch (\TypeError) {
-            // A malformed ACL the rule cannot read. See the class docblock.
-            return false;
-        }
+        return match ($this->kind) {
+            self::FULL => true,
+            self::UNRESTRICTED_ONLY => self::unrestricted($record),
+            self::APP_USER => $record->canPrincipalRead($this->principal, $this->app),
+            self::DASHBOARD_USER => $record->canUserRead($this->user, $this->app),
+        };
     }
 
     protected static function unrestricted(Record $record): bool
@@ -177,29 +162,20 @@ class RecordReadScope
         return empty($acl) || ! isset($acl['read']);
     }
 
-    /*
-    |--------------------------------------------------------------------------
-    | PostgreSQL translation
-    |--------------------------------------------------------------------------
-    |
-    | Each clause names the PHP condition it reproduces. PHP reads the ACL as
-    | json_decode() of jsonb's own text output, so a JSON value's type and rendering
-    | here are exactly what the PHP rules see.
-    */
-
-    /** @param  array<int, string>|null  $grantingRoleLists  see grantingRoleLists() */
-    protected function applyPostgres(Builder $q, ?array $grantingRoleLists): void
+    /**
+     * The clauses of one rule, ORed. `acl` and `created_by` stay bare column names, as they
+     * always were in this query (records is its only table), so the PostgreSQL text is
+     * unchanged.
+     */
+    protected function applyClauses(Builder $q, RecordAclSql $sql): void
     {
-        // empty($acl) || ! isset($acl['read']): no ACL, a non-object ACL, no `read` key,
-        // or `read` stored as JSON null.
-        $q->whereRaw("COALESCE(jsonb_typeof(acl->'read'), 'null') = 'null'");
+        $this->orWhereFragment($q, $sql->unrestrictedRead('acl'), first: true);
 
         if ($this->kind === self::UNRESTRICTED_ONLY) {
             return;
         }
 
-        // $acl['read']['public'] === true -- the JSON boolean, not "true" or 1.
-        $q->orWhereRaw("(acl->'read'->'public') = 'true'::jsonb");
+        $this->orWhereFragment($q, $sql->publicRead('acl'));
 
         if ($this->kind === self::APP_USER) {
             $appUserId = $this->principal->appUserId;
@@ -207,104 +183,24 @@ class RecordReadScope
             if ($appUserId !== null) {
                 // $this->created_by === $principal->appUserId
                 $q->orWhere('created_by', $appUserId);
-                $this->orIntegerIdIn($q, 'app_users', $appUserId);
+                $this->orWhereFragment($q, $sql->principalIdGrant('acl', 'app_users', $appUserId));
             }
 
             return;
         }
 
-        $this->orIntegerIdIn($q, 'dashboard_users', $this->user->id);
-        $this->orRoleGrant($q, $grantingRoleLists);
-    }
+        $this->orWhereFragment($q, $sql->principalIdGrant('acl', 'dashboard_users', $this->user->id));
 
-    /**
-     * Record::principalIdsIn($acl['read'], $key) contains $id: the key holds a JSON array
-     * or object, and one of its values is a JSON integer equal to $id. A string "5" or a
-     * float 5.5 is not an int to is_int(), and jsonb renders an integer exactly as PHP's
-     * json_decode needs to see it to produce one, so the text comparison is exact.
-     */
-    protected function orIntegerIdIn(Builder $q, string $key, int $id): void
-    {
-        $path = "acl->'read'->'{$key}'";
-
-        $q->orWhereRaw(
-            "EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof({$path}) = 'array' THEN {$path} ELSE '[]'::jsonb END) AS e(v) WHERE jsonb_typeof(e.v) = 'number' AND e.v::text = ?)"
-            ." OR EXISTS (SELECT 1 FROM jsonb_each(CASE WHEN jsonb_typeof({$path}) = 'object' THEN {$path} ELSE '{}'::jsonb END) AS e(k, v) WHERE jsonb_typeof(e.v) = 'number' AND e.v::text = ?)",
-            [(string) $id, (string) $id],
-        );
-    }
-
-    /**
-     * Record::resolveReadAccess: in_array($userRoleSlug, $acl['read']['roles']), a LOOSE
-     * comparison, reached only when the user holds a truthy role slug.
-     *
-     * For a non-numeric slug, PHP 8's `==` against each JSON value reduces to: a string
-     * equal byte for byte, or the boolean true (a non-empty string is truthy). Numbers,
-     * null, false and nested arrays never equal a non-numeric string.
-     *
-     * @param  array<int, string>|null  $grantingRoleLists  see grantingRoleLists()
-     */
-    protected function orRoleGrant(Builder $q, ?array $grantingRoleLists): void
-    {
-        $slug = $this->roleSlug;
-
-        if (! $slug) {
-            return;
-        }
-
-        $path = "acl->'read'->'roles'";
-
-        if ($grantingRoleLists === null) {
-            $q->orWhereRaw(
-                "EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof({$path}) = 'array' THEN {$path} ELSE '[]'::jsonb END) AS e(v) WHERE (jsonb_typeof(e.v) = 'string' AND e.v #>> '{}' = ?) OR e.v = 'true'::jsonb)"
-                ." OR EXISTS (SELECT 1 FROM jsonb_each(CASE WHEN jsonb_typeof({$path}) = 'object' THEN {$path} ELSE '{}'::jsonb END) AS e(k, v) WHERE (jsonb_typeof(e.v) = 'string' AND e.v #>> '{}' = ?) OR e.v = 'true'::jsonb)",
-                [$slug, $slug],
-            );
-
-            return;
-        }
-
-        if ($grantingRoleLists !== []) {
-            // md5 hex digits only, so the array literal needs no escaping.
-            $q->orWhereRaw("md5(({$path})::text) = ANY(?::text[])", ['{'.implode(',', $grantingRoleLists).'}']);
+        // Record::resolveReadAccess asks for a truthy slug, so "" and "0" grant nothing.
+        if ($this->roleSlug) {
+            $this->orWhereFragment($q, $sql->roleGrant('acl', $this->roleSlug));
         }
     }
 
-    /**
-     * A NUMERIC role slug ("7") compares numerically with numbers and numeric strings under
-     * PHP's `==`, which has no faithful SQL spelling. So the distinct role lists among the
-     * records this query can match are evaluated with in_array() itself, and the lists that
-     * grant are matched by the md5 of their exact jsonb text.
-     *
-     * Null when the slug is absent or non-numeric: orRoleGrant() then needs no list.
-     *
-     * @return array<int, string>|null
-     */
-    protected function grantingRoleLists(Builder $builder): ?array
+    protected function orWhereFragment(Builder $q, SqlFragment $fragment, bool $first = false): void
     {
-        if ($this->kind !== self::DASHBOARD_USER || ! $this->roleSlug || ! is_numeric($this->roleSlug)) {
-            return null;
-        }
-
-        $path = "acl->'read'->'roles'";
-
-        $lists = (clone $builder)
-            ->reorder()
-            ->whereRaw("jsonb_typeof({$path}) IN ('array', 'object')")
-            ->selectRaw("DISTINCT ({$path})::text AS roles")
-            ->toBase()
-            ->pluck('roles');
-
-        $granting = [];
-
-        foreach ($lists as $text) {
-            $roles = json_decode($text, true);
-
-            if (is_array($roles) && in_array($this->roleSlug, $roles)) {
-                $granting[] = md5($text);
-            }
-        }
-
-        return $granting;
+        $first
+            ? $q->whereRaw($fragment->sql, $fragment->bindings)
+            : $q->orWhereRaw($fragment->sql, $fragment->bindings);
     }
 }

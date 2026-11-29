@@ -9,6 +9,7 @@ use App\Support\Database\Dialect\DialectResolver;
 use App\Support\PrincipalDTO;
 use App\Support\Query\RecordQueryBuilder;
 use App\Support\Query\RecordQueryParser;
+use App\Support\Query\RecordReadScope;
 use App\Support\Security\FieldVisibility;
 use App\Support\Security\SensitiveDataRedactor;
 use Illuminate\Http\JsonResponse;
@@ -156,13 +157,27 @@ class DevtoolsController extends Controller
         ]);
 
         $user = $request->user();
-        $records = Record::where('app_id', $app->id)
-            ->where('collection_id', $request->input('collection_id'))
+
+        if ($user === null) {
+            return response()->json(['success' => true, 'data' => []]);
+        }
+
+        // The read ACL is part of the query (RecordReadScope), so the 200 rows are the 200
+        // newest READABLE records. They used to be the 200 newest records, thinned in PHP
+        // afterwards: short whenever newer records were hidden from the reader.
+        $query = Record::where('app_id', $app->id)
+            ->where('collection_id', $request->input('collection_id'));
+
+        RecordReadScope::resolve($user, $app)->apply($query);
+
+        $records = $query
             ->select('id', 'data', 'acl', 'created_at')
             ->orderByDesc('created_at')
+            ->orderByDesc('id')
             ->limit(200)
             ->get()
-            ->filter(fn (Record $record): bool => $user !== null && $record->canUserRead($user, $app))
+            // Defence in depth over the returned rows only (contract rule 2).
+            ->filter(fn (Record $record): bool => $record->canUserRead($user, $app))
             ->map(fn (Record $record): array => [
                 'id' => $record->id,
                 'data' => $this->redactor->redact($record->getFilteredDataForUser($user, $app)),
