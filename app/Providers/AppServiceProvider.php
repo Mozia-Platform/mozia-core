@@ -19,6 +19,8 @@ use App\Realtime\RealtimeEventBroadcaster;
 use App\Services\NullQuotaService;
 use App\Services\NullQuotaUsageTracker;
 use App\Support\Database\Dialect\DialectResolver;
+use App\Support\Database\MySql\MoziaMariaDbConnection;
+use App\Support\Database\MySql\MoziaMySqlConnection;
 use App\Support\Plugins\PluginManager;
 use App\Support\PrincipalDTO;
 use App\Support\Security\AppKeyCapabilityRegistry;
@@ -26,6 +28,7 @@ use App\Support\Security\CliTokens;
 use App\Support\Security\HostedDistributionGuard;
 use Carbon\CarbonImmutable;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Database\Connection;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
@@ -48,6 +51,12 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->app->singleton(PluginManager::class);
         $this->app->singleton(DialectResolver::class);
+
+        // D6: on MySQL and MariaDB, `timestamp` columns are created as DATETIME (no 2038
+        // limit, no session time-zone conversion). Laravel builds connections lazily, so
+        // these are in place before the first one is made.
+        Connection::resolverFor('mysql', fn ($pdo, $database, $prefix, $config) => new MoziaMySqlConnection($pdo, $database, $prefix, $config));
+        Connection::resolverFor('mariadb', fn ($pdo, $database, $prefix, $config) => new MoziaMariaDbConnection($pdo, $database, $prefix, $config));
 
         // Bind quota interfaces to null implementations when mozia-cloud has not already bound them.
         if (! $this->app->bound(QuotaServiceInterface::class)) {
