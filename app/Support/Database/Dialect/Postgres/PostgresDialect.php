@@ -39,8 +39,8 @@ class PostgresDialect implements SqlDialect
     }
 
     /**
-     * The security paths are SQL on PostgreSQL today, in their feature classes; they move
-     * behind recordAcl(), search() and relations() in DB-6, DB-7 and DB-8.
+     * Every security path is SQL here, behind recordAcl(), search() and relations()
+     * (DB-6, DB-7, DB-8).
      */
     public function capabilities(): Capabilities
     {

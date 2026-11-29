@@ -86,7 +86,7 @@ test('a MySQL server on the mysql driver is MySQL', function () {
     expect((new DialectResolver)->for($connection)->engine())->toBe(Engine::MySql);
 });
 
-test('capabilities state the D5 and D7 differences and the security paths still to land', function () {
+test('capabilities state the D5, D6 and D7 differences and every security path is SQL', function () {
     $postgres = (new DialectResolver)->for(connectionWithDriver('pgsql'))->capabilities();
     $mysql = (new DialectResolver)->for(connectionWithDriver('mariadb'))->capabilities();
     $unsupported = (new DialectResolver)->for(connectionWithDriver('sqlite'))->capabilities();
