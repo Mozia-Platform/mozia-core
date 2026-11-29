@@ -5,6 +5,8 @@ namespace Tests\Support;
 use App\Support\Database\Dialect\DialectResolver;
 use App\Support\Database\Dialect\Engine;
 use Illuminate\Database\Connection;
+use Illuminate\Database\QueryException;
+use RuntimeException;
 
 /**
  * Barriers and observation for the multi-process race tests, on every supported engine
@@ -20,16 +22,14 @@ use Illuminate\Database\Connection;
  * Observation reads what each child's session is doing, by the name the child gave
  * itself (identify()):
  * - PostgreSQL: pg_stat_activity and pg_locks, as before;
- * - MySQL family: information_schema.PROCESSLIST, which needs no privilege for sessions
- *   of the same user. A child prints its connection id on STDERR; a session counts as
- *   waiting on a row lock when the same statement (not a GET_LOCK) is still running on
- *   two consecutive looks, since nothing these tests run takes that long otherwise.
+ * - MySQL family: a child prints its connection id on STDERR. A wait on a barrier is
+ *   information_schema.PROCESSLIST's `User lock` state. A wait on a row lock is read from
+ *   InnoDB itself, exactly: information_schema.INNODB_TRX with trx_state 'LOCK WAIT' for
+ *   that connection (MySQL 8.4 and MariaDB alike). Reading INNODB_TRX needs the PROCESS
+ *   privilege; without it these tests fail with a message saying so, never guess.
  */
 final class RaceLocks
 {
-    /** @var array<string, string> the statement each MySQL-family session showed last */
-    private static array $lastSeen = [];
-
     /** Asked of the dialect, as feature code asks it: no driver-name check here. */
     public static function isPostgres(Connection $connection): bool
     {
@@ -133,10 +133,42 @@ final class RaceLocks
             );
         }
 
-        return (int) $observer->scalar(
-            "select count(*) from information_schema.PROCESSLIST where ID <> CONNECTION_ID() and STATE <> 'User lock' and INFO like ?",
+        return (int) self::innodb($observer, fn () => $observer->scalar(
+            "select count(*) from information_schema.INNODB_TRX where trx_state = 'LOCK WAIT'
+               and trx_mysql_thread_id <> CONNECTION_ID() and trx_query like ?",
             ['%from `'.$table.'`%for update%'],
-        );
+        ));
+    }
+
+    /** Whether the MySQL-family session $connectionId is waiting for an InnoDB row lock. */
+    public static function waitsForRowLock(Connection $observer, int $connectionId): bool
+    {
+        return (bool) self::innodb($observer, fn () => $observer->scalar(
+            "select count(*) from information_schema.INNODB_TRX where trx_state = 'LOCK WAIT' and trx_mysql_thread_id = ?",
+            [$connectionId],
+        ));
+    }
+
+    /**
+     * Run an INNODB_TRX read, turning a missing PROCESS privilege into a clear failure.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $read
+     * @return T
+     */
+    private static function innodb(Connection $observer, callable $read): mixed
+    {
+        try {
+            return $read();
+        } catch (QueryException $e) {
+            throw new RuntimeException(
+                'The race tests read InnoDB lock waits from information_schema.INNODB_TRX, which needs the PROCESS '
+                .'privilege. Grant it to the test user ('.(string) $observer->getConfig('username').'), e.g. '
+                .'GRANT PROCESS ON *.* TO ...; this test does not fall back to guessing. '.$e->getMessage(),
+                previous: $e,
+            );
+        }
     }
 
     /** @param  list<int>  $keys */
@@ -172,26 +204,18 @@ final class RaceLocks
             return 'unknown';
         }
 
-        $row = $observer->selectOne('select STATE, INFO from information_schema.PROCESSLIST where ID = ?', [(int) $match[1]]);
-        $info = $row === null ? '' : (string) $row->INFO;
-        $previous = self::$lastSeen[$name] ?? null;
-        self::$lastSeen[$name] = $info;
+        $id = (int) $match[1];
+        $row = $observer->selectOne('select STATE, INFO from information_schema.PROCESSLIST where ID = ?', [$id]);
 
-        if ($row === null || $info === '') {
-            return 'running';
-        }
-
-        if ((string) $row->STATE === 'User lock') {
+        if ($row !== null && (string) $row->STATE === 'User lock') {
             foreach ($keys as $key) {
-                if (str_contains($info, self::rawName($key))) {
+                if (str_contains((string) $row->INFO, self::rawName($key))) {
                     return "key:{$key}";
                 }
             }
-
-            return 'running';
         }
 
-        return $info === $previous ? 'row' : 'running';
+        return self::waitsForRowLock($observer, $id) ? 'row' : 'running';
     }
 
     private static function rawName(int $key): string

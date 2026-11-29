@@ -10,6 +10,8 @@
  *                             with no earlier lock: its first read is the rule lookup)
  *                 collection  CollectionService::delete() of the collection
  *   argv[3] id    the record or collection id
+ *   argv[4] isolation  (optional) `repeatable-read`: run the delete under REPEATABLE READ
+ *                instead, the control that shows what READ COMMITTED prevents (P5)
  *
  * Prints {"outcome": "refused"|"deleted"}, or {"outcome": "error", "error": "..."}.
  */
@@ -26,10 +28,18 @@ use Tests\Support\RaceLocks;
 require __DIR__.'/../../vendor/autoload.php';
 
 [, $name, $mode, $id] = $argv;
+$isolation = $argv[4] ?? 'configured';
 
 $app = require __DIR__.'/../../bootstrap/app.php';
 $app->make(Kernel::class)->bootstrap();
 RaceLocks::identify(DB::connection(), $name);
+
+if ($isolation === 'repeatable-read') {
+    // For the transactions this session starts from now on.
+    DB::statement(RaceLocks::isPostgres(DB::connection())
+        ? 'SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL REPEATABLE READ'
+        : 'SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+}
 
 try {
     $mode === 'record'
