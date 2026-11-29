@@ -103,6 +103,7 @@ test('the owner gets both lists and every capability flag', function () {
 
     expect($props['can'])->toBe([
         'manageKeys' => true,
+        'manageMasterKeys' => true,
         'viewSessions' => true,
         'revokeSessions' => true,
         'viewInstallations' => true,
@@ -175,6 +176,7 @@ test('a member with only sessions.read sees sessions but no revoke and no instal
 
     expect($props['can'])->toBe([
         'manageKeys' => false,
+        'manageMasterKeys' => false,
         'viewSessions' => true,
         'revokeSessions' => false,
         'viewInstallations' => false,
@@ -193,6 +195,7 @@ test('a member with neither capability gets no rows and flags that say so', func
 
     expect($props['can'])->toBe([
         'manageKeys' => false,
+        'manageMasterKeys' => false,
         'viewSessions' => false,
         'revokeSessions' => false,
         'viewInstallations' => false,

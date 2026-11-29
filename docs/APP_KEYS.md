@@ -91,6 +91,49 @@ need it. **1.1.2 has no least-privilege reader:** the `read` key reads only reco
 `read` grant, and `scopes` can only narrow what a key's type allows. A read-only
 credential for every record of an app is under consideration; nothing is promised.
 
+## Managing keys with a key
+
+An `admin` or `master_key` key can list, create, rotate and revoke the keys of its own app
+(`/api/apps/{app}/keys`). Since 1.1.2 a key never hands out more than it holds:
+
+- **Only a master key** creates, rotates or revokes a master key. An `admin` key cannot.
+- Any other key it creates or rotates must have capabilities that are a **subset of its
+  own**: the type's capabilities, narrowed by `scopes` when the list is non-empty. An
+  `admin` key scoped to `keys.manage` and `records.read` can create a `read` key scoped to
+  `records.read`, but not an unscoped `read` key. Rotation copies the old key's type and
+  scopes, so the same rule applies to the key being rotated.
+- A key with an **expiry** creates or rotates only keys that expire no later than it does.
+  This applies to the master key too. Omitting `expires_at`, or sending
+  `"expires_at": null`, asks for a key that never expires, so it is refused. Rotation copies
+  the old key's expiry and ignores the request body, so an expiring key cannot rotate a key
+  that does not expire or that expires after it. No route edits an existing key's expiry
+  (or its type or scopes): to change one, create a new key and revoke the old one.
+- It **revokes** only keys whose every capability it holds, so a narrower key cannot cut
+  off a wider one or a master key.
+
+A refusal is `403` with `code: FORBIDDEN` and a message naming the reason, for example
+`Only a master key can create a master key.` or
+`This API key expires, so it cannot create a key that outlives it.`.
+
+## Managing keys from the Dashboard or the CLI
+
+Dashboard members (the Dashboard, the API with a Dashboard session or Sanctum token, and
+the CLI) need `keys.manage` to list, create, rotate or revoke keys. They are not keys, so
+the subset and expiry rules above do not apply to them. Since 1.1.2 the **master key** needs
+more than `keys.manage`. Only these may create, rotate or revoke one:
+
+- the app's **owner**;
+- a member whose role is the app's **system Admin role** and still grants `keys.manage`;
+- a **super admin** of the instance.
+
+The system Admin role is the one Mozia creates with every app (`is_system`, slug `admin`).
+A custom role is never it: not one named "Admin", not one that takes the `admin` slug, and
+not one that grants every permission. A member whose custom role grants `keys.manage`
+manages every other key type and is refused a master key with `403`, `code: FORBIDDEN` and
+`Only the app owner or a member of the system Admin role can create a master key.`
+(`rotate` or `revoke` for those routes). The settings page does not offer them the master
+key type, or rotate and revoke on a master key.
+
 ## Related
 
 - [COLLECTION_APP_USER_PERMISSIONS.md](COLLECTION_APP_USER_PERMISSIONS.md): the collection

@@ -11,6 +11,13 @@ class AppRole extends Model
 {
     use HasFactory;
 
+    /**
+     * The slug of the system Admin role that seedDefaults() creates for every app.
+     * Custom roles are always created with `is_system = false`, so a custom role that
+     * reuses this slug or the name "Admin" is not the system Admin role.
+     */
+    public const SYSTEM_ADMIN_SLUG = 'admin';
+
     protected $fillable = [
         'app_id',
         'name',
@@ -51,6 +58,16 @@ class AppRole extends Model
         $key = $permission instanceof Permission ? $permission->value : $permission;
 
         return ($this->permissions[$key] ?? false) === true;
+    }
+
+    /**
+     * Whether this is the app's system Admin role: `is_system` and the reserved slug.
+     * Neither can be set by a custom role (AppRoleService::create forces `is_system`
+     * to false), so the name alone never counts.
+     */
+    public function isSystemAdmin(): bool
+    {
+        return $this->is_system === true && $this->slug === self::SYSTEM_ADMIN_SLUG;
     }
 
     /**
@@ -97,7 +114,7 @@ class AppRole extends Model
         $roles[] = self::query()->create([
             'app_id' => $app->id,
             'name' => 'Admin',
-            'slug' => 'admin',
+            'slug' => self::SYSTEM_ADMIN_SLUG,
             'permissions' => Permission::adminDefaults(),
             'is_system' => true,
         ]);

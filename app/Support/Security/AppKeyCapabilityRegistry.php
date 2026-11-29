@@ -233,4 +233,100 @@ class AppKeyCapabilityRegistry
     {
         return self::TYPE_CAPABILITIES[$type->value] ?? [];
     }
+
+    /**
+     * What a key of this type and scope list may do, by the rule allowsCapability()
+     * applies: the type's capabilities, narrowed to the scopes when the list is
+     * non-empty. A master key ignores its scopes.
+     *
+     * @param  array<int, string>|null  $scopes
+     * @return array<int, string>
+     */
+    public function effectiveCapabilities(AppKeyType $type, ?array $scopes): array
+    {
+        if (! $this->isCredentialType($type)) {
+            return [];
+        }
+
+        $typeCapabilities = $this->capabilitiesFor($type);
+
+        if ($type->bypassesAcl() || ! is_array($scopes) || $scopes === []) {
+            return $typeCapabilities;
+        }
+
+        return array_values(array_intersect($typeCapabilities, $scopes));
+    }
+
+    /**
+     * Why an API key may not issue a key of this type, scope list and expiry -- by
+     * creating it, or by rotating a key that has them -- or null when it may.
+     *
+     * A key never hands out more than it holds (MZ-2026-009):
+     * - a key that expires issues only keys that expire no later than it does (this
+     *   applies to a master key too: a time-limited credential cannot mint a lasting one);
+     * - only a master key issues a master key, which ignores scopes and bypasses ACLs;
+     * - otherwise the new key's effective capabilities must be a subset of the caller's.
+     *
+     * Dashboard members are not key principals and are not decided here.
+     *
+     * @param  array<int, string>|null  $scopes
+     */
+    public function issuanceDenial(
+        AppKey $caller,
+        AppKeyType $type,
+        ?array $scopes,
+        ?\DateTimeInterface $expiresAt,
+        string $verb = 'create',
+    ): ?string {
+        if ($caller->expires_at !== null
+            && ($expiresAt === null || $expiresAt->getTimestamp() > $caller->expires_at->getTimestamp())) {
+            return "This API key expires, so it cannot {$verb} a key that outlives it.";
+        }
+
+        return $this->privilegeDenial($caller, $type, $scopes, $verb);
+    }
+
+    /**
+     * Why an API key may not revoke $target, or null when it may. Revoking is limited
+     * like issuing: a key revokes only keys whose every capability it holds, so a lesser
+     * key cannot cut off a master key or a wider key. Expiry is not compared: revoking
+     * hands the caller no credential.
+     */
+    public function revocationDenial(AppKey $caller, AppKey $target): ?string
+    {
+        return $this->privilegeDenial($caller, $target->key_type, $target->scopes, 'revoke');
+    }
+
+    /**
+     * @param  array<int, string>|null  $scopes
+     */
+    private function privilegeDenial(AppKey $caller, AppKeyType $type, ?array $scopes, string $verb): ?string
+    {
+        if (! $this->allowsCapability($caller, 'keys.manage')) {
+            return 'This API key cannot manage keys.';
+        }
+
+        if ($caller->isMasterKey()) {
+            return null;
+        }
+
+        if ($type->bypassesAcl()) {
+            return "Only a master key can {$verb} a master key.";
+        }
+
+        if ($type->isSecret() && ! $caller->isSecret()) {
+            return "A public key cannot {$verb} a secret key.";
+        }
+
+        $missing = array_values(array_diff(
+            $this->effectiveCapabilities($type, $scopes),
+            $this->effectiveCapabilities($caller->key_type, $caller->scopes),
+        ));
+
+        if ($missing !== []) {
+            return "This API key cannot {$verb} a key with capabilities it does not hold: ".implode(', ', $missing).'.';
+        }
+
+        return null;
+    }
 }
