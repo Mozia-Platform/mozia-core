@@ -66,6 +66,24 @@ class MariaDbDumpTool extends MySqlFamilyDumpTool
     }
 
     /**
+     * --binary-mode turns off every client command except \C and DELIMITER for piped input;
+     * --sandbox disallows the commands that reach the file system, \! included (MariaDB
+     * 10.11.8 / 11.4.2 and later; MariaDB has no --system-command). MariaDB manual,
+     * "mariadb Command-Line Client".
+     */
+    public const RESTORE_SAFETY = ['--binary-mode', '--sandbox'];
+
+    public function restoreSafetyOptions(): array
+    {
+        return self::RESTORE_SAFETY;
+    }
+
+    protected function restoreSafetyMinimum(): string
+    {
+        return 'MariaDB client 10.11.8 or 11.4.2';
+    }
+
+    /**
      * MariaDB 11.4 clients require TLS and verify the certificate by default, which fails
      * against a 10.11 server without TLS or a self-signed MySQL-style certificate.
      */

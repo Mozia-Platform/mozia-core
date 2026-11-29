@@ -67,6 +67,23 @@ class MySqlDumpTool extends MySqlFamilyDumpTool
         return ['--set-gtid-purged=OFF'];
     }
 
+    /**
+     * --binary-mode turns off every mysql client command except charset and delimiter for piped
+     * input; --system-command=OFF rejects \! as well (added in MySQL 8.4.3). MySQL 8.4 manual,
+     * "mysql Client Options"; 8.4.3 release notes.
+     */
+    public const RESTORE_SAFETY = ['--binary-mode', '--system-command=OFF'];
+
+    public function restoreSafetyOptions(): array
+    {
+        return self::RESTORE_SAFETY;
+    }
+
+    protected function restoreSafetyMinimum(): string
+    {
+        return 'MySQL client 8.4.3';
+    }
+
     /** Oracle's client prefers TLS and does not verify by default, which never fails. */
     protected function withoutCaOptions(): array
     {

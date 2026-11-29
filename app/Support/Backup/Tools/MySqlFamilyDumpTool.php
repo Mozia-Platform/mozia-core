@@ -104,6 +104,18 @@ abstract class MySqlFamilyDumpTool implements DatabaseDumpTool
     abstract protected function installAdvice(): string;
 
     /**
+     * Restore-client options that turn off its own commands (QA2-DB12-14): a dump line the
+     * client reads as a command (\u, \!) must never run. Each must exist in the client, which
+     * tools() checks; none is ever dropped.
+     *
+     * @return list<string>
+     */
+    abstract public function restoreSafetyOptions(): array;
+
+    /** The client releases that have every restoreSafetyOptions() option, for the refusal. */
+    abstract protected function restoreSafetyMinimum(): string;
+
+    /**
      * Option-file lines for a connection without a CA. The application's own connection
      * (PDO, mysqlnd) uses TLS only when MYSQL_ATTR_SSL_CA is set; the client must reach the
      * server the same way rather than fail where the application works.
@@ -354,6 +366,13 @@ abstract class MySqlFamilyDumpTool implements DatabaseDumpTool
     public const RESTORE_SQL_MODE = 'ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
 
     /**
+     * The restore session's first statement: utf8mb4 also on a server that ignores the
+     * client's character-set handshake, and RESTORE_SQL_MODE. One SET, the form Laravel's own
+     * connector uses, so it needs no multi-statement support.
+     */
+    public const RESTORE_INIT_COMMAND = "SET NAMES utf8mb4, SESSION sql_mode='".self::RESTORE_SQL_MODE."'";
+
+    /**
      * @return list<string>
      */
     public function restoreCommand(string $binary, string $optionFile): array
@@ -361,9 +380,11 @@ abstract class MySqlFamilyDumpTool implements DatabaseDumpTool
         return [
             $binary,
             '--defaults-extra-file='.$optionFile,
+            // No client commands from the dump: not \u, not \!.
+            ...$this->restoreSafetyOptions(),
             // The character set and SQL mode the inspection lexed the dump under.
             '--default-character-set=utf8mb4',
-            "--init-command=SET SESSION sql_mode='".self::RESTORE_SQL_MODE."'",
+            '--init-command='.self::RESTORE_INIT_COMMAND,
             $this->database(),
         ];
     }
@@ -537,6 +558,22 @@ abstract class MySqlFamilyDumpTool implements DatabaseDumpTool
             }
 
             $versions[] = $version;
+        }
+
+        // The restore client must have every safety option; an unknown option is a refusal
+        // here, not a silently weaker restore (QA2-DB12-14).
+        try {
+            $help = $this->run([$client, '--help'], basename($client));
+        } catch (Throwable) {
+            throw new BackupToolUnavailable("{$client} --help does not run. ".$this->installAdvice());
+        }
+
+        foreach ($this->restoreSafetyOptions() as $option) {
+            $name = explode('=', $option, 2)[0];
+
+            if (preg_match('/(?<![\w-])'.preg_quote($name, '/').'(?![\w-])/', $help) !== 1) {
+                throw new BackupToolUnavailable("{$client} has no {$name} option, which a restore needs so the dump cannot run client commands. Use {$this->restoreSafetyMinimum()} or newer. ".$this->installAdvice());
+            }
         }
 
         return $this->tools = ['dump' => $dump, 'client' => $client, 'version' => $versions[0]];
