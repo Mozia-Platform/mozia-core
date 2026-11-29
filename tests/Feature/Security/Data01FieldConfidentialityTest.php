@@ -299,7 +299,7 @@ function data01PostsWithAuthor(App $app): Collection
     ]);
 }
 
-test('an app user resolving a relation sees a name but not contact details', function (): void {
+test('an app user resolving a relation to another app user sees neither name nor contact details', function (): void {
     [$app, , $appUser, $headers] = data01Fixture();
     $posts = data01PostsWithAuthor($app);
     $other = AppUser::factory()->create(['app_id' => $app->id, 'name' => 'Bob', 'email' => 'bob@data01.test']);
@@ -310,12 +310,14 @@ test('an app user resolving a relation sees a name but not contact details', fun
         'acl' => ['read' => ['app_users' => [$appUser->id]]],
     ]);
 
-    $body = $this->getJson(
+    // R4 (1.1.2): DATA-01 kept the name; another app user now gets the id only.
+    $response = $this->getJson(
         "/api/apps/{$app->id}/collections/{$posts->id}/records/{$post->id}?include=author",
         $headers,
-    )->assertOk()->getContent();
+    )->assertOk()->assertJsonPath('data.included.author.id', $other->id);
+    $body = $response->getContent();
 
-    expect($body)->toContain('Bob')
+    expect($body)->not->toContain('Bob')
         ->and($body)->not->toContain('bob@data01.test')
         ->and($body)->not->toContain('email_verified_at');
 });

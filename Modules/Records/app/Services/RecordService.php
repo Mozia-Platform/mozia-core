@@ -183,7 +183,11 @@ class RecordService
     /**
      * Create a new record.
      *
+     * $nameableAppUserIds come from RelationAccessGuard::nameableAppUserIds() and are
+     * passed to every schema validation (R4).
+     *
      * @param  array{data: array<string, mixed>, acl?: array<string, mixed>}  $input
+     * @param  array<int, int>  $nameableAppUserIds
      */
     public function create(
         App $app,
@@ -191,8 +195,9 @@ class RecordService
         array $input,
         ?AppContext $context = null,
         ?PrincipalDTO $principal = null,
+        array $nameableAppUserIds = [],
     ): Record {
-        $this->schemaValidator->validateForCreate($input['data'], $collection);
+        $this->schemaValidator->validateForCreate($input['data'], $collection, $nameableAppUserIds);
 
         $createdBy = $principal?->isAppUser() ? $principal->appUserId : null;
         $acl = $input['acl'] ?? null;
@@ -279,6 +284,7 @@ class RecordService
      * Update a record's data, respecting readonly fields for the user.
      *
      * @param  array{data?: array<string, mixed>, acl?: array<string, mixed>}  $input
+     * @param  array<int, int>  $nameableAppUserIds  see create()
      */
     public function update(
         Record $record,
@@ -287,6 +293,7 @@ class RecordService
         ?App $app = null,
         ?Collection $collection = null,
         ?PrincipalDTO $principal = null,
+        array $nameableAppUserIds = [],
     ): Record {
         $snapshot = fn (Record $record): array => [
             'id' => $record->id,
@@ -305,7 +312,7 @@ class RecordService
             $effectiveCollection = $collection ?? $record->collection;
 
             if ($effectiveCollection) {
-                $this->schemaValidator->validateForUpdate($input['data'], $effectiveCollection);
+                $this->schemaValidator->validateForUpdate($input['data'], $effectiveCollection, $nameableAppUserIds);
             }
 
             $newData = $input['data'];

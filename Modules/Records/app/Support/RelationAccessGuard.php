@@ -26,12 +26,22 @@ use Modules\Records\app\Services\RecordAuthorizationService;
  * exactly what the same request with a deleted target gets -- whatever the validator says
  * now or later.
  *
- * Keys and dashboard principals are untouched, and so are relations to app_users, which
- * have no notion of "readable" (docs/operations/IDENTIFIER_DISCLOSURE.md).
+ * R4 (SEC-ORACLE-03): relations to `app_users` had the same oracle -- 201 for an existing
+ * app user, 422 "references missing app users" for a missing one -- and there is no
+ * "readable app user" to test against. For an app-user principal the rule is instead who
+ * the caller may name: themselves, the app users the record's own ACL grants (`read` or
+ * `write`, `app_users`), and ids already stored in the record's `app_users` relations
+ * when the caller can read that record (nameableAppUserIds()). Those ids are accepted
+ * without an existence check, as ACL grants always were. Every other id is refused the
+ * F6 way -- swapped for an id that cannot exist -- whether it exists or not. Nothing an
+ * app user sends can make the answer depend on another app user's existence.
+ *
+ * Keys and dashboard principals are untouched: they reference any existing record or app
+ * user, and a missing one is refused (docs/operations/IDENTIFIER_DISCLOSURE.md).
  * `mozia.records.relation_require_readable = false` restores the existence-only check,
- * and with it the oracle and the F3 attach-to-an-unreadable-parent path: a compatibility
- * override that reopens the vulnerability, global by design. Per-relation policies are
- * Core 1.2.0 (ADR 0001).
+ * and with it both oracles and the F3 attach-to-an-unreadable-parent path: a
+ * compatibility override that reopens the vulnerability, global by design. Per-relation
+ * policies are Core 1.2.0 (ADR 0001).
  */
 class RelationAccessGuard
 {
@@ -50,18 +60,19 @@ class RelationAccessGuard
      * Run before RecordService::create(), which validates the same payload first thing.
      *
      * @param  array<string, mixed>  $data
+     * @param  array<int, int>  $nameableAppUserIds  from nameableAppUserIds()
      *
      * @throws ValidationException
      */
-    public function guardCreate(array $data, App $app, Collection $collection, ?PrincipalDTO $principal): void
+    public function guardCreate(array $data, App $app, Collection $collection, ?PrincipalDTO $principal, array $nameableAppUserIds = []): void
     {
-        $unreadable = $this->unreadableTargets($data, $app, $collection, $principal);
+        $unreadable = $this->unreadableTargets($data, $app, $collection, $principal, $nameableAppUserIds);
 
         if ($unreadable === []) {
             return;
         }
 
-        $this->schemaValidator->validateForCreate($this->withMissingTargets($data, $unreadable), $collection);
+        $this->schemaValidator->validateForCreate($this->withMissingTargets($data, $unreadable), $collection, $nameableAppUserIds);
 
         $this->failClosed($unreadable);
     }
@@ -70,18 +81,19 @@ class RelationAccessGuard
      * Run before RecordService::update(), which validates the same payload first thing.
      *
      * @param  array<string, mixed>  $data
+     * @param  array<int, int>  $nameableAppUserIds  from nameableAppUserIds()
      *
      * @throws ValidationException
      */
-    public function guardUpdate(array $data, App $app, Collection $collection, ?PrincipalDTO $principal): void
+    public function guardUpdate(array $data, App $app, Collection $collection, ?PrincipalDTO $principal, array $nameableAppUserIds = []): void
     {
-        $unreadable = $this->unreadableTargets($data, $app, $collection, $principal);
+        $unreadable = $this->unreadableTargets($data, $app, $collection, $principal, $nameableAppUserIds);
 
         if ($unreadable === []) {
             return;
         }
 
-        $this->schemaValidator->validateForUpdate($this->withMissingTargets($data, $unreadable), $collection);
+        $this->schemaValidator->validateForUpdate($this->withMissingTargets($data, $unreadable), $collection, $nameableAppUserIds);
 
         $this->failClosed($unreadable);
     }
@@ -132,16 +144,67 @@ class RelationAccessGuard
     }
 
     /**
+     * R4: the app-user ids this app user may name in a relation to `app_users`, accepted
+     * without an existence check. Empty for keys, dashboard principals and with the guard
+     * off, which means "check every id" to the schema validator. For an app user it always
+     * holds at least the caller.
+     *
+     * - the caller
+     * - app users the record's ACL grants under `read.app_users` or `write.app_users`:
+     *   $acl is the ACL the record will carry after the write (the one sent, or on an
+     *   update that sends none, the stored one). The ACL accepts any id without an
+     *   existence check, so a relation to a grantee reveals nothing the ACL does not.
+     * - on an update, ids already stored in the record's `app_users` relation fields, when
+     *   the caller may read the record: re-sending a whole record keeps working, and they
+     *   learn nothing they could not GET.
+     *
+     * @param  array<string, mixed>|null  $acl
+     * @return array<int, int>
+     */
+    public function nameableAppUserIds(App $app, Collection $collection, ?PrincipalDTO $principal, ?array $acl, ?Record $record = null): array
+    {
+        if (! self::enabled() || $principal === null || ! $principal->isAppUser() || $principal->appUserId === null) {
+            return [];
+        }
+
+        $ids = [$principal->appUserId];
+
+        foreach (['read', 'write'] as $side) {
+            $granted = is_array($acl) && is_array($acl[$side] ?? null) ? ($acl[$side]['app_users'] ?? null) : null;
+
+            if (is_array($granted)) {
+                $ids = array_merge($ids, array_filter($granted, static fn (mixed $id): bool => is_int($id) && $id > 0));
+            }
+        }
+
+        if ($record !== null && $this->recordAuthorization->canRead($principal, $app, $collection, $record)) {
+            foreach ($collection->schema['fields'] ?? [] as $field) {
+                if (! is_array($field) || ($field['type'] ?? null) !== 'relation'
+                    || ($field['target_collection'] ?? null) !== 'app_users' || ! isset($field['name'])) {
+                    continue;
+                }
+
+                $ids = array_merge($ids, $this->relationIds($record->data[(string) $field['name']] ?? null, $field['mode'] ?? 'one'));
+            }
+        }
+
+        return array_values(array_unique($ids));
+    }
+
+    /**
      * Relation fields in $data whose value names a record that exists in the target
-     * collection but that this app user may not read.
+     * collection but that this app user may not read, or (R4) an app user they may not
+     * name -- whether or not that app user exists. The app-user check is a list lookup,
+     * not a query, so it costs the same for an existing and a missing id.
      *
      * Ids are read the way RecordSchemaValidator reads them (`mode`, numeric and > 0), so
      * a value it refuses on type or shape is left for it to refuse.
      *
      * @param  array<string, mixed>  $data
+     * @param  array<int, int>  $nameableAppUserIds
      * @return array<string, array{target: string, ids: array<int, int>}>
      */
-    protected function unreadableTargets(array $data, App $app, Collection $collection, ?PrincipalDTO $principal): array
+    protected function unreadableTargets(array $data, App $app, Collection $collection, ?PrincipalDTO $principal, array $nameableAppUserIds = []): array
     {
         if (! self::enabled() || $principal === null || ! $principal->isAppUser()) {
             return [];
@@ -157,13 +220,30 @@ class RelationAccessGuard
             $name = (string) $field['name'];
             $targetName = $field['target_collection'] ?? null;
 
-            if (! array_key_exists($name, $data) || ! is_string($targetName) || $targetName === '' || $targetName === 'app_users') {
+            if (! array_key_exists($name, $data) || ! is_string($targetName) || $targetName === '') {
                 continue;
             }
 
             $ids = $this->relationIds($data[$name], $field['mode'] ?? 'one');
 
             if ($ids === []) {
+                continue;
+            }
+
+            if ($targetName === 'app_users') {
+                // nameableAppUserIds() always holds the caller, so an empty list means it
+                // was not computed for this request: leave the ids to the validator, as
+                // before R4.
+                if ($nameableAppUserIds === []) {
+                    continue;
+                }
+
+                $unnamed = array_values(array_diff($ids, $nameableAppUserIds));
+
+                if ($unnamed !== []) {
+                    $unreadable[$name] = ['target' => $targetName, 'ids' => $unnamed];
+                }
+
                 continue;
             }
 
@@ -246,7 +326,9 @@ class RelationAccessGuard
         $errors = [];
 
         foreach ($unreadable as $name => ['target' => $target]) {
-            $errors["data.{$name}"][] = "The {$name} relation references missing records in {$target}.";
+            $errors["data.{$name}"][] = $target === 'app_users'
+                ? "The {$name} relation references missing app users."
+                : "The {$name} relation references missing records in {$target}.";
         }
 
         throw ValidationException::withMessages($errors);

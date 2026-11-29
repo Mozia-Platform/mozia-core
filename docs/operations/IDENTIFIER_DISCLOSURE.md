@@ -1,7 +1,7 @@
 # Identifier disclosure (F6)
 
-A caller who may not see a record must not be able to tell whether its id exists. Two
-paths let them, and a third still does.
+A caller who may not see a record must not be able to tell whether its id exists, and an
+app user must not be able to tell whether another app user exists.
 
 ## Before
 
@@ -61,7 +61,7 @@ flag on a field) are Core 1.2.0 work, decided in ADR 0001.
 
 Not affected:
 
-- keys and dashboard users: they reference any existing record, as before
+- keys and dashboard users: they reference any existing record or app user, as before
 - values the validator refuses on type or shape: same type error as before
 - relations an update does not send: a stored relation is not re-checked
 - `?include=`: it already resolved only what the caller may read, and still does
@@ -105,40 +105,77 @@ today; check the value as part of a release review.
 SDKs see an ordinary 422 field error on `data.<field>`, which `@mozia/js` already
 surfaces.
 
-## Still open
+## Relations to app users (R4, 1.1.2)
 
-**Relations to app users.** There is no "readable app user", so the existence check
-stays: 201 for an existing user id, 422 "references missing app users" for a missing one.
-Any app user can probe app-user ids in their own app. They learn whether an id exists
-(roughly, how many users the app has), and through `?include=` on that relation, the
-user's display name. Contact details stay hidden (AUTH-04). A file upload's ACL answers
-the same question: it refuses (422) `users` and `app_users` ids that are not users of the
-app. For email addresses, signup ("This email is already registered for this app.")
-reveals whether an address has an account. The options below concern the app-user id
-checks; the signup answer is a separate contract decision.
+There is no "readable app user", so before 1.1.2 the existence check stayed: 201 for an
+existing app-user id, 422 "references missing app users" for a missing one
+(`SEC-ORACLE-03`), and `?include=` on that relation returned the user's display name and
+signup time. Any app user could list the app's users by name.
 
-**Fixed in 1.1.2: `resend-verification`.** It used to answer an unknown, a verified and an
-unverified address with three different messages. It now gives every address the same
-`200` body, "If an unverified account with that email exists, a verification link has been
-sent.", and still sends a link only to an unverified account. The response can take longer
-for an unverified account, because the link is mailed during the request.
+**Who an app user may name.** For an app-user principal, a relation to `app_users` may
+name, without an existence check:
 
-The options for the app-user id checks:
+- the caller;
+- app users the record's own ACL grants, under `read.app_users` or `write.app_users`. The
+  ACL that counts is the one the record will carry after the write: the one sent, or on an
+  update that sends none, the stored one. ACL grants never had an existence check, so a
+  relation to a grantee reveals nothing the ACL does not;
+- on an update, ids already stored in the record's `app_users` relation fields, when the
+  caller may read the record. Re-sending a whole record keeps working.
 
-1. **Keep it, and rely on F5** (per-principal SDK rate limits). Sequential ids make the
-   count cheap to estimate anyway, so the existence bit is low value. The display-name
-   read-out is the part that matters.
-2. **Accept any positive id from app users** (no existence check for that principal).
-   No oracle. The cost: dangling ids are stored, and `?include=` resolves them to
-   `null`, which is already what a deleted user resolves to.
-3. **Only allow "known" users**: the caller, and users named on records the caller can
-   read (owner or ACL). It closes both the oracle and the name read-out. The cost: it
-   refuses valid relations to users the app learned about some other way (invites, your
-   own backend).
+Any other id is refused as missing, whether it exists or not, in the F6 way: the guard
+swaps it for an id that cannot exist and asks the validator, so the answer is byte for
+byte what a missing app user gets: 422 `VALIDATION_ERROR`, key `data.<field>`, message
+`The <field> relation references missing app users.`, other fields' errors included. The
+decision is a list lookup with no query, and the refusal runs the same validator query for
+an existing and a missing id. Nothing an app user sends makes the answer depend on whether
+another app user exists.
 
-Recommendation: option 1 for 1.1.x, plus a separate decision on whether `?include=` should
-name an app user to another app user who shares no readable record with them. Option 3,
-if wanted, belongs with the parent-derived authorization work (ADR 0001, D7).
+The cost: a relation to an ACL grantee who does not exist is stored, exactly as the ACL
+grant is. `?include=` returns the id only (below), as for any other user.
+
+Keys and dashboard users keep the existence check: 201 for an existing app user, 422 for a
+missing one. They may read the roster anyway.
+
+**`?include=` on a relation to `app_users`.** App users and public client keys get, for
+every app user other than an app user's own entry, only
+`{id, app_id, data: {}, created_at: null, updated_at: null}`, whether that id exists or not.
+The id is the one the record already holds, and the others are not even looked up. An app
+user resolving a relation to themselves gets their name and timestamps, as before. Secret
+and master keys and dashboard members are unchanged (name; email for keys and for members
+with `app_users.read`).
+
+What changes for an app: a client that showed another user's display name from
+`?include=` now gets the id only. No Mozia SDK exposes `include`. Publish names the way the
+examples do: a `profiles` collection in which each user writes their own entry.
+
+**File uploads.** An app user's upload ACL ids (`users` and `app_users`, `read` and
+`write`) are no longer checked for existence. Ids that are not users of the app are left
+out of the stored ACL, so the response is the same `201` and no grant waits for a future
+user to take the id. The file response never carries the ACL. Keys and dashboard members
+keep the 422.
+
+**Switching it off.** `MOZIA_RECORDS_RELATION_REQUIRE_READABLE=false` also restores the
+pre-1.1.2 relation rule for `app_users` (existence check for every principal), and with it
+the oracle. The `?include=` and file-upload changes do not depend on it.
+
+## Email addresses
+
+- **`resend-verification`, fixed in 1.1.2.** It used to answer an unknown, a verified and
+  an unverified address with three different messages. It now gives every address the
+  same `200` body, "If an unverified account with that email exists, a verification link
+  has been sent.", and still sends a link only to an unverified account. The response can
+  take longer for an unverified account, because the link is mailed during the request.
+- **Login** answers every failure with "The provided credentials are incorrect." Since
+  1.1.2 an unknown address is also checked against a stand-in password hash, so it is no
+  longer answered faster than a known one.
+- **Forgot-password, reset-password, verify-email** answer an unknown address like a
+  known one.
+- **Still open: signup.** "This email is already registered for this app." (422) tells
+  whether an address has an account. A uniform answer means either a `201` without a
+  session for an existing address or verify-first signup; both break the contract that
+  signup returns a usable session (FIX-02C). It is limited by the `app-signup` limiter:
+  10 per minute per client IP, and 5 per minute per client IP and app.
 
 ## Tests
 
@@ -146,8 +183,11 @@ if wanted, belongs with the parent-derived authorization work (ADR 0001, D7).
 `tests/Feature/Security/F6RelationTargetReadabilityTest.php`. The examples harness cases
 `SEC-ORACLE-01` and `SEC-ORACLE-02` now pass. `SEC-INJECT-01` (F3) passes too, for
 conversations the outsider cannot read: the create is refused with 422 on
-`data.conversation_id`. `SEC-ORACLE-03` (app users) is unchanged. `SEC-ORACLE-04` still
-passes.
+`data.conversation_id`. `SEC-ORACLE-04` still passes.
+
+R4: `tests/Feature/Security/AppUserIdentityPrivacyTest.php`. `SEC-ORACLE-03` (a relation
+to an existing app user the caller does not name in the ACL, against a missing one) is
+expected to pass: both get the same 422 on `data.user_ref`.
 
 The public-key test ("a key without write capability gets the same 403 for an existing
 record and a missing id") needs #31: on a tree where binding still runs before

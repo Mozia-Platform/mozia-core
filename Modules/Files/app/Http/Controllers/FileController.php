@@ -65,7 +65,7 @@ class FileController extends Controller
             $app,
             $principal->appUserId,
             $request->file('file'),
-            $request->validated('acl'),
+            $request->aclToStore(),
         );
 
         return $this->createdResponse(new FileResource($file));
