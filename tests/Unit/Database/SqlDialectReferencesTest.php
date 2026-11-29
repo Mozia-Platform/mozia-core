@@ -31,7 +31,16 @@ function db8Connection(string $driver): Connection
 
 const DB8_DATA = '"records"."data"';
 
-const DB8_PG_IDS = "FROM jsonb_array_elements(CASE WHEN jsonb_typeof(\"records\".\"data\" -> CAST(? AS text)) = 'array' THEN \"records\".\"data\" -> CAST(? AS text) ELSE jsonb_build_array(\"records\".\"data\" -> CAST(? AS text)) END) AS rel(e) "
+/*
+| PostgreSQL's SQL as DB-8 moved it, then PGC-11 (an object keyed exactly "0".."n-1" is
+| its list of values) and PGC-12 (the explicit whitespace class, a binding) on purpose.
+*/
+const DB8_PG_IDS = 'FROM (SELECT "records"."data" -> CAST(? AS text) AS j) AS src '
+    ."CROSS JOIN LATERAL jsonb_array_elements(CASE jsonb_typeof(src.j) WHEN 'array' THEN src.j "
+    ."WHEN 'object' THEN CASE WHEN NOT EXISTS (SELECT 1 FROM jsonb_object_keys(src.j) AS k(name) WHERE NOT CASE "
+    ."WHEN k.name ~ '^(0|[1-9][0-9]{0,8})\$' THEN CAST(k.name AS integer) < (SELECT count(*) FROM jsonb_object_keys(src.j)) ELSE false END) "
+    .'THEN (SELECT jsonb_agg(o.value) FROM jsonb_each(src.j) AS o) ELSE jsonb_build_array(src.j) END '
+    .'ELSE jsonb_build_array(src.j) END) AS rel(e) '
     ."CROSS JOIN LATERAL (SELECT CASE jsonb_typeof(rel.e) WHEN 'number' THEN trunc(CAST(rel.e #>> '{}' AS numeric)) "
     ."WHEN 'string' THEN CASE WHEN (rel.e #>> '{}') ~ CAST(? AS text) THEN trunc(CAST(rel.e #>> '{}' AS numeric)) END END AS n) AS ids";
 
@@ -44,7 +53,7 @@ test('the PostgreSQL reference and lock concerns are real SQL, not Pending', fun
         ->not->toBeInstanceOf(Pending::class);
 });
 
-test('PostgreSQL reference SQL is unchanged by the move', function () {
+test('PostgreSQL reference SQL is the moved SQL with PGC-11 and PGC-12', function () {
     $pattern = LegacyRelationDeleteRules::NUMERIC_STRING_PATTERN;
     $relations = new PostgresRelationReferenceSql;
 
@@ -52,11 +61,11 @@ test('PostgreSQL reference SQL is unchanged by the move', function () {
     $live = $relations->referencesLiveRecordIn(DB8_DATA, 'customer', 7, 9);
 
     expect($byId->sql)->toBe('EXISTS (SELECT 1 '.DB8_PG_IDS.' WHERE ids.n = CAST(? AS numeric))')
-        ->and($byId->bindings)->toBe(['customer', 'customer', 'customer', $pattern, 42])
+        ->and($byId->bindings)->toBe(['customer', $pattern, 42])
         ->and($live->sql)->toBe('EXISTS (SELECT 1 '.DB8_PG_IDS.' WHERE EXISTS ('
             .'SELECT 1 FROM records AS t WHERE t.app_id = ? AND t.collection_id = ? AND t.deleted_at IS NULL '
             .'AND t.id = CASE WHEN ids.n >= 1 AND ids.n <= 9223372036854775807 THEN CAST(ids.n AS bigint) END))')
-        ->and($live->bindings)->toBe(['customer', 'customer', 'customer', $pattern, 7, 9]);
+        ->and($live->bindings)->toBe(['customer', $pattern, 7, 9]);
 });
 
 test('the MySQL-family reference and lock concerns are real SQL, not Pending', function (string $driver) {
@@ -68,7 +77,9 @@ test('the MySQL-family reference and lock concerns are real SQL, not Pending', f
         ->not->toBeInstanceOf(Pending::class);
 })->with(['mysql', 'mariadb']);
 
-test('the MySQL family reads the numeric-string pattern with PHP\'s whitespace, not Unicode\'s', function () {
+test('every engine reads the numeric-string pattern with PHP\'s whitespace, not Unicode\'s (PGC-12)', function () {
+    expect(LegacyRelationDeleteRules::NUMERIC_STRING_PATTERN)->toBe(MySqlFamilyRelationReferenceSql::numericStringPattern());
+
     expect(MySqlFamilyRelationReferenceSql::numericStringPattern())
         ->toBe('^[ \t\n\r\x0B\f]*\+?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?0*[0-9]{1,4})?[ \t\n\r\x0B\f]*$')
         ->not->toContain('\s');
@@ -84,22 +95,26 @@ test('the MySQL family quotes the field as one JSON path member', function (stri
     ['é', '$."é"'],
 ]);
 
-test('MySQL-family reference SQL reads scalars and lists, with every binding in place', function () {
+test('MySQL-family reference SQL reads scalars, lists and index-keyed objects, with every binding in place', function () {
     $relations = new MySqlFamilyRelationReferenceSql;
     $path = '$."customer"';
     $pattern = MySqlFamilyRelationReferenceSql::numericStringPattern();
     $number = [$path, $path, $path, $path, $pattern, $path];
+    $indexKeyed = [$path, $path, $path, $path, $path];
 
     $byId = $relations->referencesId('`records`.`data`', 'customer', 42);
     $live = $relations->referencesLiveRecordIn('`records`.`data`', 'customer', 7, 9);
 
-    expect($byId->bindings)->toBe([...$number, 42, $path, $path, ...$number, 42])
+    expect($byId->bindings)->toBe([...$number, 42, $path, $path, ...$number, 42, ...$indexKeyed, $path, ...$number, 42])
         ->and(substr_count($byId->sql, '?'))->toBe(count($byId->bindings))
         ->and($byId->sql)->toContain("JSON_TABLE(CASE WHEN JSON_TYPE(JSON_EXTRACT(`records`.`data`, ?)) = 'ARRAY'")
         ->toContain("'\$[*]' COLUMNS (i FOR ORDINALITY)) AS g")
         ->toContain('TRUNCATE(CAST(JSON_UNQUOTE(')
         ->toContain('REGEXP ?')
-        ->and($live->bindings)->toBe([...$number, 7, 9, $path, $path, ...$number, 7, 9])
+        ->toContain('JSON_LENGTH(JSON_EXTRACT(`records`.`data`, ?)) = (SELECT COUNT(*) FROM JSON_TABLE(')
+        ->toContain("WHERE JSON_CONTAINS_PATH(JSON_EXTRACT(`records`.`data`, ?), 'one', CONCAT('\$.\"', kk.ki - 1, '\"'))")
+        ->toContain("'\$[*]' COLUMNS (i FOR ORDINALITY)) AS h")
+        ->and($live->bindings)->toBe([...$number, 7, 9, $path, $path, ...$number, 7, 9, ...$indexKeyed, $path, ...$number, 7, 9])
         ->and(substr_count($live->sql, '?'))->toBe(count($live->bindings))
         ->and($live->sql)->toContain('IN (SELECT t.id FROM records AS t WHERE t.app_id = ? AND t.collection_id = ? AND t.deleted_at IS NULL)');
 });

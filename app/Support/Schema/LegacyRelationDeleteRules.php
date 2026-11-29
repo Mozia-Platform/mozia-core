@@ -26,7 +26,9 @@ use Modules\Records\app\Models\Record;
  * or an element of an array value, that is numeric and names the target's id once cast
  * to an integer (5, "5", 5.0, "05"). The check reads scalars and arrays whatever the
  * field's `mode`, so a value left over from a mode change still protects its target:
- * over-inclusion only refuses a delete, never lets one through.
+ * over-inclusion only refuses a delete, never lets one through. An object whose keys are
+ * exactly "0".."n-1" is read as the array it represents (PGC-11): PHP decodes one that
+ * way, and an engine may keep its keys in any order (referencedIds()).
  *
  * Concurrency. A delete locks the target row FOR UPDATE before it looks for references;
  * a write that adds a reference through a ruled field locks the target rows FOR SHARE,
@@ -54,8 +56,14 @@ class LegacyRelationDeleteRules
      * fraction alone), an optional exponent. Exponents are capped at four significant
      * digits so the numeric cast that follows can never overflow; a larger one does not
      * name a valid record id under PHP's (int) cast either.
+     *
+     * Whitespace is is_numeric()'s own set, spelled out: space, \t, \n, \r, \x0B (\v) and
+     * \f. Not `\s`, which PostgreSQL, MySQL (ICU) and MariaDB (PCRE2) may each read as
+     * Unicode whitespace: a value that matched with, say, U+2003 then failed the numeric
+     * cast (on PostgreSQL 22P02, a 500 on delete) [PG-CHANGE PGC-12]. The same pattern
+     * goes to every engine.
      */
-    public const NUMERIC_STRING_PATTERN = '^\s*\+?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?0*[0-9]{1,4})?\s*$';
+    public const NUMERIC_STRING_PATTERN = '^[ \t\n\r\x0B\f]*\+?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?0*[0-9]{1,4})?[ \t\n\r\x0B\f]*$';
 
     /**
      * The relation fields of $collection that carry a stored delete rule.
@@ -404,11 +412,15 @@ class LegacyRelationDeleteRules
      * every engine's RelationReferenceSql is tested against (RelationReferenceDifferentialTest).
      * Not used to decide a delete; that is SQL.
      *
+     * An object whose keys are exactly "0".."n-1", in any order, is the list it represents
+     * [PGC-11]: PHP decodes one in order as a list, and a delete must fail toward refusing
+     * whichever order an engine kept. Any other object names nothing.
+     *
      * @return array<int, int>
      */
     public static function referencedIds(mixed $value): array
     {
-        $values = is_array($value) ? (array_is_list($value) ? $value : []) : [$value];
+        $values = is_array($value) ? (self::isIndexKeyed($value) ? array_values($value) : []) : [$value];
         $ids = [];
 
         foreach ($values as $id) {
@@ -418,5 +430,24 @@ class LegacyRelationDeleteRules
         }
 
         return array_values($ids);
+    }
+
+    /**
+     * Whether an array's keys are exactly 0..n-1, in any order. PHP turns the JSON keys
+     * "0", "1", ... into integers and leaves "01" or "1.0" strings, which is the canonical
+     * form the SQL checks for.
+     *
+     * @param  array<array-key, mixed>  $value
+     */
+    protected static function isIndexKeyed(array $value): bool
+    {
+        if (array_is_list($value)) {
+            return true;
+        }
+
+        $keys = array_keys($value);
+        sort($keys);
+
+        return $keys === range(0, count($value) - 1);
     }
 }

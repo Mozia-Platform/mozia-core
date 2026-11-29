@@ -11,8 +11,9 @@ use App\Support\Database\Dialect\SqlFragment;
  * $data is the qualified, wrapped `data` column of the referencing row. A value counts
  * when it is a JSON number, or a numeric string (LegacyRelationDeleteRules::
  * NUMERIC_STRING_PATTERN), naming the id once truncated to an integer; a list counts
- * through its elements, and a scalar is read as a one-element list, whatever the field's
- * `mode`. Objects, booleans, null and nested lists name nothing. Over-inclusion only
+ * through its elements, an object whose keys are exactly "0".."n-1" (any order) through
+ * its values (PGC-11), and a scalar is read as a one-element list, whatever the field's
+ * `mode`. Other objects, booleans, null and nested lists name nothing. Over-inclusion only
  * refuses a delete; under-inclusion is a defect. LegacyRelationDeleteRules::
  * referencedIds() is the definition the SQL is tested against.
  *
