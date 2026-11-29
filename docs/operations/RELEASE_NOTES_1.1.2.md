@@ -288,7 +288,9 @@ never read it: `restrict` did not block the delete, `cascade` deleted nothing an
   **Remove rule** in the schema editor.
 - **No race.** A delete locks the target record before it looks for references, and a write
   that sets a ruled field locks the records it names, so a reference cannot be added
-  between the check and the delete.
+  between the check and the delete. An update merges onto the record as locked, so a
+  stale copy cannot write back a reference the delete relied on (see
+  [Relation checks hold until the write commits](#relation-checks-hold-until-the-write-commits)).
 - Renaming the target collection detaches the rules that name it, as it detaches the
   relations. A schema rollback can restore a rule from the schema history; it is then
   enforced.
@@ -321,6 +323,48 @@ keys: `{"10": "a"}` updated with `{"20": "b"}` was stored as `["a", "b"]`.
 
 A map whose keys are exactly `0`, `1`, `2`, … in order is still stored as a list, and `{}`
 as `[]`: see [Known open issues](#known-open-issues).
+
+### Relation checks hold until the write commits
+
+For an app user, a relation to a record they cannot read answers like a missing one (F6,
+1.1.1). The check ran before the write's transaction, so a change that revoked the
+caller's read access to the target, committed while the write was in flight, did not stop
+the write from attaching it.
+
+- **Re-checked under locks.** Inside the write's transaction, before the insert or update,
+  the relation targets are locked (`FOR SHARE`), then, for an app user, their
+  collections, and the readability and delete-rule checks run again on the locked rows. A
+  target that has become unreadable is refused exactly like a missing one (`422`, the
+  same body); a revocation that comes later waits for the write.
+- **Updates start from the committed record.** The record being updated is locked
+  (`FOR UPDATE`) and `data` is merged onto it as committed, not onto the copy read before
+  the transaction: two concurrent updates of different keys keep both.
+- **One lock order.** Records in ascending id (the updated record at its own place), then
+  collections. A collection delete locks its records before the collection row. A
+  deadlock or serialization failure the database still reports is retried (three
+  attempts) instead of answering `500`.
+
+### A write's own permission holds until the write commits
+
+A record write was authorized before its transaction: for an app user, the collection's
+app-user `create`, `update` or `delete` permission and, on update and delete, the record's
+`write` ACL; for a Dashboard member, the record's `write` ACL as the record policy reads
+it. A revocation committed while the write was in flight (the record's creator rewriting
+its ACL, the owner turning off the collection permission) did not stop the write.
+
+- **Re-checked under locks.** Inside the write's transaction the record being updated or
+  deleted is locked (`FOR UPDATE`) and, for an app user, the written collection is locked
+  (`FOR SHARE`) with the relation target collections. The same authorization then runs
+  again on the locked rows, before the relation checks. A write whose permission was
+  revoked is refused exactly as the same request is refused once the revocation has
+  committed (`404` for an app user, `403 FORBIDDEN` for a Dashboard member), and nothing
+  is written. A revocation that comes later waits for the write.
+- **Revocations lock what they change.** A record ACL change goes through the update path
+  and holds the record `FOR UPDATE`. A collection update locks the collection row
+  `FOR UPDATE` and applies the change to the row as committed.
+- **Not covered.** Authentication happens once per request: a session or key revoked while
+  a request is in flight does not stop that request. A Dashboard member's app membership
+  and role permissions are read again at the re-check but not locked.
 
 ## Documentation corrections
 
@@ -400,6 +444,9 @@ These correct documents shipped with 1.1.1. No behaviour changes with them.
 | Collection delete while another collection's live records reference its live records through a stored rule | deleted | `409 RELATION_DELETE_RESTRICTED` | as above |
 | Record `data` or `included` map with all-numeric keys, over REST and on the Dashboard | renumbered into a list | object, as stored | none |
 | Record update with numeric keys in `data` | appended and renumbered | replaced or added by key | none |
+| App-user record write naming a target whose read access is revoked while the write is in flight | relation stored | `422`, as for a missing target | none |
+| Record create, update or delete whose own permission (collection app-user permission, record `write` ACL) is revoked while the write is in flight | written | refused as after the revocation: `404` (app user), `403` (Dashboard member); nothing written | none |
+| Two concurrent updates of different keys of one record | the later one wrote back the other's keys as it had read them | both changes kept | none |
 | Record create or update (`POST`, `PUT`, `PATCH`) of a record the caller may not `GET` afterwards | full record: `data`, `acl`, `created_by` | receipt: `id`, `app_id`, `collection_id`, `readable: false`, timestamps | none; `GET` with a principal that may read it (the master key reads every record) |
 
 Error bodies keep their existing shapes (`{"success": false, "message": …, "code": …}`).
@@ -511,8 +558,18 @@ The full list is in [FEATURE_AVAILABILITY.md](FEATURE_AVAILABILITY.md#known-limi
 - **Relations are never cascaded or cleared.** Stored delete rules are enforced only as
   restrict, relations to `app_users` are not enforced, and the reference check is not
   indexed.
-- **Sequential numeric keys become a list.** A `data` map whose keys are exactly `0`, `1`,
-  `2`, … in order is stored as a list, and `{}` as `[]`, at any depth. Use other keys, or
-  nest them under a named field.
+- **Objects with keys `0` to `n-1`, and `{}`, are stored as lists.** In record `data`, at
+  any depth, an object whose keys are exactly `"0"`, `"1"`, … `"n-1"` in that order (in
+  any order on PostgreSQL and MySQL) is returned as the list of its values, and `{}` as
+  `[]`; every other object
+  keeps its keys and no value is dropped. `{"data": {}}` is refused. Use other keys (for
+  example `"k0"`), or a list. Details:
+  [FEATURE_AVAILABILITY.md](FEATURE_AVAILABILITY.md#known-limitations).
+- **Authentication is not re-checked at commit.** A session or key revoked while a request
+  is in flight does not stop that request; the next request is refused. A Dashboard
+  member's app membership and role are re-read, not locked, when a write re-checks its
+  permission. The record's `write` ACL and the collection's app-user permissions are
+  re-checked under locks (see
+  [A write's own permission holds until the write commits](#a-writes-own-permission-holds-until-the-write-commits)).
 - **An unknown app id is still distinguishable.** A request to an app id that does not exist
   answers `404 Application not found.` before credentials are checked (pre-existing).

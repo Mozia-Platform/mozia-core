@@ -214,12 +214,16 @@ class RecordController extends Controller
         $nameable = $this->relationGuard->nameableAppUserIds($app, $collection, $appUser, $input['acl'] ?? null);
         $this->relationGuard->guardCreate($input['data'], $app, $collection, $appUser, $nameable);
 
+        // 5.7: the same decision runs again inside the write's transaction, on the
+        // collection as locked there, so a `create` gate closed in between refuses the
+        // write exactly as it refuses it here.
         $record = $this->recordService->create(
             $app,
             $collection,
             $input,
             principal: $appUser,
             nameableAppUserIds: $nameable,
+            authorize: fn (Collection $locked): ?PrincipalDTO => $this->writeAuthorizer->authorizeCreate($app, $locked),
         );
 
         return $this->createdResponse($this->writeResponseResource($app, $collection, $record));
@@ -270,14 +274,8 @@ class RecordController extends Controller
         // UpdateRecordRequest::authorize() already asked this, before the body was
         // validated (F6). Asked again here for the principal it returns, and so that this
         // action never depends on which request class resolved it.
-        $appUser = $this->writeAuthorizer->authorizeUpdate($app, $collection, $record);
-
         $input = $request->validated();
-
-        if ($appUser && array_key_exists('acl', $input)
-            && ! $this->recordAuthorization->canChangeAcl($appUser, $app, $collection, $record)) {
-            throw new AuthorizationException('Only the record owner can change its ACL.');
-        }
+        $appUser = $this->authorizeUpdateWrite($app, $collection, $record, $input);
 
         // F6: a relation to a record this app user cannot read is refused as missing.
         // R4: so is a relation to an app user they may not name, existing or not. The ACL
@@ -294,6 +292,9 @@ class RecordController extends Controller
             $this->relationGuard->guardUpdate($input['data'], $app, $collection, $appUser, $nameable);
         }
 
+        // 5.7: the same decision runs again inside the write's transaction, on the record
+        // locked FOR UPDATE (and its collection, for an app user), so a write grant or an
+        // `update` gate revoked in between refuses the write exactly as it refuses it here.
         $record = $this->recordService->update(
             $record,
             $input,
@@ -302,9 +303,31 @@ class RecordController extends Controller
             $collection,
             principal: $appUser,
             nameableAppUserIds: $nameable,
+            authorize: fn (Collection $locked, ?Record $current): ?PrincipalDTO => $this->authorizeUpdateWrite($app, $locked, $current ?? $record, $input),
         );
 
         return $this->resourceResponse($this->writeResponseResource($app, $collection, $record));
+    }
+
+    /**
+     * Whether the caller may make this update: the record write decision, then, for an app
+     * user sending an ACL, the creator-only ACL rule. Asked before the write and again,
+     * on the locked rows, inside it (5.7), so both answer the same way.
+     *
+     * @param  array<string, mixed>  $input
+     *
+     * @throws AuthorizationException
+     */
+    protected function authorizeUpdateWrite(App $app, Collection $collection, Record $record, array $input): ?PrincipalDTO
+    {
+        $appUser = $this->writeAuthorizer->authorizeUpdate($app, $collection, $record);
+
+        if ($appUser && array_key_exists('acl', $input)
+            && ! $this->recordAuthorization->canChangeAcl($appUser, $app, $collection, $record)) {
+            throw new AuthorizationException('Only the record owner can change its ACL.');
+        }
+
+        return $appUser;
     }
 
     /**
@@ -314,9 +337,15 @@ class RecordController extends Controller
      */
     public function destroy(App $app, Collection $collection, Record $record): JsonResponse
     {
-        $this->writeAuthorizer->authorizeDelete($app, $collection, $record);
+        $appUser = $this->writeAuthorizer->authorizeDelete($app, $collection, $record);
 
-        $this->recordService->delete($record);
+        // 5.7: asked again inside the delete's transaction, on the record locked FOR UPDATE
+        // (and its collection, for an app user).
+        $this->recordService->delete(
+            $record,
+            principal: $appUser,
+            authorize: fn (Collection $locked, ?Record $current): ?PrincipalDTO => $this->writeAuthorizer->authorizeDelete($app, $locked, $current ?? $record),
+        );
 
         // Carries no record content, so there is nothing for A3 to withhold here.
         return $this->deletedResponse('Record deleted successfully.');
