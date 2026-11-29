@@ -14,11 +14,33 @@
 #      longer than that. Once the lock is gone, creation succeeds.
 #   4. Scan cost: creation beside MOZQ_PART_ROWS rows in records_default (it has to scan them
 #      to prove none belongs to the new partition) finishes, and its duration is recorded.
+#
+# On MySQL and MariaDB (MOZQ_DB_ENGINE) partitioning is PostgreSQL-only (D7): the gate asserts
+# that it is not applicable -- PartitionManager reports unsupported and creates nothing,
+# records stay readable and writable in `records`, and deployment-check reports the D7 INFO.
 
-MOZQ_GATE=G14
+MOZQ_GATE=G14 MOZQ_ENGINES="pgsql mysql mariadb"
 source "$(dirname "$0")/lib.sh"
 
 DB=mozq_partitions ROWS=${MOZQ_PART_ROWS:-500000}
+if [ "$MOZQ_DB_ENGINE" != pgsql ]; then
+    trap 'dropdbs $DB; rm -rf "$W"/st "$W"/key' EXIT
+    newdb $DB; newstorage "$W/st"; newkey "$W/key"
+    run() { env_run $DB "$W/st" "$W/key" "$@"; }
+    section "Partitioning is not applicable on ${DB_LABEL} (D7)"
+    expect_cmd "migrate" 0 run php artisan migrate --force
+    myq $DB "insert into users(name,email,password,created_at,updated_at) values('o','o@mozq-part.test','x',now(),now()); insert into apps(name,slug,owner_id,created_at,updated_at) values('Part','part',1,now(),now()); insert into collections(app_id,name,created_at,updated_at) values(1,'c1',now(),now()),(1,'c2',now(),now());" >/dev/null
+    expect "PartitionManager::isSupported()" "$(run php artisan tinker --execute 'echo app(\App\Support\Database\PartitionManager::class)->isSupported() ? "yes" : "no";' 2>> "$W/commands.log" | tail -1)" "no"
+    expect "createPartition() for collection 1" "$(run php artisan tinker --execute 'echo app(\App\Support\Database\PartitionManager::class)->createPartition(\Modules\Collections\app\Models\Collection::findOrFail(1));' 2>> "$W/commands.log" | tail -1)" "unsupported"
+    expect "tables named records_collection_* or records_default" "$(myq $DB "select count(*) from information_schema.tables where table_schema = database() and (table_name like 'records\\_collection\\_%' or table_name = 'records_default')")" "0"
+    expect "records is not a partitioned table" "$(myq $DB "select count(*) from information_schema.partitions where table_schema = database() and table_name = 'records' and partition_name is not null")" "0"
+    myq $DB "insert into records(app_id,collection_id,data,created_at,updated_at) select 1,1,json_object('n',g.n),now(),now() from $(numbers_sql 3)" >/dev/null
+    expect "collection 1 records stored and readable" "$(myq $DB 'select count(*) from records where collection_id = 1')" "3"
+    p=$(run php artisan mozia:deployment-check --json 2>/dev/null | php -r '$c=json_decode(stream_get_contents(STDIN),true) ?: []; $p=array_column($c,null,"capability")["partitions"]??null; echo $p===null?"missing":$p["state"]."|".$p["detail"];')
+    expect "deployment-check partitions state" "${p%%|*}" "INFO"
+    expect "deployment-check names the D7 capability difference" "$(printf '%s' "$p" | grep -c 'D7')" "1"
+    finish
+fi
 trap 'psqlq postgres "select pg_terminate_backend(pid) from pg_stat_activity where datname = '"'"'$DB'"'"' and pid <> pg_backend_pid()" >/dev/null 2>&1; dropdbs $DB; rm -rf "$W"/st "$W"/key "$W"/c4.txt' EXIT
 newdb $DB; newstorage "$W/st"; newkey "$W/key"
 LOGF=$W/st/logs/laravel.log

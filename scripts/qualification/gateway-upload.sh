@@ -6,8 +6,10 @@
 # Contract: a file of up to 50 MiB (52,428,800 bytes) is accepted; a larger file is a
 # JSON 422 from the application; a body over 64 MiB is a JSON 413 from nginx; no
 # credentials is a 401. This qualifies nginx + php-fpm only -- not Apache, not a TLS proxy.
+#
+# MOZQ_DB_ENGINE=pgsql (default) | mysql | mariadb selects the database (see lib.sh).
 
-MOZQ_GATE=GATEWAY
+MOZQ_GATE=GATEWAY MOZQ_ENGINES="pgsql mysql mariadb"
 source "$(dirname "$0")/lib.sh"
 
 DB=mozq_gw PORT=${MOZQ_GW_PORT:-18880} FPM_PORT=${MOZQ_FPM_PORT:-19000}
@@ -23,7 +25,7 @@ newdb $DB; newstorage "$W/st"; newkey "$W/key"
 cp "$REPO/docker/php.ini" "$W/ini/99-mozia-docker.ini"
 
 export APP_ENV=local APP_DEBUG=false APP_URL=http://127.0.0.1:$PORT APP_KEY="$(cat "$W/key")" \
-    DB_CONNECTION=pgsql DB_HOST="$PGHOST" DB_PORT="$PGPORT" DB_DATABASE=$DB DB_USERNAME="$PGUSER" DB_PASSWORD="$PGPASSWORD" \
+    DB_CONNECTION="$MOZQ_DB_ENGINE" DB_HOST="$DBHOST" DB_PORT="$DBPORT" DB_DATABASE=$DB DB_USERNAME="$DBADMIN" DB_PASSWORD="$DBADMINPASS" \
     LARAVEL_STORAGE_PATH="$W/st" CACHE_STORE=file SESSION_DRIVER=file QUEUE_CONNECTION=sync BROADCAST_CONNECTION=log \
     FILESYSTEM_DISK=local LOG_CHANNEL=single
 (cd "$REPO" && php artisan migrate --force -q)
@@ -82,7 +84,9 @@ expect "51 MiB: application refuses" "$(up 51MiB.bin -H "X-Mozia-App-Key: $MK")"
 expect "60 MiB: application refuses" "$(up 60MiB.bin -H "X-Mozia-App-Key: $MK")" "422 VALIDATION_ERROR"
 expect "70 MiB: gateway refuses as JSON" "$(up 70MiB.bin -H "X-Mozia-App-Key: $MK")" "413 PAYLOAD_TOO_LARGE"
 expect "no credentials" "$(up 2MiB.bin)" "401 UNAUTHENTICATED"
-expect "stored sizes" "$(psqlq $DB "select string_agg(size::text, ',' order by size) from files")" "2097152,51380224,52428800"
+if [ "$MOZQ_DB_ENGINE" = pgsql ]; then sizes="select string_agg(size::text, ',' order by size) from files"
+else sizes="select group_concat(size order by size separator ',') from files"; fi
+expect "stored sizes" "$(dbq $DB "$sizes")" "2097152,51380224,52428800"
 expect "objects on disk" "$(find "$W/st/app" -type f ! -name .gitignore | wc -l | tr -d ' ')" "3"
 
 finish
