@@ -11,6 +11,8 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Modules\Apps\app\Models\App;
 use Modules\Apps\app\Models\AppUser;
+use Modules\Apps\app\Services\AppEmailVerificationService;
+use Modules\Apps\app\Services\AppPasswordResetService;
 use Modules\Apps\app\Services\AppSessionService;
 
 /**
@@ -348,6 +350,68 @@ test('the existing cleanExpired helpers now prune per app, in batches', function
         ->and(DB::table('app_sessions')->where('app_id', $mine->id)->count())->toBe(1)
         ->and(DB::table('app_sessions')->where('app_id', $theirs->id)->count())->toBe(1);
 });
+
+test('the token cleanExpired helpers prune expired tokens of every app and keep live ones', function (): void {
+    [, $mine, $myUser] = rpApp();
+    [, $theirs, $theirUser] = rpApp();
+
+    foreach (['app_email_verifications', 'app_password_resets'] as $table) {
+        rpToken($table, $myUser, CarbonImmutable::now()->subMinute());
+        rpToken($table, $myUser, CarbonImmutable::now()->addHour());
+        rpToken($table, $theirUser, CarbonImmutable::now()->subMinute());
+    }
+
+    expect(app(AppEmailVerificationService::class)->cleanExpired())->toBe(2)
+        ->and(app(AppPasswordResetService::class)->cleanExpired())->toBe(2)
+        ->and(DB::table('app_email_verifications')->pluck('app_user_id')->all())->toBe([$myUser->id])
+        ->and(DB::table('app_password_resets')->pluck('app_user_id')->all())->toBe([$myUser->id]);
+});
+
+// --- portable SQL (Core 1.2.0, P1) ------------------------------------------------------
+
+test('a batch deletes the oldest eligible ids up to its bound, and only that app\'s', function (): void {
+    [, $mine] = rpApp();
+    [, $theirs] = rpApp();
+    $cutoff = CarbonImmutable::now()->subDays(30);
+
+    foreach (range(1, 5) as $i) {
+        rpLog($mine, CarbonImmutable::now()->subDays(40 + $i));
+        rpLog($theirs, CarbonImmutable::now()->subDays(40 + $i));
+    }
+    rpLog($mine, CarbonImmutable::now()->subDay());
+
+    $before = DB::table('api_request_logs')->where('app_id', $mine->id)->orderBy('id')->pluck('id')->all();
+
+    expect(app(RetentionPruner::class)->pruneBatch('api_request_logs', $mine->id, $cutoff, 2))->toBe(2)
+        ->and(DB::table('api_request_logs')->where('app_id', $mine->id)->orderBy('id')->pluck('id')->all())->toBe(array_slice($before, 2))
+        ->and(DB::table('api_request_logs')->where('app_id', $theirs->id)->count())->toBe(5)
+        ->and(app(RetentionPruner::class)->pruneBatch('api_request_logs', $mine->id, $cutoff, 10))->toBe(3)
+        ->and(app(RetentionPruner::class)->pruneBatch('api_request_logs', $mine->id, $cutoff, 10))->toBe(0)
+        ->and(DB::table('api_request_logs')->where('app_id', $mine->id)->count())->toBe(1);
+});
+
+test('a batch never deletes through a LIMIT subquery or a subquery on the table it deletes from', function (string $category): void {
+    rpPolicy();
+    [, $app, $user] = rpApp();
+    rpSeed($app, $user);
+
+    $statements = [];
+    DB::listen(function ($query) use (&$statements): void {
+        $statements[] = strtolower($query->sql);
+    });
+
+    $pruner = app(RetentionPruner::class);
+    $table = RetentionPruner::CATEGORIES[$category]['table'];
+    $deleted = $pruner->pruneBatch($category, $app->id, $pruner->cutoff($pruner->period($category), CarbonImmutable::now()), 1000);
+
+    $deletes = array_values(array_filter($statements, fn (string $sql): bool => str_starts_with($sql, 'delete')));
+
+    // MySQL and MariaDB refuse both forms (1235, 1093); the ids are selected first instead.
+    expect($deleted)->toBe(RP_SEEDED[$category] - RP_PRUNED[$category])
+        ->and($deletes)->toHaveCount(1)
+        ->and($deletes[0])->not->toContain(' limit ')
+        ->and(preg_match('/\(\s*select\b[^)]*\bfrom\s+[`"]?'.$table.'[`"]?/', $deletes[0]))->toBe(0);
+})->with(array_keys(RetentionPruner::CATEGORIES));
 
 // --- deployment check -------------------------------------------------------------------
 
