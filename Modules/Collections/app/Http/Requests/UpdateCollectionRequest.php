@@ -2,6 +2,7 @@
 
 namespace Modules\Collections\app\Http\Requests;
 
+use App\Rules\NoNulCharacter;
 use App\Support\Schema\CollectionSchemaValidator;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Validator;
@@ -30,7 +31,8 @@ class UpdateCollectionRequest extends FormRequest
                 'sometimes', 'required', 'string', 'max:255',
                 ...$this->uniqueCollectionNameRules($collection instanceof Collection ? $collection : null),
             ],
-            'schema' => ['nullable', 'array'],
+            // O24: stored as JSON, so a NUL in any key or string (ruled or not) is refused.
+            'schema' => ['nullable', 'array', new NoNulCharacter],
             // validated() keeps only keys with a rule, so without this the flag that
             // RecordSchemaValidator honours was dropped. Absent still means not strict.
             'schema.strict' => ['nullable', 'boolean'],
@@ -50,7 +52,7 @@ class UpdateCollectionRequest extends FormRequest
             // action, or anything other than boolean true keeps the collection
             // server-only. Only principals that may manage collections reach this
             // request -- public key types hold collections.read and nothing more.
-            'app_user_permissions' => ['nullable', 'array'],
+            'app_user_permissions' => ['nullable', 'array', new NoNulCharacter],
             'app_user_permissions.create' => ['nullable', 'boolean'],
             'app_user_permissions.read' => ['nullable', 'boolean'],
             'app_user_permissions.update' => ['nullable', 'boolean'],
@@ -59,7 +61,7 @@ class UpdateCollectionRequest extends FormRequest
             // these keys ship inside clients, so anyone can extract one. Only `read` is
             // accepted -- a write action here is rejected rather than silently ignored,
             // because no public key type holds a write capability anywhere.
-            'public_key_permissions' => ['nullable', 'array'],
+            'public_key_permissions' => ['nullable', 'array', new NoNulCharacter],
             'public_key_permissions.read' => ['nullable', 'boolean'],
             'public_key_permissions.create' => ['prohibited'],
             'public_key_permissions.update' => ['prohibited'],

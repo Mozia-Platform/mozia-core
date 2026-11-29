@@ -48,6 +48,19 @@ test('a field that already fails another rule keeps that error alone, and arrays
     ]);
 });
 
+test('a key with a dot or an asterisk is named as sent, once', function (): void {
+    $validator = Validator::make(
+        ['map' => ['a.b' => "x\0", 'c*d' => "y\0", 'plain' => 'ok']],
+        ['map.*' => ['string']],
+    );
+
+    expect($validator->fails())->toBeTrue()
+        ->and($validator->errors()->toArray())->toBe([
+            'map.a.b' => [nulMessage('map.a.b')],
+            'map.c*d' => [nulMessage('map.c*d')],
+        ]);
+});
+
 test('an app user cannot sign up with a NUL in their name or device details', function (array $body, array $fields): void {
     $app = App::factory()->create();
 
@@ -95,3 +108,20 @@ test('a Dashboard user cannot save a NUL in their profile name', function (): vo
 
     expect($user->fresh()->name)->toBe('Before');
 });
+
+test('a collection schema or permission map with a NUL anywhere is refused and not stored', function (array $body, string $field): void {
+    $owner = User::factory()->create();
+    $app = App::factory()->create(['owner_id' => $owner->id]);
+    $app->users()->attach($owner->id, ['role' => 'admin']);
+
+    $this->actingAs($owner, 'sanctum')
+        ->postJson("/api/apps/{$app->id}/collections", ['name' => 'nulled', ...$body])
+        ->assertStatus(422)
+        ->assertJsonPath("errors.{$field}", [nulMessage($field)]);
+
+    expect(DB::table('collections')->where('app_id', $app->id)->where('name', 'nulled')->exists())->toBeFalse();
+})->with([
+    'unruled schema field key' => [['schema' => ['fields' => [['name' => 'title', 'type' => 'string', 'description' => "ab\0c"]]]], 'schema'],
+    'app-user permission key' => [['app_user_permissions' => ['read' => true, "wr\0ite" => true]], 'app_user_permissions'],
+    'public-key permission value' => [['public_key_permissions' => ['read' => "tr\0ue"]], 'public_key_permissions'],
+]);
