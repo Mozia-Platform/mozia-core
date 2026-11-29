@@ -205,8 +205,8 @@ for policies Core does not enforce itself. What 1.1.2 changed is in
 - **Readers cannot see who wrote a record.** `created_by` is returned only to the
   record's creator, secret and master keys, and dashboard members who may change the ACL.
   An "author" or "sender" field inside `data` is whatever the writing client sent.
-- **No concurrency control.** There is no record version, ETag or `If-Match`, and no row
-  lock: two concurrent updates to one record can lose one of them (last writer wins on a
+- **No concurrency control.** There is no record version, ETag or `If-Match`, and no lock
+  a client can take: two concurrent updates to one record can lose one of them (last writer wins on a
   stale base, for `data` and for the whole ACL). There is no batch API, no multi-record
   transaction, no atomic increment and no unique constraint on `data` fields. One request
   that changes `data` and `acl` of one record is applied atomically.
@@ -313,16 +313,23 @@ What remains:
 ### Routes without an SDK rate limit
 
 Besides those listed in the 1.1.1 release notes (`auth/logout`, `auth/me`, the `/apps`
-management API, `GET /api/user`, `DELETE /api/cli/token`): the plugin routes
-`GET /apps/{app}/analytics/export` and `GET /apps/{app}/rate-limit/config`, and, when the
-payments plugin is enabled, `POST /apps/{app}/payments/create-intent` and
-`GET /apps/{app}/payments/config`; and the public plugin catalog `GET /api/plugins`. Put
-edge rate limits in front of them.
+management API, `GET /api/user`, `DELETE /api/cli/token`): the plugin route
+`GET /apps/{app}/rate-limit/config`, and, when the payments plugin is enabled (it is off by
+default), `POST /apps/{app}/payments/create-intent` and `GET /apps/{app}/payments/config`;
+and the public plugin catalog `GET /api/plugins`. Put edge rate limits in front of them.
 
-Since 1.1.2, `GET /apps/{app}/search` runs the SDK rate limits, and the Dashboard's
+Since 1.1.2, `GET /apps/{app}/search` and the analytics export
+`GET /apps/{app}/analytics/export` run the SDK rate limits
+([RATE_LIMITS.md](RATE_LIMITS.md#analytics-export)), and the Dashboard's
 `POST /forgot-password`, `POST /reset-password` and `POST /user/confirm-password` are
 limited to 6 requests a minute each, per client address for guests and per user once
 signed in ([RATE_LIMITS.md](RATE_LIMITS.md#dashboard-password-routes)).
+
+### The rate-limit plugin does not limit anything
+
+The "Per-App Rate Limit" plugin stores a `requests_per_minute` value and reports it at
+`GET /apps/{app}/rate-limit/config`, but nothing enforces it. Requests are limited only by
+the SDK limits in [RATE_LIMITS.md](RATE_LIMITS.md), which are set per installation.
 
 ## Error contract
 

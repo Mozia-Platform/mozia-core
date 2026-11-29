@@ -134,6 +134,15 @@ only when the same key is read again, so a flood from many addresses leaves rows
 the cache table until something reads that key. Use Redis for the cache on any
 internet-facing installation.
 
+## Analytics export
+
+Since 1.1.2 the analytics plugin's export, `GET /api/apps/{app}/analytics/export`, runs the
+SDK stack above: the address budget, authentication, then the caller's per-principal
+budget and the app ceiling, which it shares with every other SDK route of the app. It
+answers `429 RATE_LIMIT` with `Retry-After` and the `X-RateLimit-*` headers like the
+records routes. Limits and defaults are unchanged. Up to 1.1.1 the export had no rate
+limit.
+
 ## Dashboard password routes
 
 Laravel Fortify registers three Dashboard routes without a throttle. Since 1.1.2 Core
