@@ -7,9 +7,7 @@ use App\Http\Middleware\ResolveAppContext;
 use App\Http\Middleware\ThrottleSdkRequests;
 use App\Http\Middleware\ThrottleUnauthenticatedSdkRequests;
 use App\Models\User;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Routing\Middleware\SubstituteBindings;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Testing\TestResponse;
 use Modules\Apps\app\Models\App;
@@ -19,7 +17,6 @@ use Modules\Apps\app\Models\AppSession;
 use Modules\Apps\app\Models\AppUser;
 use Modules\Collections\app\Models\Collection;
 use Modules\Records\app\Models\Record;
-use Plugins\Search\SearchService;
 
 /**
  * A1 — search pages, counts and limits only what the caller may see.
@@ -467,15 +464,6 @@ test('a secret key keeps reading only records with no read ACL, in every collect
 | that path would trip; it must have no effect.
 */
 
-/** Drives the model-evaluated (non-PostgreSQL) membership path on the test engine. */
-class A1ModelEvaluatedSearch extends SearchService
-{
-    protected function translatesToSql(Builder $query): bool
-    {
-        return false;
-    }
-}
-
 /** An ACL fragment hiding $fields from one subject of one `hidden_fields` space. */
 function a1HiddenFrom(string $space, int|string $subject, array $fields): array
 {
@@ -584,10 +572,44 @@ test('records an app user cannot read or cannot see into change none of their pa
     a1AppUserDifferential();
 });
 
-test('the model-evaluated path gives an app user the same pages and totals', function (): void {
-    app()->bind(SearchService::class, A1ModelEvaluatedSearch::class);
+/*
+| F-3: this used to force a model-evaluated membership path on the same engine and compare.
+| That path is gone (no engine decides membership in PHP), so the SQL answer is held to the
+| D1 reference instead, on the records as this engine returns them.
+*/
+test('the SQL answer for an app user equals the D1 reference on every record', function (): void {
+    a1Limits(perPrincipal: 1000);
 
-    a1AppUserDifferential();
+    [$app, $collection] = a1Fixture();
+    $ann = AppUser::factory()->create(['app_id' => $app->id]);
+    $bob = AppUser::factory()->create(['app_id' => $app->id]);
+    $headers = a1Session($app, $ann);
+
+    a1Record($app, $collection, ['t' => 'DIFF-ALPHA own'], a1Private($ann), 50, $ann);
+    a1Record($app, $collection, ['t' => 'DIFF-ALPHA bobs'], a1Private($bob), 45, $bob);
+    a1Record($app, $collection, ['t' => 'payslip', 'salary' => 'DIFF-ALPHA'], a1Public(a1HiddenFrom('app_users', $ann->id, ['salary'])), 40, $bob);
+    a1Record($app, $collection, ['t' => 'legacy', 'salary' => 'DIFF-ALPHA'], a1Public(a1HiddenFrom('users', $ann->id, ['salary'])), 35, $bob);
+    a1Record($app, $collection, ['t' => 'dotted', 'profile' => ['ssn' => 'x', 'city' => 'DIFF-ALPHA']], a1Public(a1HiddenFrom('app_users', $ann->id, ['profile.ssn'])), 30, $bob);
+    a1Record($app, $collection, ['t' => 'nested', 'deep' => ['er' => ['DIFF-ALPHA']]], a1Public(), 25, $bob);
+    a1Record($app, $collection, ['t' => 'numbers', 'n' => 7, 'b' => true], a1Public(), 20, $bob);
+    a1Record($app, $collection, ['DIFF-ALPHA-KEY' => 'v'], a1Public(), 15, $bob);
+    a1Record($app, $collection, ['t' => 'poisoned', 'x' => 'DIFF-ALPHA'], a1Public(a1HiddenFrom('app_users', $ann->id, [1.5])), 10, $bob);
+
+    $subject = \App\Support\Database\Dialect\HiddenFieldSubject::appUser($ann->id);
+    $scope = \App\Support\Query\RecordReadScope::resolve(null, $app,
+        new \App\Support\PrincipalDTO(type: 'app_user', appId: $app->id, appUserId: $ann->id));
+
+    foreach (['DIFF-ALPHA', 'diff-alpha', 'alpha-key', '7', 'true', 'er', 'city'] as $term) {
+        $expected = Record::query()->where('app_id', $app->id)->latest()->orderByDesc('id')->get()
+            ->filter(fn (Record $r): bool => $scope->allows($r) && \Tests\Support\Differential\SearchOracle::matches(
+                $r->getRawOriginal('data'), $r->getRawOriginal('acl'), $subject, $term))
+            ->pluck('id')->values()->all();
+
+        $response = a1Search($app, 'q='.urlencode($term).'&limit=100', $headers)->assertOk();
+
+        expect(a1Ids($response))->toBe($expected, "term [{$term}]")
+            ->and($response->json('meta.total'))->toBe(count($expected), "term [{$term}]");
+    }
 });
 
 test('records a public key cannot read or cannot see into change none of its pages or totals', function (AppKeyType $type): void {
@@ -747,8 +769,9 @@ test('a visible value is never matched through text only a hidden field holds', 
     $acl = a1Public(a1HiddenFrom('app_users', $ann->id, ['salary']));
 
     // Identical in everything Ann may see; only the hidden salary holds a "1" in one.
-    $hundred = a1Record($app, $collection, ['t' => 'flag', 'active' => true, 'salary' => 100], $acl, 2, $bob);
-    $twoHundred = a1Record($app, $collection, ['t' => 'flag', 'active' => true, 'salary' => 200], $acl, 1, $bob);
+    // The salaries are strings: since 1.2 numbers never match a term (D1, PGC-1).
+    $hundred = a1Record($app, $collection, ['t' => 'flag', 'active' => true, 'salary' => '100'], $acl, 2, $bob);
+    $twoHundred = a1Record($app, $collection, ['t' => 'flag', 'active' => true, 'salary' => '200'], $acl, 1, $bob);
 
     // a6df136 prefiltered on the raw text, which reached $hundred only through its hidden
     // salary, then let the PHP re-check accept it because the visible `true` reads as "1".
@@ -762,7 +785,7 @@ test('a visible value is never matched through text only a hidden field holds', 
     expect(a1Ids(a1Search($app, 'q=1', a1Session($app, $bob))->assertOk()))->toBe([$hundred->id]);
 });
 
-test('a hidden field and an absent field read the same to the term, punctuation included', function (): void {
+test('a hidden field and an absent field read the same to the term', function (): void {
     [$app, $collection] = a1Fixture();
     $ann = AppUser::factory()->create(['app_id' => $app->id]);
     $bob = AppUser::factory()->create(['app_id' => $app->id]);
@@ -771,17 +794,21 @@ test('a hidden field and an absent field read the same to the term, punctuation 
         a1Public(a1HiddenFrom('app_users', $ann->id, ['b'])), 2, $bob);
     $absent = a1Record($app, $collection, ['a' => 'JX1', 'c' => 'JX2'], a1Public(), 1, $bob);
 
-    // The term spans the junction left where `b` is removed. A raw prefilter would find
-    // only the record that never had `b`, telling Ann that the other one hides a field.
-    $term = urlencode('JX1", "c": "JX2');
+    // Up to 1.1 a term could span the junction left where `b` was removed from the jsonb
+    // text. Since 1.2 (D1, PGC-1) JSON punctuation matches nothing for anyone, so the
+    // junction cannot tell the two records apart -- nor can the hidden key or its value.
+    foreach (['JX1", "c": "JX2', 'JUNK', '"b"'] as $term) {
+        $forAnn = a1Search($app, 'q='.urlencode($term), a1Session($app, $ann))->assertOk();
 
-    $forAnn = a1Search($app, "q={$term}", a1Session($app, $ann))->assertOk();
-    expect(a1Ids($forAnn))->toBe([$absent->id, $hidden->id])
-        ->and($forAnn->json('meta.total'))->toBe(2);
+        expect(a1Ids($forAnn))->toBe([], "term [{$term}]")
+            ->and($forAnn->json('meta.total'))->toBe(0, "term [{$term}]");
+    }
 
-    // Bob sees `b`, so the junction does not exist in his view of that record.
-    expect(a1Ids(a1Search($app, "q={$term}", a1Session($app, $bob))->assertOk()))->toBe([$absent->id]);
-})->skip(fn (): bool => DB::connection()->getDriverName() !== 'pgsql', 'matches jsonb text; the uncertified engines match redacted records by key and value');
+    expect(a1Ids(a1Search($app, 'q=JX', a1Session($app, $ann))->assertOk()))->toBe([$absent->id, $hidden->id]);
+
+    // Bob sees `b`: its value and its name are his to find.
+    expect(a1Ids(a1Search($app, 'q=JUNK', a1Session($app, $bob))->assertOk()))->toBe([$hidden->id]);
+});
 
 test('a dotted hidden name keeps its whole top-level key out of that caller\'s search', function (): void {
     [$app, $collection] = a1Fixture();
@@ -799,7 +826,8 @@ test('a dotted hidden name keeps its whole top-level key out of that caller\'s s
         ->assertJsonMissingPath('data.0.data.profile.ssn')
         ->assertJsonPath('meta.total', 1);
 
-    // Documented over-hiding: the body keeps profile.city, the search does not reach it.
+    // Documented over-hiding: the body keeps profile.city, the search does not reach it --
+    // on every engine since 1.2.
     foreach (['DOT-SSN', 'DOT-CITY'] as $term) {
         $response = a1Search($app, "q={$term}", $forAnn)->assertOk();
 
@@ -807,7 +835,7 @@ test('a dotted hidden name keeps its whole top-level key out of that caller\'s s
             ->and($response->json('meta.total'))->toBe(0, $term);
         expect(a1Ids(a1Search($app, "q={$term}", $forBob)->assertOk()))->toBe([$record->id], $term);
     }
-})->skip(fn (): bool => DB::connection()->getDriverName() !== 'pgsql', 'the SQL redaction; the model-evaluated path removes the nested key exactly');
+});
 
 /*
 |--------------------------------------------------------------------------
@@ -875,7 +903,7 @@ test('malformed field maps never fail an app user search and never expose a hidd
         13 => [$map(['app_users' => [$id => ['0']]]), ['MAL13SECRET', 'other'], false],
         14 => [$map(['app_users' => [$id => ['salary']], 'roles' => 'junk']), a1Salary(14), false],
     ]);
-})->skip(fn (): bool => DB::connection()->getDriverName() !== 'pgsql', 'the SQL translation of the field map; the model-evaluated path applies the model itself');
+});
 
 test('malformed field maps never fail a public key search and never expose a hidden value', function (): void {
     [$app, $collection] = a1Fixture();
@@ -894,7 +922,7 @@ test('malformed field maps never fail a public key search and never expose a hid
         5 => [$map(['roles' => ['viewer' => ['k' => 'salary']]]), a1Salary(5), false],
         6 => [$map(['roles' => ['viewer' => 'salary']]), a1Salary(6), true],
     ]);
-})->skip(fn (): bool => DB::connection()->getDriverName() !== 'pgsql', 'the SQL translation of the field map; the model-evaluated path applies the model itself');
+});
 
 test('malformed field maps never fail a dashboard member search and never expose a hidden value', function (): void {
     [$app, $collection] = a1Fixture();
@@ -915,4 +943,4 @@ test('malformed field maps never fail a dashboard member search and never expose
         5 => [$map(['roles' => ['member' => [1.5]]]), a1Salary(5), false],
         6 => [$map(['dashboard_users' => [$id => [['salary']]]]), a1Salary(6), true],
     ]);
-})->skip(fn (): bool => DB::connection()->getDriverName() !== 'pgsql', 'the SQL translation of the field map; the model-evaluated path applies the model itself');
+});
