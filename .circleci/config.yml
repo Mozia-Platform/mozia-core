@@ -479,7 +479,7 @@ commands:
             # 91b2bb9); --system-command needs 8.4.3+.
             help=$(mysql --help)
             for flag in --binary-mode --system-command; do
-              grep -q -- "$flag" <<< "$help" || { echo "this mysql client has no $flag"; exit 1; }
+              [[ "$help" == *"$flag"* ]] || { echo "this mysql client has no $flag"; exit 1; }
             done
             echo 'export MOZQ_MYSQL_BIN_DIR=/usr/bin' >> "$BASH_ENV"
 
@@ -517,7 +517,7 @@ commands:
             # --sandbox needs 10.11.8+ / 11.4.2+.
             help=$(mariadb --help)
             for flag in --binary-mode --sandbox; do
-              grep -q -- "$flag" <<< "$help" || { echo "this mariadb client has no $flag"; exit 1; }
+              [[ "$help" == *"$flag"* ]] || { echo "this mariadb client has no $flag"; exit 1; }
             done
             echo 'export MOZQ_MARIADB_BIN_DIR=/usr/bin' >> "$BASH_ENV"
 
@@ -1278,7 +1278,8 @@ jobs:
             [[ "$PROBE_GROUPS" =~ ^[A-Za-z0-9,_-]*$ ]] || { echo "db_probe_groups may hold only group names and commas"; exit 1; }
             # One --group per name: a comma-separated --group is deprecated in PHPUnit 11.5.
             groups=()
-            IFS=, read -ra names <<< "$PROBE_GROUPS"
+            # No here-string: CircleCI 2.1 reads a double less-than in a step as a parameter tag.
+            IFS=, read -ra names < <(printf '%s' "$PROBE_GROUPS")
             for g in "${names[@]}"; do [ -n "$g" ] && groups+=(--group "$g"); done
             for pair in << parameters.targets >>; do
               export "PROBE_$(echo "${pair%%:*}" | tr '[:lower:]' '[:upper:]')_PORT=${pair##*:}"
