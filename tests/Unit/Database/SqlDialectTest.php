@@ -145,29 +145,31 @@ test('MySQL-family JSON expressions are unchanged apart from the P2 path quoting
 
     expect($json->textPath('author.name'))->toBe("json_extract(data, '\$.\"author\".\"name\"')")
         ->and($json->jsonPath('a'))->toBe($a)
-        ->and($json->stringValue('a'))->toBe("(CASE WHEN JSON_TYPE({$a}) = 'STRING' THEN JSON_UNQUOTE({$a}) END)")
-        ->and($json->booleanValue('a'))->toBe("(CASE WHEN JSON_TYPE({$a}) = 'BOOLEAN' THEN JSON_UNQUOTE({$a}) END)")
-        ->and($json->numericValue('a'))->toBe("(CASE WHEN JSON_TYPE({$a}) IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL') THEN CAST(JSON_UNQUOTE({$a}) AS DECIMAL(65,30)) END)")
-        ->and($json->isJsonNull('a'))->toBe("(JSON_TYPE({$a}) = 'NULL')")
+        // C1 (4.12, form B): every JSON_TYPE is compared as binary; see SqlDialectJsonTest.
+        ->and($json->stringValue('a'))->toBe("(CASE WHEN CAST(JSON_TYPE({$a}) AS BINARY) = 'STRING' THEN JSON_UNQUOTE({$a}) END)")
+        ->and($json->booleanValue('a'))->toBe("(CASE WHEN CAST(JSON_TYPE({$a}) AS BINARY) = 'BOOLEAN' THEN CAST(JSON_UNQUOTE({$a}) AS BINARY) END)")
+        ->and($json->numericValue('a'))->toBe("(CASE WHEN CAST(JSON_TYPE({$a}) AS BINARY) IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL') THEN CAST(JSON_UNQUOTE({$a}) AS DECIMAL(65,30)) END)")
+        ->and($json->isJsonNull('a'))->toBe("(CAST(JSON_TYPE({$a}) AS BINARY) = 'NULL')")
         ->and($json->keyMissing('a'))->toBe("({$a} IS NULL)")
         ->and($json->textIsNull('a'))->toBe("({$a} IS NULL)")
         ->and($json->textAsNumeric('a'))->toBe($a);
 
     $equals = $json->stringEquals('X', 'v');
 
-    expect($equals->sql)->toBe('(X IS NOT NULL AND X = ? AND CHAR_LENGTH(X) = CHAR_LENGTH(?))')
-        ->and($equals->bindings)->toBe(['v', 'v'])
+    // F-DB4-1: byte equality, one binding (SqlDialectJsonTest).
+    expect($equals->sql)->toBe('(X IS NOT NULL AND CAST(X AS BINARY) = CAST(? AS BINARY))')
+        ->and($equals->bindings)->toBe(['v'])
         ->and((new MySqlFamilyRegexSql)->matches('E'))->toBe('CONVERT(E USING utf8mb4) COLLATE utf8mb4_bin REGEXP ?'); // C1, form T
 });
 
 test('RecordQueryBuilder asks the dialect of the records connection', function (string $driver, string $string, string $missing) {
     expect(recordQuerySql($driver, 'jsonStringExpression', 'a'))->toBe($string)
         ->and(recordQuerySql($driver, 'jsonKeyMissingCheck', 'a'))->toBe($missing)
-        ->and(recordQuerySql($driver, 'typedEqualityPredicate', 'a', 'v')[1])->toBe($driver === 'pgsql' ? ['v'] : ['v', 'v']);
+        ->and(recordQuerySql($driver, 'typedEqualityPredicate', 'a', 'v')[1])->toBe(['v']);
 })->with([
     'PostgreSQL' => ['pgsql', "(CASE WHEN jsonb_typeof(data->'a') = 'string' THEN data->>'a' END)", "(data->'a' IS NULL)"],
-    'MySQL' => ['mysql', "(CASE WHEN JSON_TYPE(json_extract(data, '\$.\"a\"')) = 'STRING' THEN JSON_UNQUOTE(json_extract(data, '\$.\"a\"')) END)", "(json_extract(data, '\$.\"a\"') IS NULL)"],
-    'MariaDB' => ['mariadb', "(CASE WHEN JSON_TYPE(json_extract(data, '\$.\"a\"')) = 'STRING' THEN JSON_UNQUOTE(json_extract(data, '\$.\"a\"')) END)", "(json_extract(data, '\$.\"a\"') IS NULL)"],
+    'MySQL' => ['mysql', "(CASE WHEN CAST(JSON_TYPE(json_extract(data, '\$.\"a\"')) AS BINARY) = 'STRING' THEN JSON_UNQUOTE(json_extract(data, '\$.\"a\"')) END)", "(json_extract(data, '\$.\"a\"') IS NULL)"],
+    'MariaDB' => ['mariadb', "(CASE WHEN CAST(JSON_TYPE(json_extract(data, '\$.\"a\"')) AS BINARY) = 'STRING' THEN JSON_UNQUOTE(json_extract(data, '\$.\"a\"')) END)", "(json_extract(data, '\$.\"a\"') IS NULL)"],
 ]);
 
 test('PostgreSQL error codes keep their meaning', function (string $sqlState, ?QueryErrorKind $kind) {
@@ -227,9 +229,9 @@ describe('DB-4 query engine', function () {
         $a = "json_extract(data, '\$.\"a\"')";
 
         expect($json->stringComparisonValue('a'))
-            ->toBe("CAST((CASE WHEN JSON_TYPE({$a}) = 'STRING' THEN JSON_UNQUOTE({$a}) END) AS BINARY)")
+            ->toBe("CAST((CASE WHEN CAST(JSON_TYPE({$a}) AS BINARY) = 'STRING' THEN JSON_UNQUOTE({$a}) END) AS BINARY)")
             ->and($json->textSortKey('a'))
-            ->toBe("LEFT(CAST((CASE JSON_TYPE({$a}) WHEN 'STRING' THEN JSON_UNQUOTE({$a}) WHEN 'BOOLEAN' THEN JSON_UNQUOTE({$a}) END) AS BINARY), 1024)")
+            ->toBe("LEFT(CAST((CASE CAST(JSON_TYPE({$a}) AS BINARY) WHEN 'STRING' THEN JSON_UNQUOTE({$a}) WHEN 'BOOLEAN' THEN JSON_UNQUOTE({$a}) END) AS BINARY), 1024)")
             ->and($json->textSortOperand())->toBe('LEFT(CAST(? AS BINARY), 1024)')
             ->and($json->numericOperand())->toBe('CAST(? AS DECIMAL(65,30))')
             ->and(MySqlFamilyJsonSql::SORT_KEY_BYTES)->toBe(1024);
@@ -294,8 +296,10 @@ describe('DB-4 query engine', function () {
         $manager = app(\App\Support\Database\SchemaIndexManager::class);
         $expression = new ReflectionMethod($manager, 'indexExpression');
 
-        expect($manager->indexName(5, 'title', 'string'))->toBe('idx_records_c5_title_c')
-            ->and($manager->indexName(5, 'author.name', 'relation'))->toBe('idx_records_c5_author_name_c')
+        // R2-F1b: the text tag sits after the collection id (SchemaIndexManagerTest).
+        expect($manager->indexName(5, 'title', 'string'))->toBe('idx_records_c5t_title')
+            ->and($manager->indexName(5, 'author.name', 'relation'))
+            ->toBe('idx_records_c5th_author_name_'.substr(hash('sha256', 'author.name'), 0, 10))
             ->and($manager->indexName(5, 'price', 'number'))->toBe('idx_records_c5_price')
             ->and($manager->indexName(5, 'qty', 'integer'))->toBe('idx_records_c5_qty')
             ->and($manager->indexName(5, 'done', 'boolean'))->toBe('idx_records_c5_done')

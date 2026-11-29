@@ -107,8 +107,8 @@ it('stays case-sensitive', function (): void {
         'lower' => ['s' => 'john'],
     ]);
 
-    // Already correct before this change; asserted so the length guard cannot be mistaken
-    // for a licence to relax it, and so a future COLLATE edit cannot quietly drop it.
+    // Asserted so no collation change can quietly relax it: since F-DB4-1 the MySQL family
+    // compares bytes, so a `_ci` connection collation on MariaDB cannot either.
     expect(c5Match(['s' => 'John']))->toBe([$ids['upper']])
         ->and(c5Match(['s' => 'john']))->toBe([$ids['lower']]);
 });
@@ -121,10 +121,9 @@ it('preserves multibyte and accented string comparisons', function (): void {
         'emoji' => ['s' => 'John 👋'],
     ]);
 
-    // The length guard counts CHARACTERS, not bytes, so a multibyte value must still match
-    // itself -- comparing a byte length against a character length would break every one of
-    // these. This is also why CAST(... AS BINARY) was rejected: it would have made these
-    // comparisons accent-sensitive, which C5 never asked for.
+    // A multibyte value must still match itself and nothing else. Since F-DB4-1 the MySQL
+    // family compares bytes, as PostgreSQL already did: accents are significant ('café' is
+    // not 'cafe') on every engine, which is what these expectations always said.
     expect(c5Match(['s' => 'café']))->toBe([$ids['cafe']])
         ->and(c5Match(['s' => 'cafe']))->toBe([$ids['cafeAscii']])
         ->and(c5Match(['s' => 'مُخلص']))->toBe([$ids['arabic']])
@@ -216,9 +215,9 @@ it('binds both operands rather than inlining them', function (): void {
 
     expect($selects)->not->toBeEmpty();
 
-    // The length guard introduces a SECOND binding of the caller's value. Neither may be
-    // inlined, and the count matters: a guard built by string concatenation would pass an
-    // equality assertion while putting caller text straight into the SQL.
+    // The caller's value is bound, never inlined: an expression built by string
+    // concatenation would pass an equality assertion while putting caller text straight
+    // into the SQL.
     foreach ($selects as $query) {
         expect($query->sql)->not->toContain("'John'");
     }
@@ -226,4 +225,22 @@ it('binds both operands rather than inlining them', function (): void {
     $bindings = array_merge(...array_map(static fn ($q): array => $q->bindings, $selects));
     expect(array_count_values(array_map('strval', $bindings))['John'] ?? 0)
         ->toBeGreaterThanOrEqual(1);
+});
+
+it('compares bytes whatever the connection collation would say (F-DB4-1)', function (): void {
+    $ids = c5Seed([
+        'upper' => ['s' => 'ÉCOLE'],
+        'lower' => ['s' => 'école'],
+        'unaccented' => ['s' => 'ecole'],
+        'padded' => ['s' => 'école  '],
+    ]);
+
+    // Each value equals itself only. A `_ci`/`_ai` or PAD SPACE collation would equate some
+    // of these; byte comparison, which PostgreSQL has always used, equates none.
+    expect(c5Match(['s' => 'école']))->toBe([$ids['lower']])
+        ->and(c5Match(['s' => 'ÉCOLE']))->toBe([$ids['upper']])
+        ->and(c5Match(['s' => 'ecole']))->toBe([$ids['unaccented']])
+        ->and(c5Match(['s' => 'école  ']))->toBe([$ids['padded']])
+        ->and(c5Match(['s' => ['$in' => ['ECOLE', 'Ecole', 'école ']]]))->toBe([])
+        ->and(c5Match(['s' => ['$ne' => 'école']]))->toBe([$ids['upper'], $ids['unaccented'], $ids['padded']]);
 });
