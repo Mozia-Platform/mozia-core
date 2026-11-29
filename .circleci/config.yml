@@ -11,6 +11,9 @@
 # - `extended` never runs on a push: it needs run_extended=true on a manually triggered
 #   pipeline AND a manual approval. Nothing here deploys anything.
 # - No orbs, no scheduled pipelines, no Docker layer caching, no parallelism.
+# - Stage 2 (Core 1.2.0) development workflows -- db-probes-* and db-dev-* -- run only when
+#   a pipeline is triggered through the API with db_probes=true or db_dev_engine set. Their
+#   parameters default to off, so a push of any branch creates none of their jobs.
 #
 # Nothing secret lives here. The database and object-store credentials are throwaway
 # values for service containers that exist only for the length of one job.
@@ -22,6 +25,29 @@ parameters:
     type: boolean
     default: false
     description: Run the extended REL-08B gates (requires a manually triggered pipeline and an approval).
+  # Stage 2 development runs (DB-16a). API-triggered only; each creates exactly one job.
+  db_probes:
+    type: boolean
+    default: false
+    description: Stage 2 engine probes (DB-15, phpunit.dbprobe.xml). One job; engines from db_probe_engines.
+  db_probe_engines:
+    type: enum
+    enum: [all, pgsql, mysql84, mariadb1011, mariadb114]
+    default: all
+    description: Servers in the db_probes job. "all" runs the four in one job on distinct ports.
+  db_probe_groups:
+    type: string
+    default: ''
+    description: Comma-separated probe groups to run, e.g. PRB-14,PRB-15. Empty runs every probe.
+  db_dev_engine:
+    type: enum
+    enum: [none, mysql84, mariadb1011, mariadb114, all]
+    default: none
+    description: Stage 2 focused development run (phpunit.dbfocus.xml) on one engine, or all four in sequence in one job.
+  db_dev_suites:
+    type: string
+    default: DbQuery,DbSecurity,DbIntegrity,DbOps
+    description: Comma-separated phpunit.dbfocus.xml test suites for the db_dev_engine run.
 
 # Pinned exactly. Verified on Docker Hub (active, amd64) on 2026-11-09.
 executors:
@@ -56,6 +82,73 @@ executors:
     docker:
       - image: cimg/php:8.4.27
     resource_class: medium
+  # Stage 2 MySQL-family servers, at vendor defaults (no server flags), so a run proves
+  # Core's own connection options are enough on an operator's default server. Pinned like
+  # cimg/postgres:16.15; check each tag on Docker Hub (active, amd64) before the first run.
+  php84-my84:
+    docker:
+      - image: cimg/php:8.4.27
+      - &mysql84-service
+        image: mysql:8.4.13
+        environment:
+          MYSQL_DATABASE: testing
+          MYSQL_USER: mozia_ci
+          MYSQL_PASSWORD: ci-disposable
+          MYSQL_ROOT_PASSWORD: ci-root-disposable
+    resource_class: medium
+    environment: &mysql-family-env
+      APP_ENV: testing
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: '3306'
+      DB_DATABASE: testing
+      DB_USERNAME: mozia_ci
+      DB_PASSWORD: ci-disposable
+  php84-ma1011:
+    docker:
+      - image: cimg/php:8.4.27
+      - &mariadb1011-service
+        image: mariadb:10.11.19
+        environment: &mariadb-service-env
+          MARIADB_DATABASE: testing
+          MARIADB_USER: mozia_ci
+          MARIADB_PASSWORD: ci-disposable
+          MARIADB_ROOT_PASSWORD: ci-root-disposable
+    resource_class: medium
+    environment: &mariadb-env
+      <<: *mysql-family-env
+      DB_CONNECTION: mariadb
+  php84-ma114:
+    docker:
+      - image: cimg/php:8.4.27
+      - &mariadb114-service
+        image: mariadb:11.4.13
+        environment: *mariadb-service-env
+    resource_class: medium
+    environment: *mariadb-env
+  # All four servers in one job, so they share one network namespace: distinct ports.
+  # medium (2 vCPU, 4 GB) is enough; each InnoDB buffer pool defaults to 128 MB. Jobs on
+  # this executor choose the engine per step (DB_CONNECTION/DB_PORT, or PROBE_*_PORT).
+  php84-alldb:
+    docker:
+      - image: cimg/php:8.4.27
+      - image: cimg/postgres:16.15
+        environment:
+          POSTGRES_USER: mozia_ci
+          POSTGRES_PASSWORD: ci-disposable
+          POSTGRES_DB: testing
+      - *mysql84-service
+      - <<: *mariadb1011-service
+        command: [--port=3307]
+      - <<: *mariadb114-service
+        command: [--port=3308]
+    resource_class: medium
+    environment:
+      APP_ENV: testing
+      DB_HOST: 127.0.0.1
+      DB_DATABASE: testing
+      DB_USERNAME: mozia_ci
+      DB_PASSWORD: ci-disposable
 
 commands:
   install-node:
@@ -177,6 +270,64 @@ commands:
           when: always
           no_output_timeout: 20m
           command: bash scripts/qualification/<< parameters.script >>
+
+  # Stage 2 commands. A target is <engine>:<port>, engine one of pgsql, mysql, mariadb1011,
+  # mariadb114; the driver is pgsql, mysql or mariadb accordingly.
+  wait-for-databases:
+    parameters:
+      targets:
+        type: string
+    steps:
+      - run:
+          name: Wait for << parameters.targets >>
+          command: |
+            # MySQL 8.4 initialises its data directory and restarts before it takes TCP connections.
+            for pair in << parameters.targets >>; do
+              engine=${pair%%:*}; port=${pair##*:}; ready=
+              for i in $(seq 1 150); do
+                if E="$engine" P="$port" php -r '$pg = getenv("E") === "pgsql"; new PDO(($pg ? "pgsql" : "mysql").":host=".getenv("DB_HOST").";port=".getenv("P").";dbname=".getenv("DB_DATABASE"), getenv("DB_USERNAME"), getenv("DB_PASSWORD"));' 2>/dev/null; then
+                  echo "${engine} on ${port} accepts connections (${i}s)"; ready=1; break
+                fi
+                sleep 1
+              done
+              [ -n "$ready" ] || { echo "${engine} on ${port} did not accept connections within 150s"; exit 1; }
+            done
+
+  record-db-environment:
+    description: Write what this job ran on, and each server's defaults, to test-results/environment.txt.
+    parameters:
+      targets:
+        type: string
+    steps:
+      - run:
+          name: Record the environment
+          command: |
+            set -euo pipefail
+            mkdir -p test-results
+            {
+              echo "repository: ${CIRCLE_PROJECT_USERNAME}/${CIRCLE_PROJECT_REPONAME}"
+              echo "commit:     ${CIRCLE_SHA1}"
+              echo "branch:     ${CIRCLE_BRANCH:-}"
+              echo "pipeline:   << pipeline.id >> (number << pipeline.number >>)"
+              echo "workflow:   ${CIRCLE_WORKFLOW_ID}"
+              echo "job:        ${CIRCLE_JOB} #${CIRCLE_BUILD_NUM}"
+              echo "executor:   docker, $(uname -srm)"
+              echo "php:        $(php -r 'echo PHP_VERSION;')"
+              echo "pdo:        $(php -m | grep -E '^pdo_(mysql|pgsql)$' | tr '\n' ' ')"
+              echo "composer:   $(composer --version 2>/dev/null | head -1)"
+              for pair in << parameters.targets >>; do
+                E="${pair%%:*}" P="${pair##*:}" php -r '
+                  $e = getenv("E"); $pg = $e === "pgsql";
+                  $p = new PDO(($pg ? "pgsql" : "mysql").":host=".getenv("DB_HOST").";port=".getenv("P").";dbname=".getenv("DB_DATABASE"), getenv("DB_USERNAME"), getenv("DB_PASSWORD"));
+                  $q = fn ($s) => $p->query($s)->fetchColumn();
+                  printf("%-11s %s on %s\n", $e.":", $q($pg ? "show server_version" : "select version()"), getenv("P"));
+                  printf("  collation: %s\n", $q($pg ? "select concat_ws(chr(32), datlocprovider, datcollate, datctype) from pg_database where datname = current_database()" : "select concat_ws(chr(32), @@collation_server, @@character_set_server)"));
+                  if (! $pg) {
+                      printf("  defaults:  %s\n", $q("select concat_ws(chr(32), @@global.time_zone, @@global.sql_mode)"));
+                  }
+                '
+              done
+            } | tee test-results/environment.txt
 
 jobs:
   # G1 (Node half and audits), G2, G3. Builds the Dashboard once for both backend jobs.
@@ -578,11 +729,154 @@ jobs:
           path: test-results
           destination: extended-integration-php<< parameters.php >>
 
+  # ---- Stage 2 development jobs (API-triggered only, see the db-* workflows) ----------
+
+  # DB-15: the engine probes, against one server or all four at once. Probes pin engine
+  # behaviour with raw SQL on probe_<engine> connections; they run no migrations.
+  db-probes:
+    parameters:
+      runtime:
+        type: executor
+      targets:
+        type: string
+    executor: << parameters.runtime >>
+    environment:
+      PROBE_HOST: 127.0.0.1
+      PROBE_DATABASE: testing
+      PROBE_USERNAME: mozia_ci
+      PROBE_PASSWORD: ci-disposable
+      PROBE_ROOT_PASSWORD: ci-root-disposable
+    steps:
+      - checkout
+      - run:
+          name: The probe suite is in this commit
+          command: |
+            test -f phpunit.dbprobe.xml || { echo "phpunit.dbprobe.xml is missing: this commit predates DB-15."; exit 1; }
+      - no-private-dependency
+      - composer-install:
+          php: '8.4'
+      - run:
+          name: Prepare the application
+          command: |
+            set -euo pipefail
+            cp .env.example .env
+            php artisan key:generate --no-interaction
+            php artisan config:clear
+      - wait-for-databases:
+          targets: << parameters.targets >>
+      - record-db-environment:
+          targets: << parameters.targets >>
+      - run:
+          name: Engine probes on << parameters.targets >>
+          no_output_timeout: 15m
+          command: |
+            set -uo pipefail
+            PROBE_GROUPS='<< pipeline.parameters.db_probe_groups >>'
+            [[ "$PROBE_GROUPS" =~ ^[A-Za-z0-9,_-]*$ ]] || { echo "db_probe_groups may hold only group names and commas"; exit 1; }
+            for pair in << parameters.targets >>; do
+              export "PROBE_$(echo "${pair%%:*}" | tr '[:lower:]' '[:upper:]')_PORT=${pair##*:}"
+            done
+            export PROBE_REPORT_DIR="$PWD/test-results/probes"
+            mkdir -p "$PROBE_REPORT_DIR"
+            php -d memory_limit=-1 vendor/bin/pest -c phpunit.dbprobe.xml --colors=never ${PROBE_GROUPS:+--group="$PROBE_GROUPS"} \
+              --log-junit test-results/probes/junit.xml 2>&1 | tee test-results/probes/output.txt
+            status=${PIPESTATUS[0]}
+            php -r '
+              $x = simplexml_load_file("test-results/probes/junit.xml");
+              $t = $x->testsuite;
+              printf("tests=%d failures=%d errors=%d skipped=%d time=%.1fs\n",
+                $t["tests"], $t["failures"], $t["errors"], $t["skipped"], (float) $t["time"]);
+            ' | tee test-results/probes/summary.txt || true
+            exit $status
+      - store_test_results:
+          path: test-results/probes
+      - store_artifacts:
+          path: test-results
+          destination: db-probes
+
+  # Focused development run: the phpunit.dbfocus.xml suites named by db_dev_suites, on each
+  # target in turn (one Pest process, so one fresh migration, per engine). No Dashboard
+  # build: a stub manifest stands in, and a suite file that renders an Inertia page fails.
+  db-focused:
+    parameters:
+      runtime:
+        type: executor
+      targets:
+        type: string
+    executor: << parameters.runtime >>
+    steps:
+      - checkout
+      - run:
+          name: The focused suites are in this commit
+          command: |
+            test -f phpunit.dbfocus.xml || { echo "phpunit.dbfocus.xml is missing: this commit predates DB-16a."; exit 1; }
+      - no-private-dependency
+      - composer-install:
+          php: '8.4'
+      - run:
+          name: Prepare the application (no Dashboard build; stub manifest)
+          command: |
+            set -euo pipefail
+            cp .env.example .env
+            php artisan key:generate --no-interaction
+            php artisan config:clear
+            mkdir -p public/build && echo '{}' > public/build/manifest.json
+      - wait-for-databases:
+          targets: << parameters.targets >>
+      - record-db-environment:
+          targets: << parameters.targets >>
+      - run:
+          name: Focused suites << pipeline.parameters.db_dev_suites >> on << parameters.targets >>
+          no_output_timeout: 20m
+          command: |
+            set -uo pipefail
+            SUITES='<< pipeline.parameters.db_dev_suites >>'
+            [[ "$SUITES" =~ ^[A-Za-z0-9,]+$ ]] || { echo "db_dev_suites may hold only suite names and commas"; exit 1; }
+            status=0
+            for pair in << parameters.targets >>; do
+              engine=${pair%%:*}; port=${pair##*:}; out="test-results/focused/${engine}"
+              case "$engine" in pgsql) driver=pgsql ;; mysql) driver=mysql ;; mariadb*) driver=mariadb ;; *) echo "unknown engine ${engine}"; exit 1 ;; esac
+              mkdir -p "$out"
+              echo "=== ${SUITES} on ${engine} (${driver}, port ${port})"
+              DB_CONNECTION="$driver" DB_PORT="$port" php -d memory_limit=-1 vendor/bin/pest -c phpunit.dbfocus.xml \
+                --testsuite="$SUITES" --colors=never --log-junit "$out/junit.xml" 2>&1 | tee "$out/output.txt"
+              [ "${PIPESTATUS[0]}" -eq 0 ] || status=1
+              php -r '
+                $x = simplexml_load_file($argv[1]);
+                $t = $x->testsuite;
+                printf("%s: tests=%d failures=%d errors=%d skipped=%d time=%.1fs\n", $argv[2],
+                  $t["tests"], $t["failures"], $t["errors"], $t["skipped"], (float) $t["time"]);
+              ' "$out/junit.xml" "$engine" | tee -a test-results/focused/summary.txt || status=1
+              # Skip policy (strategy 3.3). Enforced once DB-17 adds the guard; reported until then.
+              if [ -f scripts/ci/assert-skips.php ]; then
+                php scripts/ci/assert-skips.php "$out/junit.xml" "$engine" || status=1
+              else
+                echo "skip policy not enforced in this commit (scripts/ci/assert-skips.php arrives with DB-17)"
+              fi
+            done
+            exit $status
+      - run:
+          name: Keep the end of the application log (on failure)
+          when: on_fail
+          command: |
+            mkdir -p test-results
+            tail -n 300 storage/logs/laravel.log 2>/dev/null \
+              | sed -E 's/(APP_KEY|DB_PASSWORD|_SECRET|_TOKEN|PASSWORD)([=:"'"'"' ]+)[^[:space:]"'"'"',}]+/\1\2***/g; s/(mz_[a-z]+_)[A-Za-z0-9]{6,}/\1***/g' \
+              > test-results/laravel-log-tail.txt || true
+      - store_test_results:
+          path: test-results/focused
+      - store_artifacts:
+          path: test-results
+          destination: db-focused
+
 workflows:
   # Automatic, on release-candidate branches only: G1-G5 and G9 on both PHP versions.
   qualify:
     when:
-      not: << pipeline.parameters.run_extended >>
+      and:
+        - not: << pipeline.parameters.run_extended >>
+        - not: << pipeline.parameters.db_probes >>
+        - equal: [none, << pipeline.parameters.db_dev_engine >>]
     jobs:
       - quality-and-frontend:
           filters: &rc-only
@@ -656,3 +950,109 @@ workflows:
           matrix: *both-php
           requires:
             - approve-extended-gates
+
+  # ---- Stage 2 development (DB-16a). API-triggered only: each needs a pipeline parameter
+  # that defaults to off, so no push can start one. One pipeline, one job.
+
+  # db_probes=true; db_probe_engines picks the servers; db_probe_groups narrows the probes.
+  db-probes-all:
+    when:
+      and:
+        - << pipeline.parameters.db_probes >>
+        - not: << pipeline.parameters.run_extended >>
+        - equal: [all, << pipeline.parameters.db_probe_engines >>]
+    jobs:
+      - db-probes:
+          name: db-probes-all
+          runtime: php84-alldb
+          targets: 'pgsql:5432 mysql:3306 mariadb1011:3307 mariadb114:3308'
+  db-probes-pgsql:
+    when:
+      and:
+        - << pipeline.parameters.db_probes >>
+        - not: << pipeline.parameters.run_extended >>
+        - equal: [pgsql, << pipeline.parameters.db_probe_engines >>]
+    jobs:
+      - db-probes:
+          name: db-probes-pgsql
+          runtime: php84-pg16
+          targets: 'pgsql:5432'
+  db-probes-mysql84:
+    when:
+      and:
+        - << pipeline.parameters.db_probes >>
+        - not: << pipeline.parameters.run_extended >>
+        - equal: [mysql84, << pipeline.parameters.db_probe_engines >>]
+    jobs:
+      - db-probes:
+          name: db-probes-mysql84
+          runtime: php84-my84
+          targets: 'mysql:3306'
+  db-probes-mariadb1011:
+    when:
+      and:
+        - << pipeline.parameters.db_probes >>
+        - not: << pipeline.parameters.run_extended >>
+        - equal: [mariadb1011, << pipeline.parameters.db_probe_engines >>]
+    jobs:
+      - db-probes:
+          name: db-probes-mariadb1011
+          runtime: php84-ma1011
+          targets: 'mariadb1011:3306'
+  db-probes-mariadb114:
+    when:
+      and:
+        - << pipeline.parameters.db_probes >>
+        - not: << pipeline.parameters.run_extended >>
+        - equal: [mariadb114, << pipeline.parameters.db_probe_engines >>]
+    jobs:
+      - db-probes:
+          name: db-probes-mariadb114
+          runtime: php84-ma114
+          targets: 'mariadb114:3306'
+
+  # db_dev_engine=<engine>; db_dev_suites picks the phpunit.dbfocus.xml suites.
+  db-dev-mysql84:
+    when:
+      and:
+        - equal: [mysql84, << pipeline.parameters.db_dev_engine >>]
+        - not: << pipeline.parameters.db_probes >>
+        - not: << pipeline.parameters.run_extended >>
+    jobs:
+      - db-focused:
+          name: db-focused-mysql84
+          runtime: php84-my84
+          targets: 'mysql:3306'
+  db-dev-mariadb1011:
+    when:
+      and:
+        - equal: [mariadb1011, << pipeline.parameters.db_dev_engine >>]
+        - not: << pipeline.parameters.db_probes >>
+        - not: << pipeline.parameters.run_extended >>
+    jobs:
+      - db-focused:
+          name: db-focused-mariadb1011
+          runtime: php84-ma1011
+          targets: 'mariadb1011:3306'
+  db-dev-mariadb114:
+    when:
+      and:
+        - equal: [mariadb114, << pipeline.parameters.db_dev_engine >>]
+        - not: << pipeline.parameters.db_probes >>
+        - not: << pipeline.parameters.run_extended >>
+    jobs:
+      - db-focused:
+          name: db-focused-mariadb114
+          runtime: php84-ma114
+          targets: 'mariadb114:3306'
+  db-dev-all:
+    when:
+      and:
+        - equal: [all, << pipeline.parameters.db_dev_engine >>]
+        - not: << pipeline.parameters.db_probes >>
+        - not: << pipeline.parameters.run_extended >>
+    jobs:
+      - db-focused:
+          name: db-focused-all
+          runtime: php84-alldb
+          targets: 'pgsql:5432 mysql:3306 mariadb1011:3307 mariadb114:3308'
