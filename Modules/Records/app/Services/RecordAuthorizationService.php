@@ -2,7 +2,10 @@
 
 namespace Modules\Records\app\Services;
 
+use App\Models\User;
 use App\Support\PrincipalDTO;
+use App\Support\Security\AppKeyCapabilityRegistry;
+use Illuminate\Support\Facades\Gate;
 use Modules\Apps\app\Models\App;
 use Modules\Collections\app\Models\Collection;
 use Modules\Records\app\Models\Record;
@@ -121,6 +124,57 @@ class RecordAuthorizationService
         $acl = $record->acl;
 
         return empty($acl) || ! isset($acl['read']);
+    }
+
+    /**
+     * Whether a principal that has just written this record may read it back, answered
+     * exactly as `GET .../records/{record}` would answer it (A3).
+     *
+     * A write is authorized on its own terms: a writer key by route capability alone, an
+     * app user by the collection's `create`/`update` gate and `acl.write`, a dashboard
+     * member by `RecordPolicy::create`/`update`. None of those is a read grant, yet the
+     * write response used to be the full record, so `PATCH {}` read any record the caller
+     * may write. The record handed in is the one the write produced, so the answer
+     * reflects its resulting ACL.
+     *
+     * Each branch repeats the show route's own checks for that principal:
+     *
+     *   app user     canRead(): collection `read` gate, tenancy, Record::canPrincipalRead
+     *   key          `records.read` capability (type and scopes, as Gate::before asks on
+     *                GET), then canKeyRead(): public-key collection gate, tenancy, and no
+     *                `read` grant on the record unless master
+     *   dashboard    RecordPolicy::view: membership, `records.read`, Record::canUserRead
+     *
+     * Gate::before is not asked for keys: during a write it answers by the WRITE route's
+     * capability, which is the very conflation this method exists to undo.
+     */
+    public function mayReadWrittenRecord(PrincipalDTO $principal, App $app, Collection $collection, Record $record): bool
+    {
+        if ($principal->isAppUser()) {
+            return $this->canRead($principal, $app, $collection, $record);
+        }
+
+        if ($principal->isKey()) {
+            $appKey = $principal->appKey;
+
+            if ($appKey === null || (int) $appKey->app_id !== $app->id) {
+                return false;
+            }
+
+            if (! app(AppKeyCapabilityRegistry::class)->allowsCapability($appKey, 'records.read')) {
+                return false;
+            }
+
+            return $this->canKeyRead($principal, $app, $collection, $record);
+        }
+
+        if ($principal->isDashboardUser() && $principal->appId === $app->id) {
+            $user = User::find($principal->dashboardUserId);
+
+            return $user !== null && Gate::forUser($user)->allows('view', $record);
+        }
+
+        return false;
     }
 
     /**
