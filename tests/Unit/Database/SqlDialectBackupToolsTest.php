@@ -154,7 +154,7 @@ test('the MySQL-family dump and restore commands', function (): void {
         ->and($mariadb->dumpCommand('/usr/bin/mariadb-dump', '/tmp/opts', '/b/database.dump'))
         ->toBe(['/usr/bin/mariadb-dump', '--defaults-extra-file=/tmp/opts', ...$common, '--result-file=/b/database.dump', 'mozia_prod'])
         ->and($mariadb->restoreCommand('/usr/bin/mariadb', '/tmp/opts'))
-        ->toBe(['/usr/bin/mariadb', '--defaults-extra-file=/tmp/opts', '--default-character-set=utf8mb4', 'mozia_prod'])
+        ->toBe(['/usr/bin/mariadb', '--defaults-extra-file=/tmp/opts', '--default-character-set=utf8mb4', "--init-command=SET SESSION sql_mode='ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'", 'mozia_prod'])
         ->and($mysql->supportsOnline())->toBeFalse()
         ->and($mysql->restoresAtomically())->toBeFalse();
 });
@@ -549,4 +549,76 @@ test('a line that leaves a string, identifier or comment open, or uses another q
     'a comment close with no opening' => ["/*!40101 SET NAMES utf8mb4 */ */;\n", 'SET NAMES utf8mb4 */ */;'],
     'a backslash outside a string' => ["INSERT INTO `apps` VALUES (\\N);\n", 'VALUES (\\N);'],
     'an identifier left open' => ["LOCK TABLES `apps WRITE;\n", 'LOCK TABLES `apps WRITE;'],
+]);
+
+// --- QA2-DB12-12, -13: exact SETs; nothing hidden in comment bodies -----------------------
+
+test('every SET line mysqldump 8.4 and mariadb-dump 10.11 / 11.4 write is accepted', function (): void {
+    $sets = implode("\n", [
+        '/*!40101 SET @OLD_CHARACTER_SET_CLIENT=@@CHARACTER_SET_CLIENT */;',
+        '/*!40101 SET @OLD_CHARACTER_SET_RESULTS=@@CHARACTER_SET_RESULTS */;',
+        '/*!40101 SET @OLD_COLLATION_CONNECTION=@@COLLATION_CONNECTION */;',
+        '/*!50503 SET NAMES utf8mb4 */;',
+        '/*!40101 SET NAMES utf8 */;',
+        '/*!40103 SET @OLD_TIME_ZONE=@@TIME_ZONE */;',
+        "/*!40103 SET TIME_ZONE='+00:00' */;",
+        '/*!40014 SET @OLD_UNIQUE_CHECKS=@@UNIQUE_CHECKS, UNIQUE_CHECKS=0 */;',
+        '/*!40014 SET @OLD_FOREIGN_KEY_CHECKS=@@FOREIGN_KEY_CHECKS, FOREIGN_KEY_CHECKS=0 */;',
+        "/*!40101 SET @OLD_SQL_MODE=@@SQL_MODE, SQL_MODE='NO_AUTO_VALUE_ON_ZERO' */;",
+        '/*M!100616 SET @OLD_NOTE_VERBOSITY=@@NOTE_VERBOSITY, NOTE_VERBOSITY=0 */;',
+        '/*!40111 SET @OLD_SQL_NOTES=@@SQL_NOTES, SQL_NOTES=0 */;',
+        '/*!40101 SET @saved_cs_client     = @@character_set_client */;',
+        '/*!50503 SET character_set_client = utf8mb4 */;',
+        '/*!40101 SET character_set_client = @saved_cs_client */;',
+        '/*!40103 SET TIME_ZONE=@OLD_TIME_ZONE */;',
+        '/*!40101 SET SQL_MODE=@OLD_SQL_MODE */;',
+        '/*!40014 SET FOREIGN_KEY_CHECKS=@OLD_FOREIGN_KEY_CHECKS */;',
+        '/*!40014 SET UNIQUE_CHECKS=@OLD_UNIQUE_CHECKS */;',
+        '/*!40101 SET CHARACTER_SET_CLIENT=@OLD_CHARACTER_SET_CLIENT */;',
+        '/*!40101 SET CHARACTER_SET_RESULTS=@OLD_CHARACTER_SET_RESULTS */;',
+        '/*!40101 SET COLLATION_CONNECTION=@OLD_COLLATION_CONNECTION */;',
+        '/*M!100616 SET NOTE_VERBOSITY=@OLD_NOTE_VERBOSITY */;',
+        '/*!40111 SET SQL_NOTES=@OLD_SQL_NOTES */;',
+    ])."\n";
+
+    expect(MySqlDumpInspection::of(btLines(btDir(), $sets."INSERT INTO `apps` VALUES (-1,'a'),(2,'b');\n"))->unexpected)->toBeNull();
+});
+
+test('a SET that changes how strings lex smuggles nothing past the inspection', function (): void {
+    // Under NO_BACKSLASH_ESCAPES the string ends at \', and USE and DROP TABLE run; the
+    // inspection, which honours \', would read one harmless string. The SET is refused.
+    $inspection = MySqlDumpInspection::of(btLines(btDir(), "/*!40101 SET SQL_MODE='NO_BACKSLASH_ESCAPES' */;\nINSERT INTO `apps` VALUES (1,'x\\');USE `production`;DROP TABLE `records`;-- ');\n"));
+
+    expect($inspection->unexpected)->toContain("SET SQL_MODE='NO_BACKSLASH_ESCAPES'");
+});
+
+test('any other SET refuses the dump', function (string $set): void {
+    $inspection = MySqlDumpInspection::of(btLines(btDir(), $set."\n"));
+
+    expect($inspection->unexpected)->toBe($set);
+})->with([
+    'SQL_MODE NO_BACKSLASH_ESCAPES' => ["/*!40101 SET SQL_MODE='NO_BACKSLASH_ESCAPES' */;"],
+    'SQL_MODE saved, then another mode' => ["/*!40101 SET @OLD_SQL_MODE=@@SQL_MODE, SQL_MODE='ANSI_QUOTES' */;"],
+    'NAMES sjis' => ['/*!40101 SET NAMES sjis */;'],
+    'NAMES gbk' => ['/*!40101 SET NAMES gbk */;'],
+    'NAMES big5' => ['/*!50503 SET NAMES big5 */;'],
+    'character_set_client sjis' => ['/*!50503 SET character_set_client = sjis */;'],
+    'another time zone' => ["/*!40103 SET TIME_ZONE='+01:00' */;"],
+    'a user variable' => ['/*!40101 SET @x=1 */;'],
+    'SQL_MODE from a user variable' => ['/*!40101 SET SQL_MODE=@x */;'],
+    'checks left on' => ['/*!40014 SET @OLD_FOREIGN_KEY_CHECKS=@@FOREIGN_KEY_CHECKS, FOREIGN_KEY_CHECKS=1 */;'],
+]);
+
+test('an executable comment body or a line with a quote, #, backslash, -- or nested comment refuses the dump', function (string $line): void {
+    $inspection = MySqlDumpInspection::of(btLines(btDir(), $line."\n"));
+
+    expect($inspection->unexpected)->toBe($line);
+})->with([
+    'a double quote in a comment body' => ['/*!40101 SET NAMES "utf8mb4" */;'],
+    'a # in a comment body' => ['/*!40101 SET NAMES utf8mb4 # */;'],
+    'a backslash in a comment body' => ['/*!40101 SET NAMES utf8mb4 \\ */;'],
+    'a -- comment in a comment body' => ['/*!40101 SET NAMES utf8mb4 -- */;'],
+    'a nested comment in a comment body' => ['/*!40101 SET NAMES utf8mb4 /* x */;'],
+    'a -- comment after a statement' => ["INSERT INTO `apps` VALUES (1,'a'); -- ');DROP TABLE `records`;"],
+    'a -- comment at the end of a line' => ['LOCK TABLES `apps` WRITE;--'],
 ]);

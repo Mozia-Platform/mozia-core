@@ -347,11 +347,25 @@ abstract class MySqlFamilyDumpTool implements DatabaseDumpTool
     }
 
     /**
+     * The SQL mode a restore session starts in: Laravel's strict mode, as Core's own
+     * connection uses on MySQL and MariaDB. Never NO_BACKSLASH_ESCAPES, whatever the server
+     * default, so the client reads strings as the dump inspection did (QA2-DB12-12).
+     */
+    public const RESTORE_SQL_MODE = 'ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
+
+    /**
      * @return list<string>
      */
     public function restoreCommand(string $binary, string $optionFile): array
     {
-        return [$binary, '--defaults-extra-file='.$optionFile, '--default-character-set=utf8mb4', $this->database()];
+        return [
+            $binary,
+            '--defaults-extra-file='.$optionFile,
+            // The character set and SQL mode the inspection lexed the dump under.
+            '--default-character-set=utf8mb4',
+            "--init-command=SET SESSION sql_mode='".self::RESTORE_SQL_MODE."'",
+            $this->database(),
+        ];
     }
 
     public function serverVersion(): string

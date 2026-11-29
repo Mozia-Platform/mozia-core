@@ -41,13 +41,48 @@ final class MySqlDumpInspection
 {
     /**
      * One whole line of SQL, in tokens that leave the lexer neutral at its end: plain code
-     * without quotes, backslashes, `#`, `/` or `*`; single-quoted strings (backslash and ''
-     * escapes); backtick identifiers (`` escape); complete executable comments without ";";
-     * and a `/` or `*` that neither opens nor closes a comment.
+     * without quotes, backslashes, `#`, `/`, `*` or a "-- " comment (a `-` is fine unless it
+     * starts "--" followed by whitespace or the end of the line); single-quoted strings
+     * (backslash and '' escapes); backtick identifiers (`` escape); complete executable
+     * comments whose body has no ";", `"`, `#`, backslash, "-- " or nested "/*" outside its
+     * strings; and a `/` or `*` that neither opens nor closes a comment (QA2-DB12-13).
      */
     private const LINE = <<<'RE'
-~\A(?:[^'"`\\#/*]++|'(?:[^'\\]++|\\.|'')*+'|`(?:[^`]++|``)*+`|/\*M?!\d*+(?:[^'*`;]++|\*(?!/)|'(?:[^'\\]++|\\.|'')*+'|`(?:[^`]++|``)*+`)*+\*/|/(?!\*)|\*(?!/))*+\z~s
+~\A(?:[^'"`\\#/*\-]++|-(?!-(?:\s|\z))|'(?:[^'\\]++|\\.|'')*+'|`(?:[^`]++|``)*+`|/\*M?!\d*+(?:[^'*`;"#\\/\-]++|-(?!-(?:\s|\z))|/(?!\*)|\*(?!/)|'(?:[^'\\]++|\\.|'')*+'|`(?:[^`]++|``)*+`)*+\*/|/(?!\*)|\*(?!/))*+\z~s
 RE;
+
+    /**
+     * The SET statements the clients write in executable comments, exactly (QA2-DB12-12):
+     * mysqldump 8.4 and mariadb-dump 10.11 / 11.4 save the session settings, set the ones a
+     * restore needs, and restore the saved values. Nothing else, so a dump cannot switch the
+     * connection to a character set or SQL mode under which strings lex differently (sjis,
+     * NO_BACKSLASH_ESCAPES) and smuggle statements past this lexer.
+     */
+    private const SETS = [
+        '@OLD_CHARACTER_SET_CLIENT\s*=\s*@@CHARACTER_SET_CLIENT',
+        '@OLD_CHARACTER_SET_RESULTS\s*=\s*@@CHARACTER_SET_RESULTS',
+        '@OLD_COLLATION_CONNECTION\s*=\s*@@COLLATION_CONNECTION',
+        'NAMES (?:utf8mb4|utf8mb3|utf8|binary)',
+        '@OLD_TIME_ZONE\s*=\s*@@TIME_ZONE',
+        "TIME_ZONE\\s*=\\s*'\\+00:00'",
+        '@OLD_UNIQUE_CHECKS\s*=\s*@@UNIQUE_CHECKS,\s*UNIQUE_CHECKS\s*=\s*0',
+        '@OLD_FOREIGN_KEY_CHECKS\s*=\s*@@FOREIGN_KEY_CHECKS,\s*FOREIGN_KEY_CHECKS\s*=\s*0',
+        "@OLD_SQL_MODE\\s*=\\s*@@SQL_MODE,\\s*SQL_MODE\\s*=\\s*'NO_AUTO_VALUE_ON_ZERO'",
+        '@OLD_NOTE_VERBOSITY\s*=\s*@@NOTE_VERBOSITY,\s*NOTE_VERBOSITY\s*=\s*0',
+        '@OLD_SQL_NOTES\s*=\s*@@SQL_NOTES,\s*SQL_NOTES\s*=\s*0',
+        '@saved_cs_client\s*=\s*@@character_set_client',
+        'character_set_client\s*=\s*(?:utf8mb4|utf8mb3|utf8|binary)',
+        'character_set_client\s*=\s*@saved_cs_client',
+        'TIME_ZONE\s*=\s*@OLD_TIME_ZONE',
+        'SQL_MODE\s*=\s*@OLD_SQL_MODE',
+        'FOREIGN_KEY_CHECKS\s*=\s*@OLD_FOREIGN_KEY_CHECKS',
+        'UNIQUE_CHECKS\s*=\s*@OLD_UNIQUE_CHECKS',
+        'CHARACTER_SET_CLIENT\s*=\s*@OLD_CHARACTER_SET_CLIENT',
+        'CHARACTER_SET_RESULTS\s*=\s*@OLD_CHARACTER_SET_RESULTS',
+        'COLLATION_CONNECTION\s*=\s*@OLD_COLLATION_CONNECTION',
+        'NOTE_VERBOSITY\s*=\s*@OLD_NOTE_VERBOSITY',
+        'SQL_NOTES\s*=\s*@OLD_SQL_NOTES',
+    ];
 
     /** A backtick identifier or a single-quoted string, in a line LINE accepted. */
     private const QUOTED = <<<'RE'
@@ -209,11 +244,24 @@ RE;
             return $known($m[1]);
         }
 
-        if (preg_match('~^/\*M?!\d{5,6} SET (.*) \*/;$~', $code, $m) === 1) {
-            return ! str_contains($m[1], ';') && ! str_contains($m[1], '*/') && ! str_contains($m[1], '/*');
+        // Judged on the raw line, whose string values ('+00:00') the lexed line has emptied.
+        if (preg_match('~^/\*(?:!\d{5}|M!\d{6}) SET (.*) \*/;$~', $line, $m) === 1) {
+            return self::knownSet($m[1]);
         }
 
         return in_array($code, ['UNLOCK TABLES;', 'set autocommit=0;', 'commit;'], true);
+    }
+
+    /** One of the exact SET bodies the clients write (SETS). */
+    private static function knownSet(string $body): bool
+    {
+        foreach (self::SETS as $set) {
+            if (preg_match('~\A'.$set.'\z~i', trim($body)) === 1) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
