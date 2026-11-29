@@ -354,6 +354,13 @@ abstract class MySqlFamilyDumpTool implements DatabaseDumpTool
     public const RESTORE_SQL_MODE = 'ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
 
     /**
+     * The restore session's first statement: utf8mb4 also on a server that ignores the
+     * client's character-set handshake, and RESTORE_SQL_MODE. One SET, the form Laravel's own
+     * connector uses, so it needs no multi-statement support.
+     */
+    public const RESTORE_INIT_COMMAND = "SET NAMES utf8mb4, SESSION sql_mode='".self::RESTORE_SQL_MODE."'";
+
+    /**
      * @return list<string>
      */
     public function restoreCommand(string $binary, string $optionFile): array
@@ -363,7 +370,7 @@ abstract class MySqlFamilyDumpTool implements DatabaseDumpTool
             '--defaults-extra-file='.$optionFile,
             // The character set and SQL mode the inspection lexed the dump under.
             '--default-character-set=utf8mb4',
-            "--init-command=SET SESSION sql_mode='".self::RESTORE_SQL_MODE."'",
+            '--init-command='.self::RESTORE_INIT_COMMAND,
             $this->database(),
         ];
     }

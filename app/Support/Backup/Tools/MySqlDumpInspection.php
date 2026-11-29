@@ -41,14 +41,15 @@ final class MySqlDumpInspection
 {
     /**
      * One whole line of SQL, in tokens that leave the lexer neutral at its end: plain code
-     * without quotes, backslashes, `#`, `/`, `*` or a "-- " comment (a `-` is fine unless it
-     * starts "--" followed by whitespace or the end of the line); single-quoted strings
+     * without quotes, backslashes, `#`, `/`, `*` or a "--" comment (a `-` is fine unless it
+     * starts "--" followed by a space, any control character or the end of the line, which
+     * MySQL reads as a comment); single-quoted strings
      * (backslash and '' escapes); backtick identifiers (`` escape); complete executable
      * comments whose body has no ";", `"`, `#`, backslash, "-- " or nested "/*" outside its
      * strings; and a `/` or `*` that neither opens nor closes a comment (QA2-DB12-13).
      */
     private const LINE = <<<'RE'
-~\A(?:[^'"`\\#/*\-]++|-(?!-(?:\s|\z))|'(?:[^'\\]++|\\.|'')*+'|`(?:[^`]++|``)*+`|/\*M?!\d*+(?:[^'*`;"#\\/\-]++|-(?!-(?:\s|\z))|/(?!\*)|\*(?!/)|'(?:[^'\\]++|\\.|'')*+'|`(?:[^`]++|``)*+`)*+\*/|/(?!\*)|\*(?!/))*+\z~s
+~\A(?:[^'"`\\#/*\-]++|-(?!-(?:[\x00-\x20\x7F]|\z))|'(?:[^'\\]++|\\.|'')*+'|`(?:[^`]++|``)*+`|/\*M?!\d*+(?:[^'*`;"#\\/\-]++|-(?!-(?:[\x00-\x20\x7F]|\z))|/(?!\*)|\*(?!/)|'(?:[^'\\]++|\\.|'')*+'|`(?:[^`]++|``)*+`)*+\*/|/(?!\*)|\*(?!/))*+\z~s
 RE;
 
     /**
@@ -188,7 +189,8 @@ RE;
             return true;
         }
 
-        if (preg_match('/^--(\s|$)/', $line) === 1) {
+        // A whole-line comment: "--" then a space, a control character, or the end (as MySQL).
+        if (preg_match('/^--(?:[\x00-\x20\x7F]|$)/', $line) === 1) {
             if (preg_match('/^-- Dumping data for table `((?:[^`]|``)+)`/', $line, $m) === 1) {
                 $dataTables[] = str_replace('``', '`', $m[1]);
             } elseif (str_starts_with($line, '-- WHERE:')) {

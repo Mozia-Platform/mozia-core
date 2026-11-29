@@ -154,7 +154,7 @@ test('the MySQL-family dump and restore commands', function (): void {
         ->and($mariadb->dumpCommand('/usr/bin/mariadb-dump', '/tmp/opts', '/b/database.dump'))
         ->toBe(['/usr/bin/mariadb-dump', '--defaults-extra-file=/tmp/opts', ...$common, '--result-file=/b/database.dump', 'mozia_prod'])
         ->and($mariadb->restoreCommand('/usr/bin/mariadb', '/tmp/opts'))
-        ->toBe(['/usr/bin/mariadb', '--defaults-extra-file=/tmp/opts', '--default-character-set=utf8mb4', "--init-command=SET SESSION sql_mode='ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'", 'mozia_prod'])
+        ->toBe(['/usr/bin/mariadb', '--defaults-extra-file=/tmp/opts', '--default-character-set=utf8mb4', "--init-command=SET NAMES utf8mb4, SESSION sql_mode='ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'", 'mozia_prod'])
         ->and($mysql->supportsOnline())->toBeFalse()
         ->and($mysql->restoresAtomically())->toBeFalse();
 });
@@ -622,3 +622,20 @@ test('an executable comment body or a line with a quote, #, backslash, -- or nes
     'a -- comment after a statement' => ["INSERT INTO `apps` VALUES (1,'a'); -- ');DROP TABLE `records`;"],
     'a -- comment at the end of a line' => ['LOCK TABLES `apps` WRITE;--'],
 ]);
+
+test('"--" followed by any control character is a comment, as MySQL reads it', function (): void {
+    $dir = btDir();
+
+    // Mid-line: refused, whichever control character follows.
+    foreach (["\x01", "\x0B", "\x1F", "\x7F", "\t"] as $control) {
+        $line = "INSERT INTO `apps` VALUES (1,'a');--{$control}');DROP TABLE `records`;";
+
+        expect(MySqlDumpInspection::of(btLines($dir, $line."\n"))->unexpected)->toBe(mb_strimwidth(trim($line), 0, 80, '...'));
+    }
+
+    // At the start of a line: a whole-line comment, which runs nothing.
+    expect(MySqlDumpInspection::of(btLines($dir, "--\x01 not a statement\n--\x7F\n"))->unexpected)->toBeNull();
+
+    // A minus sign before a digit is not a comment.
+    expect(MySqlDumpInspection::of(btLines($dir, "INSERT INTO `apps` VALUES (--1,'a');\n"))->unexpected)->toBeNull();
+});
