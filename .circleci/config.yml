@@ -429,6 +429,11 @@ commands:
               }' /tmp/signing-key.colons
 
   install-mysql84-client:
+    parameters:
+      version:
+        type: string
+        default: '8.4.13'
+        description: The server's exact patch (mysql:8.4.13); the client is pinned to it.
     description: Oracle MySQL 8.4 client tools (mysqldump, mysql) on the job's host, from Oracle's apt repository; the key file is checked by check-signing-key. G8 on MySQL 8.4 uses them (owner decision Q7); the Docker image carries none.
     steps:
       - run:
@@ -445,8 +450,20 @@ commands:
             sudo gpg --dearmor --yes -o /usr/share/keyrings/mysql.gpg /tmp/mysql.asc
             echo "deb [signed-by=/usr/share/keyrings/mysql.gpg] https://repo.mysql.com/apt/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") mysql-8.4-lts" \
               | sudo tee /etc/apt/sources.list.d/mysql.list >/dev/null
-            sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends mysql-community-client
+            # Pinned to the server's patch: the LTS repository serves newer (and may keep older) 8.4 patches.
+            sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends \
+              "mysql-community-client=<< parameters.version >>*" "mysql-community-client-core=<< parameters.version >>*" \
+              "mysql-community-client-plugins=<< parameters.version >>*" "mysql-common=<< parameters.version >>*"
+            # Output is captured first: under pipefail, `cmd | grep -q` can fail on SIGPIPE.
+            version=$(mysql --version); echo "$version"
+            case "$version" in *"Ver << parameters.version >> "*) ;; *) echo "the installed mysql client is not << parameters.version >>"; exit 1 ;; esac
             mysqldump --version
+            # G8's restore preflight runs the client with --binary-mode --system-command=OFF (infra,
+            # 91b2bb9); --system-command needs 8.4.3+.
+            help=$(mysql --help)
+            for flag in --binary-mode --system-command; do
+              grep -q -- "$flag" <<< "$help" || { echo "this mysql client has no $flag"; exit 1; }
+            done
             echo 'export MOZQ_MYSQL_BIN_DIR=/usr/bin' >> "$BASH_ENV"
 
   install-mariadb-client:
@@ -468,8 +485,21 @@ commands:
             sudo gpg --dearmor --yes -o /usr/share/keyrings/mariadb.gpg /tmp/mariadb.asc
             echo "deb [signed-by=/usr/share/keyrings/mariadb.gpg] https://archive.mariadb.org/mariadb-<< parameters.version >>/repo/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") main" \
               | sudo tee /etc/apt/sources.list.d/mariadb.list >/dev/null
-            sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends mariadb-client
+            # Only the archive's packages: Ubuntu's own mariadb-client could otherwise win the
+            # version comparison. Then the exact server version, asserted after install.
+            printf 'Package: *\nPin: origin archive.mariadb.org\nPin-Priority: 1001\n' \
+              | sudo tee /etc/apt/preferences.d/mariadb-archive >/dev/null
+            sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends "mariadb-client=1:<< parameters.version >>*"
+            # Output is captured first: under pipefail, `cmd | grep -q` can fail on SIGPIPE.
+            version=$(mariadb --version); echo "$version"
+            case "$version" in *"<< parameters.version >>-MariaDB"*) ;; *) echo "the installed mariadb client is not << parameters.version >>"; exit 1 ;; esac
             mariadb-dump --version
+            # G8's restore preflight runs the client with --binary-mode --sandbox (infra, 91b2bb9);
+            # --sandbox needs 10.11.8+ / 11.4.2+.
+            help=$(mariadb --help)
+            for flag in --binary-mode --sandbox; do
+              grep -q -- "$flag" <<< "$help" || { echo "this mariadb client has no $flag"; exit 1; }
+            done
             echo 'export MOZQ_MARIADB_BIN_DIR=/usr/bin' >> "$BASH_ENV"
 
 jobs:
