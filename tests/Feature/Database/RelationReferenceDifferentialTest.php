@@ -32,7 +32,9 @@ function rrdEngineSupported(): bool
 
 /**
  * Values of the `ref` field, as raw JSON text so numbers keep the spelling they were
- * written with. `%d` is the target id; `%n` is another existing id.
+ * written with. `%d` is the target id; `%n` is another record of the same collection;
+ * `%r` is a live record of another collection of the app, `%x` a live record of another
+ * app's collection of the same name: neither is in the target collection.
  *
  * @return array<string, string>
  */
@@ -87,6 +89,14 @@ function rrdCorpus(): array
         'em space string' => '"\u2003%d"',
         'no-break space string' => '"\u00a0%d "',
         'trailing ideographic space string' => '"%d\u3000"',
+        // ICU's $ would match before these (QA2-DB8-1); the MySQL family ends at \z.
+        'trailing line separator string' => '"%d\u2028"',
+        'trailing paragraph separator string' => '"%d\u2029"',
+        'trailing next-line string' => '"%d\u0085"',
+        // The live-record form looks only in the target collection of the target app.
+        'live record of another collection' => '%r',
+        'live record of another app' => '%x',
+        'list of records outside the target collection' => '[%r, "%x"]',
     ];
 }
 
@@ -98,7 +108,17 @@ test('the reference SQL names exactly the records referencedIds() names', functi
     $other = Record::factory()->create(['app_id' => $app->id, 'collection_id' => $targets->id, 'data' => []]);
     $gone = Record::factory()->create(['app_id' => $app->id, 'collection_id' => $targets->id, 'data' => []]);
 
-    $value = strtr($json, ['%d' => (string) $target->id, '%n' => (string) $other->id]);
+    $sibling = Record::factory()->create(['app_id' => $app->id, 'collection_id' => $refs->id, 'data' => []]);
+    $otherApp = App::factory()->create();
+    $foreignTargets = Collection::factory()->create(['app_id' => $otherApp->id, 'name' => 'targets', 'schema' => null]);
+    $foreign = Record::factory()->create(['app_id' => $otherApp->id, 'collection_id' => $foreignTargets->id, 'data' => []]);
+
+    $value = strtr($json, [
+        '%d' => (string) $target->id,
+        '%n' => (string) $other->id,
+        '%r' => (string) $sibling->id,
+        '%x' => (string) $foreign->id,
+    ]);
     $id = DB::table('records')->insertGetId([
         'app_id' => $app->id,
         'collection_id' => $refs->id,
