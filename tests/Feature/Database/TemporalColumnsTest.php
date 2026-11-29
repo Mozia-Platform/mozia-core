@@ -65,7 +65,12 @@ test('the Core MySQL and MariaDB connections create timestamp columns as datetim
         ->toContain('`created_at` datetime null')
         ->toContain('`updated_at` datetime null')
         ->toContain('`deleted_at` datetime null');
-})->with([MoziaMySqlConnection::class, MoziaMariaDbConnection::class]);
+})->with([
+    // Keyed: a bare [ClassA::class, ClassB::class] is callable to Pest (is_callable() through
+    // Macroable's __callStatic), which calls it while loading the datasets and throws.
+    'mysql' => [MoziaMySqlConnection::class],
+    'mariadb' => [MoziaMariaDbConnection::class],
+]);
 
 test('the configured connection is Core\'s on the MySQL family and Laravel\'s on PostgreSQL', function (): void {
     $connection = DB::connection();
