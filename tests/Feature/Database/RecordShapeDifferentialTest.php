@@ -16,7 +16,8 @@ use Modules\Records\app\Models\Record;
 | give the same shapes, types and values for the same API write. Object key order is
 | unspecified (G4: PostgreSQL and MySQL sort keys, MariaDB keeps them as written), so
 | trees are compared with object keys sorted. A float is compared by its JSON spelling,
-| because -0.0 === 0.0 in PHP.
+| because -0.0 === 0.0 in PHP. A float with a zero fraction (and -0.0) is written as an
+| integer, as in 1.1.2 (G5), so it reads back as one on every engine.
 */
 
 function shapeFixture(): array
@@ -90,8 +91,8 @@ dataset('record shapes', [
     'nested empty list' => ['{"m":[]}', '{"m":[]}'],
     'keys out of order inside a list (G3)' => ['{"m":[{"1":"y","0":"x"}]}', '{"m":[["x","y"]]}'],
     'scalars (G5)' => [
-        '{"z":-0.0,"h":0.5,"big":1.0e+21,"i":9223372036854775807,"n":null,"t":true,"s":"héllo 😀"}',
-        '{"z":0.0,"h":0.5,"big":1.0e+21,"i":9223372036854775807,"n":null,"t":true,"s":"héllo 😀"}',
+        '{"z":-0.0,"h":0.5,"f":100.0,"big":1.0e+21,"i":9223372036854775807,"n":null,"t":true,"s":"héllo 😀"}',
+        '{"z":0,"h":0.5,"f":100,"big":1.0e+21,"i":9223372036854775807,"n":null,"t":true,"s":"héllo 😀"}',
     ],
 ]);
 
