@@ -231,7 +231,14 @@ it, is read in full and refused if:
 - it does not create exactly this database's tables;
 - a table has no data section (a `--no-data` dump), or its rows were cut with `--where`;
 - a table's row count differs from the count Core read in a consistent snapshot taken with
-  the dump (the `cache` and `cache_locks` tables need only be present).
+  the dump (the `cache` and `cache_locks` tables need only be present);
+- a line does not read, as MySQL would read it, as complete statements. Outside single-quoted
+  strings and backtick identifiers, a `"`, a `#` or a backslash is refused, and so is any
+  comment other than a complete executable comment (`/*!…*/` or `/*M!…*/`) on one line. A
+  string, identifier or comment left open at the end of a line is refused. The accepted line
+  forms were built from the documented output of the official clients and are confirmed by
+  the first qualification runs; a line Core does not recognise is refused, never accepted.
+  A hand-edited dump is therefore usually refused.
 
 The per-table row counts are recorded in the manifest (`database.tables`), and
 `mozia:restore` checks the restored database against them.
@@ -259,22 +266,39 @@ For a Docker deployment on MySQL 8.4, the dump and the database restore run with
 `mysql:8.4` image as a sidecar, and Core adopts and checks the result. Core does not trust the
 dump: it verifies it.
 
-**The maintenance window.** Core records when the window starts, at `php artisan down`, and
-clears it at `php artisan up`. With `APP_MAINTENANCE_DRIVER=cache`, the start is known only
-if `php artisan down` ran on a Mozia 1.2.0 installation, because Mozia records it; with the
-file driver, the `down` marker is the fallback. Keep the window quiet, as described above.
+**The maintenance window and its token.** On MySQL and MariaDB, `php artisan down` adds a
+row to the `maintenance_windows` table with a fresh random token and the start time (UTC),
+and `php artisan up` ends it. PostgreSQL writes nothing. A dump made with
+`--single-transaction` reads one snapshot taken when it starts, so the window's token is in
+the dump only if the dump began after `down`. That is the proof Core uses, whatever the
+client's time zone. Consequences:
+
+- **Run `php artisan down` only after the 1.2.0 migrations.** Before them there is no
+  `maintenance_windows` table, no window is recorded, and `--database-dump` refuses (it
+  fails safe). Run `up`, then `down` again once migrated.
+- **Run `down` once per backup.** Running `down` again while the site is down starts a new
+  window with a new token; a dump taken earlier in that window is then refused.
+- **Wait a few seconds after `down`** before starting the dump. A request that started
+  before `down` can still commit after the token; added or deleted rows would be caught by
+  the row counts, but an update would not.
+- **After a restore**, `mozia:restore` closes every window the restored database had open, so
+  the source installation's token proves nothing. `--database-dump` then refuses until you
+  run `php artisan up` and then `php artisan down`; the restore output says so.
+- **Keep the window quiet**, as described above.
 
 **`mozia:backup --database-dump=<file>`** (MySQL and MariaDB; refused on PostgreSQL, and
 together with `--online`) adopts the dump only if:
 
+- the site is down and a window is open, with its token;
+- the dump includes the `maintenance_windows` table (no `--ignore-table` or table list) and
+  its rows hold the current window's token;
 - it passes every check in [What Core accepts as a dump](#mysql-and-mariadb-core-120-not-qualified),
   against this database as it is now;
 - it is of this database, from this server's series, made by a client of that series or newer;
-- its own `-- Dump completed on` time, read as UTC, is not before the window started. A dump
-  without a date (`--skip-dump-date`), or a window whose start is unknown, is refused;
-- that completion time is not more than 5 minutes after the current time (UTC). A later time
-  means the client ran ahead of UTC; Core refuses the dump, writes nothing, and tells you to
-  run the dump client with `TZ=UTC`.
+- as secondary checks, its `-- Dump completed on` time, read as UTC, is not before the window
+  started and not more than 5 minutes after the current time (UTC). A dump without a date
+  (`--skip-dump-date`) is refused. A time too far ahead means the client is not on UTC: Core
+  refuses the dump, writes nothing, and tells you to run the dump client with `TZ=UTC`.
 
 Every check runs before the backup directory is created; if one fails, nothing is written. The
 manifest records `dump: external` with the client version.
@@ -285,16 +309,22 @@ client options. Before any file is touched, Core checks that the database holds 
 and row the backup counted; a partial or different database is refused. It then restores and
 verifies the files and the encrypted data as usual.
 
-Docker Compose example; adapt the network, volume, service and database names. Keep the flags
-as shown: one database, never `--databases` or `--all-databases`, `--skip-add-drop-table`, and
-no `--skip-dump-date`. The password goes in an option file mounted read-only, never on a command
+Docker Compose example; adapt the network, volume, service and database names. The dump
+options are required, not suggestions:
+
+- `--single-transaction` (the token proof relies on it);
+- `--skip-add-drop-table`;
+- one database by name: never `--databases` or `--all-databases`;
+- no `--no-data`, `--where`, `--ignore-table` or table list;
+- no `--skip-dump-date`. The password goes in an option file mounted read-only, never on a command
 line.
 
 ```sh
 # 0. One-time setup: a client option file readable only by you
 #    (mozia-client.cnf: [client] host=mysql user=mozia password="...").
 
-# 1. Stop writes. Mozia records when the window began.
+# 1. Stop writes. Mozia records the window and its token. Run it once, after migrating,
+#    and wait a few seconds for in-flight requests before step 2.
 docker compose exec app php artisan down
 
 # 2. Dump with the official client: ONE database, never --databases/--all-databases,
@@ -308,7 +338,7 @@ docker run --rm --network mozia_default \
     --result-file=/backups/mozia-db.sql mozia
 
 # 3. Record it, while still down. Refused if the dump is not exactly this database now,
-#    or finished before step 1.
+#    or does not hold this window's token.
 docker compose exec app php artisan mozia:backup /backups --database-dump=/backups/mozia-db.sql
 docker compose exec app php artisan up
 docker compose exec app php artisan mozia:backup-verify /backups/mozia-backup-<timestamp>
@@ -321,12 +351,10 @@ docker compose exec app php artisan mozia:restore /backups/mozia-backup-<timesta
 ```
 
 - **UTC is required.** The dump's completion time carries no time zone, and Core reads it as
-  UTC. The window check is therefore exact only when the dump client runs in UTC, as the
-  official images do. A client set ahead of UTC can make an older dump, one taken before
-  `php artisan down`, look as if it finished inside the window, and such a dump passes.
-  Core refuses a completion time more than 5 minutes in the future, but it cannot tell a
-  shifted time that falls inside the window from a real one. Run every dump client that is
-  not the official image with `TZ=UTC`.
+  UTC. A client that is not on UTC gets its dump refused by the secondary time checks (ahead
+  of UTC by more than 5 minutes, or behind the window's start). The official images run in
+  UTC; run any other dump client with `TZ=UTC`. Whether a dump began inside the window is
+  proved by the token, not by the time.
 - **Passwords** containing `"` or `\` are refused by `scripts/backup-restore.sh` and the
   qualification gate scripts, which write them into option files; use another password for
   the database account if you use those scripts.

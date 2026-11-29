@@ -102,15 +102,24 @@ inside the image refuses on MySQL 8.4 and names two routes:
   dump and restores the database; Core adopts the dump with
   `mozia:backup --database-dump=<file>` and finishes a restore with
   `mozia:restore --database-restored-externally`, checking each step
-  ([BACKUP_RESTORE.md](BACKUP_RESTORE.md#mysql-84-from-a-sidecar-or-another-host)). Core
-  records when `php artisan down` started the window and refuses a dump completed before it,
-  or one without a dump date, and a dump completed more than 5 minutes after the current
-  time (UTC), with a message to run the client with `TZ=UTC`. Dump one database with
-  `--skip-add-drop-table` (never `--databases`) and restore into an empty database.
-  **Running the dump client in UTC is required:** the dump's completion time carries no
-  zone and is read as UTC, so the window check is exact only in UTC (the official images
-  are), and an older dump from a client set ahead of UTC can still pass. Set `TZ=UTC` for
-  any client that is not the official image.
+  ([BACKUP_RESTORE.md](BACKUP_RESTORE.md#mysql-84-from-a-sidecar-or-another-host)).
+  - **Window token.** On MySQL and MariaDB, `php artisan down` records a window with a random
+    token in the new `maintenance_windows` table (PostgreSQL writes nothing). A dump is
+    adopted only if it holds the current window's token, which proves it began after
+    `down`, whatever the client's time zone.
+  - **Required dump options:** `--single-transaction` (the proof relies on it),
+    `--skip-add-drop-table`, one database by name (never `--databases`), and no
+    `--no-data`, `--where`, `--ignore-table` or `--skip-dump-date`.
+  - **Run `down` only after the 1.2.0 migrations**; before them no window is recorded and
+    the dump is refused. Run `down` once per backup: running it again issues a new token
+    and invalidates dumps taken earlier in that window. Wait a few seconds after `down`
+    for in-flight requests before dumping.
+  - **After a restore**, adopted dumps are refused until `php artisan up` and then
+    `php artisan down`: the restore closes the windows the source had open.
+  - **UTC is required** for the dump client (`TZ=UTC` if it is not the official image):
+    secondary checks refuse a completion time before the window or more than 5 minutes
+    ahead of now (UTC), with a message to use `TZ=UTC`.
+  - Restore into an empty database.
 
 The database user needs `ALL` on the Mozia database; no `PROCESS` privilege.
 
@@ -132,8 +141,12 @@ Details: [BACKUP_RESTORE.md](BACKUP_RESTORE.md#mysql-and-mariadb-core-120-not-qu
 - **Dumps are inspected in full.** Core refuses a dump containing `USE`, `CREATE` or `DROP`
   `DATABASE`/`SCHEMA`, or `DROP TABLE` (also inside `/*!…*/` comments), one that does not
   create exactly this database's tables, a table without a data section, and row counts that
-  differ from a consistent snapshot taken with the dump. Core's own dump uses
-  `--skip-add-drop-table` and never `--databases`.
+  differ from a consistent snapshot taken with the dump. Every line must read, as MySQL would
+  read it, as complete statements: a `"`, `#` or backslash outside a string, or any comment
+  other than a complete one-line `/*!…*/` executable comment, is refused, so hand-edited
+  dumps are refused. The accepted line forms come from the official clients' documented
+  output and are confirmed by the first qualification runs; an unrecognised line is refused,
+  never accepted. Core's own dump uses `--skip-add-drop-table` and never `--databases`.
 - **Row counts are checked on restore.** The manifest records each table's row count, and
   `mozia:restore` refuses a restored database that does not hold them.
 - **`mozia:backup-verify`** refuses a truncated MySQL or MariaDB dump.
@@ -382,7 +395,9 @@ going live.
   also needs a maintenance window on a large InnoDB table.
 - Records are not partitioned and `indexed: true` builds no index
   ([What differs between engines](#what-differs-between-engines)).
-- Back up MySQL 8.4 as described in [Backups on MySQL 8.4](#backups-on-mysql-84).
+- Back up MySQL 8.4 as described in [Backups on MySQL 8.4](#backups-on-mysql-84). Run the
+  migrations before the first `php artisan down` taken for a backup: the window record that
+  an adopted dump must carry lives in a table the migrations create.
 
 ## Operations and internals
 
