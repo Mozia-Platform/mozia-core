@@ -92,6 +92,46 @@ class RelationAccessGuard
     }
 
     /**
+     * Whether a write by this principal has its relation targets checked for readability.
+     */
+    public function appliesTo(?PrincipalDTO $principal): bool
+    {
+        return self::enabled() && $principal !== null && $principal->isAppUser();
+    }
+
+    /**
+     * Refuse a write whose relation targets were found unreadable or gone once locked
+     * inside its transaction (A.6, RelationWriteLocks), with the answer guardCreate() and
+     * guardUpdate() give: the unreadable ids are swapped for one that cannot exist and the
+     * validator answers for that payload, so the response is byte-identical to the same
+     * request naming a missing target. Fields in $vanished are left as sent; the validator
+     * finds them missing on its own. Should it pass all the same, the write is refused in
+     * its words.
+     *
+     * @param  array<string, mixed>  $data  the request's data, as the validator first saw it
+     * @param  array<string, array{target: string, ids: array<int, int>}>  $unreadable
+     * @param  array<string, string>  $vanished  field => target collection name
+     *
+     * @throws ValidationException
+     */
+    public function refuseAsMissing(array $data, Collection $collection, array $unreadable, array $vanished, bool $update): never
+    {
+        $payload = $this->withMissingTargets($data, $unreadable);
+
+        if ($update) {
+            $this->schemaValidator->validateForUpdate($payload, $collection);
+        } else {
+            $this->schemaValidator->validateForCreate($payload, $collection);
+        }
+
+        foreach ($vanished as $name => $target) {
+            $unreadable[$name] ??= ['target' => $target, 'ids' => []];
+        }
+
+        $this->failClosed($unreadable);
+    }
+
+    /**
      * Relation fields in $data whose value names a record that exists in the target
      * collection but that this app user may not read.
      *

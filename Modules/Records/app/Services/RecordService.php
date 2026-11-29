@@ -27,9 +27,21 @@ use Modules\Apps\app\Models\App;
 use Modules\Collections\app\Models\Collection;
 use Modules\Records\app\Models\Record;
 use Modules\Records\app\Repositories\RecordRepository;
+use Modules\Records\app\Support\RelationWriteLocks;
 
 class RecordService
 {
+    /**
+     * How many times a record write's transaction runs when the database reports a
+     * deadlock or a serialization failure (Laravel's concurrency-error detection:
+     * PostgreSQL 40001 / "deadlock detected", MySQL and MariaDB 1213 / 40001 and lock
+     * wait timeouts). The write takes row locks in one global order (RelationWriteLocks),
+     * so a deadlock needs a lock taken outside that order -- InnoDB gap locks, DDL in a
+     * collection delete. The rolled-back attempt left nothing behind; the next one
+     * re-reads and re-checks everything under fresh locks.
+     */
+    public const WRITE_ATTEMPTS = 3;
+
     public function __construct(
         protected RecordRepository $repository,
         protected RecordSchemaValidator $schemaValidator,
@@ -38,6 +50,7 @@ class RecordService
         protected QuotaUsageTrackerInterface $usageTracker,
         protected QuotaServiceInterface $quotaService,
         protected LegacyRelationDeleteRules $legacyDeleteRules,
+        protected RelationWriteLocks $relationLocks,
     ) {}
 
     /**
@@ -229,13 +242,12 @@ class RecordService
                 );
             }
 
-            // A2: a relation field with a delete rule stored before 1.1.2 is protected as
-            // restrict. Lock its targets FOR SHARE and re-check them, so a reference
-            // cannot be added to a record whose delete has already checked for references.
-            $this->lockLegacyRuleTargets(
-                $collection, $input['data'], null,
-                fn () => $this->schemaValidator->validateForCreate($input['data'], $collection),
-            );
+            // A.6 / A2: lock the relation targets FOR SHARE (and, for an app user, their
+            // collections) and re-check them on the locked rows: a target whose read
+            // access was revoked since the first check (F6), or a target of a field with
+            // a stored delete rule that was deleted since validation, is refused exactly
+            // like a missing one. A revoke or delete that comes later waits for this write.
+            $this->relationLocks->lockForWrite($app, $collection, $input['data'], $input['data'], null, $principal);
 
             $data = $this->hookExecutor->execute(
                 $app, $collection, CloudHook::EVENT_BEFORE_SAVE, $input['data'], $context,
@@ -254,7 +266,7 @@ class RecordService
             );
 
             return $record;
-        });
+        }, self::WRITE_ATTEMPTS);
 
         $this->usageTracker->incrementRecordWriteCount($app);
 
@@ -276,7 +288,7 @@ class RecordService
         ?Collection $collection = null,
         ?PrincipalDTO $principal = null,
     ): Record {
-        $previousRecordSnapshot = [
+        $snapshot = fn (Record $record): array => [
             'id' => $record->id,
             'collection_id' => $record->collection_id,
             'data' => $record->data ?? [],
@@ -284,6 +296,7 @@ class RecordService
             'created_at' => $record->created_at?->toISOString(),
             'updated_at' => $record->updated_at?->toISOString(),
         ];
+        $previousRecordSnapshot = $snapshot($record);
         $updateData = [];
         $writtenData = [];
         $effectiveCollection = null;
@@ -315,6 +328,8 @@ class RecordService
             // `{"20": "b"}` was stored as `["a", "b"]`, and `{"name": "n", "7": "x"}` came
             // back with "7" renamed to "0". array_replace() treats every key alike, which
             // is what array_merge() already did for string keys.
+            //
+            // A.6: merged again inside the transaction, onto the row as locked there.
             $updateData['data'] = array_replace($record->data ?? [], $newData);
             $writtenData = $newData;
         }
@@ -356,23 +371,40 @@ class RecordService
             $this->assertNoActiveHooks($hookApp, $hookCollection, $saveEvents);
         }
 
-        $record = DB::transaction(function () use ($record, $input, $updateData, $writtenData, $effectiveCollection, $hookApp, $hookCollection, $saveEvents): Record {
+        $record = DB::transaction(function () use ($record, $input, $updateData, $writtenData, $effectiveCollection, $app, $principal, $hookApp, $hookCollection, $saveEvents, $snapshot, &$previousRecordSnapshot): Record {
             // Re-checked inside the transaction, before the write, so a hook activated after the
             // pre-flight check neither persists a row nor leaves the caller's model mutated.
             if ($hookApp && $hookCollection) {
                 $this->assertNoActiveHooks($hookApp, $hookCollection, $saveEvents);
             }
 
-            // A2: as on create, for the relation fields this update writes.
-            if ($effectiveCollection && $writtenData !== []) {
-                $this->lockLegacyRuleTargets(
-                    $effectiveCollection, $writtenData, $record,
-                    fn () => $this->schemaValidator->validateForUpdate($input['data'], $effectiveCollection),
-                );
+            // A.6 / A2: as on create, for the relation fields this update writes, and the
+            // record itself FOR UPDATE at its place in the same id order -- whether or not
+            // it carries relations, so an ACL change of a relation target holds its row
+            // against the writers that check it.
+            $locked = $this->relationLocks->lockForWrite(
+                $app ?? $hookApp,
+                $effectiveCollection ?? $hookCollection,
+                $writtenData,
+                $input['data'] ?? [],
+                $record,
+                $principal,
+            );
+
+            // The update starts from the row as committed, not from the copy loaded before
+            // the transaction: a concurrent update of other keys (or of a ruled relation
+            // that a delete has since relied on) is kept, not overwritten with stale data.
+            if ($locked !== null) {
+                $record->setRawAttributes($locked->getAttributes(), true);
+                $previousRecordSnapshot = $snapshot($record);
+
+                if (array_key_exists('data', $updateData)) {
+                    $updateData['data'] = array_replace($record->data ?? [], $writtenData);
+                }
             }
 
             return $this->repository->update($record, $updateData);
-        });
+        }, self::WRITE_ATTEMPTS);
 
         if ($app) {
             event(new RecordUpdated($app, $record, $previousRecordSnapshot));
@@ -426,30 +458,6 @@ class RecordService
         }
 
         return $result;
-    }
-
-    /**
-     * Lock the targets of relation fields that carry a stored delete rule (A2) and refuse
-     * the write if one has gone since validation. The refusal is the validator's own,
-     * re-run now that the target is gone, so it is exactly what a request naming a missing
-     * target gets -- for an app user, exactly what an unreadable target gets too (F6).
-     *
-     * @param  array<string, mixed>  $data
-     * @param  callable(): void  $revalidate
-     *
-     * @throws ValidationException
-     */
-    protected function lockLegacyRuleTargets(Collection $collection, array $data, ?Record $writing, callable $revalidate): void
-    {
-        $vanished = $this->legacyDeleteRules->lockWriteTargets($collection, $data, $writing);
-
-        if ($vanished === []) {
-            return;
-        }
-
-        $revalidate();
-
-        throw LegacyRelationDeleteRules::missingTargets($vanished);
     }
 
     /**
