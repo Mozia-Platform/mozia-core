@@ -14,6 +14,10 @@
 # - Stage 2 (Core 1.2.0) development workflows -- db-probes-* and db-dev-* -- run only when
 #   a pipeline is triggered through the API with db_probes=true or db_dev_engine set. Their
 #   parameters default to off, so a push of any branch creates none of their jobs.
+# - Stage 2 qualification (DB-16b): an rc/core-* push runs quality and the two PostgreSQL
+#   backend jobs as before; the six MySQL-family backend jobs wait for the manual approval
+#   approve-f1-mysql-family. In `extended`, the MySQL-family gates wait for their own
+#   approval, approve-extended-mysql-family, separate from approve-extended-gates (pg).
 #
 # Nothing secret lives here. The database and object-store credentials are throwaway
 # values for service containers that exist only for the length of one job.
@@ -124,6 +128,26 @@ executors:
       - &mariadb114-service
         image: mariadb:11.4.13
         environment: *mariadb-service-env
+    resource_class: medium
+    environment: *mariadb-env
+  # PHP 8.2 MySQL-family executors: the F1 backend jobs only. The engine-dependent extended
+  # gates run on PHP 8.4 for the MySQL family (owner decision Q6).
+  php82-my84:
+    docker:
+      - image: cimg/php:8.2.35
+      - *mysql84-service
+    resource_class: medium
+    environment: *mysql-family-env
+  php82-ma1011:
+    docker:
+      - image: cimg/php:8.2.35
+      - *mariadb1011-service
+    resource_class: medium
+    environment: *mariadb-env
+  php82-ma114:
+    docker:
+      - image: cimg/php:8.2.35
+      - *mariadb114-service
     resource_class: medium
     environment: *mariadb-env
   # All four servers in one job, so they share one network namespace: distinct ports.
@@ -329,6 +353,58 @@ commands:
               done
             } | tee test-results/environment.txt
 
+  assert-gate-engine:
+    description: Fail before any install when a gate script does not list this engine in MOZQ_ENGINES yet, so an unported gate costs seconds, not a job.
+    parameters:
+      scripts:
+        type: string
+      engine:
+        type: enum
+        enum: [mysql, mariadb]
+    steps:
+      - run:
+          name: << parameters.scripts >> support << parameters.engine >>
+          command: |
+            for s in << parameters.scripts >>; do
+              grep -Eq 'MOZQ_ENGINES="[^"]*\b<< parameters.engine >>\b' "scripts/qualification/$s" \
+                || { echo "scripts/qualification/$s does not list << parameters.engine >> in MOZQ_ENGINES: the gate is not ported to this engine yet."; exit 1; }
+            done
+
+  install-mysql84-client:
+    description: Oracle MySQL 8.4 client tools (mysqldump, mysql) on the job's host, from Oracle's apt repository with the signing-key fingerprint pinned. G8 on MySQL 8.4 uses them (owner decision Q7); the Docker image carries none.
+    steps:
+      - run:
+          name: Oracle MySQL 8.4 client tools
+          command: |
+            set -euo pipefail
+            curl -fsSLo /tmp/mysql.asc https://repo.mysql.com/RPM-GPG-KEY-mysql-2023
+            gpg --show-keys --with-colons /tmp/mysql.asc | awk -F: '$1=="fpr"{print $10; exit}' | grep -qx BCA43417C3B485DD128EC6D4B7B3B788A8D3785C
+            sudo gpg --dearmor --yes -o /usr/share/keyrings/mysql.gpg /tmp/mysql.asc
+            echo "deb [signed-by=/usr/share/keyrings/mysql.gpg] https://repo.mysql.com/apt/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") mysql-8.4-lts" \
+              | sudo tee /etc/apt/sources.list.d/mysql.list >/dev/null
+            sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends mysql-community-client
+            mysqldump --version
+            echo 'export MOZQ_MYSQL_BIN_DIR=/usr/bin' >> "$BASH_ENV"
+
+  install-mariadb-client:
+    description: MariaDB client tools (mariadb-dump, mariadb) of the server's exact version, from the MariaDB archive with the signing-key fingerprint pinned.
+    parameters:
+      version:
+        type: string
+    steps:
+      - run:
+          name: MariaDB << parameters.version >> client tools
+          command: |
+            set -euo pipefail
+            curl -fsSLo /tmp/mariadb.asc https://mariadb.org/mariadb_release_signing_key.pgp
+            gpg --show-keys --with-colons /tmp/mariadb.asc | awk -F: '$1=="fpr"{print $10; exit}' | grep -qx 177F4010FE56CA3336300305F1656F24C74CD1D8
+            sudo gpg --dearmor --yes -o /usr/share/keyrings/mariadb.gpg /tmp/mariadb.asc
+            echo "deb [signed-by=/usr/share/keyrings/mariadb.gpg] https://archive.mariadb.org/mariadb-<< parameters.version >>/repo/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") main" \
+              | sudo tee /etc/apt/sources.list.d/mariadb.list >/dev/null
+            sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends mariadb-client
+            mariadb-dump --version
+            echo 'export MOZQ_MARIADB_BIN_DIR=/usr/bin' >> "$BASH_ENV"
+
 jobs:
   # G1 (Node half and audits), G2, G3. Builds the Dashboard once for both backend jobs.
   quality-and-frontend:
@@ -343,6 +419,16 @@ jobs:
     steps:
       - checkout
       - no-private-dependency
+      # Stage 2 definition of done 2: no driver-name check outside the dialect. --strict on a
+      # release candidate: a check still pending for its task fails here, before any backend job.
+      - run:
+          name: No driver-name checks outside the dialect (scripts/ci/check-driver-names.php --strict)
+          command: |
+            if [ -f scripts/ci/check-driver-names.php ]; then
+              php scripts/ci/check-driver-names.php --strict
+            else
+              echo "scripts/ci/check-driver-names.php is not in this commit (DB-17)."
+            fi
       - install-node
       - composer-install:
           php: '8.4'
@@ -405,6 +491,11 @@ jobs:
         enum: ['8.2', '8.4']
       runtime:
         type: executor
+      engine:
+        type: enum
+        enum: [pgsql, mysql, mariadb1011, mariadb114]
+        default: pgsql
+        description: The engine key of the runtime's database (wait, record, skip policy, artifact names).
     executor: << parameters.runtime >>
     steps:
       - checkout
@@ -437,16 +528,18 @@ jobs:
             cp .env.example .env
             php artisan key:generate --no-interaction
             php artisan config:clear
-      - wait-for-postgres
-      - record-environment
+      - wait-for-databases:
+          targets: << parameters.engine >>:${DB_PORT}
+      - record-db-environment:
+          targets: << parameters.engine >>:${DB_PORT}
       - run:
-          name: Migrations on an empty PostgreSQL 16 database
+          name: Migrations on an empty << parameters.engine >> database
           command: |
             set -euo pipefail
             php artisan migrate --force --no-interaction
             php artisan migrate:status --no-ansi | tee test-results/migrate-status.txt
       - run:
-          name: Backend suite (Pest), PHP << parameters.php >> + PostgreSQL 16
+          name: Backend suite (Pest), PHP << parameters.php >> + << parameters.engine >>
           no_output_timeout: 20m
           command: |
             set -uo pipefail
@@ -460,6 +553,16 @@ jobs:
                 $t["tests"], $t["failures"], $t["errors"], $t["skipped"], (float) $t["time"]);
             ' | tee test-results/summary.txt
             exit $status
+      # Strategy 3.3: a skip on a supported engine fails the job unless it is on the allowed list.
+      - run:
+          name: Skip policy (scripts/ci/assert-skips.php)
+          when: always
+          command: |
+            if [ -f scripts/ci/assert-skips.php ]; then
+              php scripts/ci/assert-skips.php test-results/pest/junit.xml << parameters.engine >>
+            else
+              echo "scripts/ci/assert-skips.php is not in this commit (DB-17)."
+            fi
       - run:
           name: Keep the end of the application log (on failure)
           when: on_fail
@@ -472,7 +575,7 @@ jobs:
           path: test-results/pest
       - store_artifacts:
           path: test-results
-          destination: backend-php<< parameters.php >>
+          destination: backend-php<< parameters.php >>-<< parameters.engine >>
 
   # ---- extended gates (manual only) ---------------------------------------------------
 
@@ -729,6 +832,283 @@ jobs:
           path: test-results
           destination: extended-integration-php<< parameters.php >>
 
+  # ---- Stage 2 extended gates on the MySQL family (DB-16b; PHP 8.4 only, owner Q6) --------
+  # One job per gate group and engine. The service is the engine's own image; the gate
+  # scripts administer it as root (they create and drop mozq_* databases) through
+  # MOZQ_DB_* (DB-13). MariaDB's image also reads the MYSQL_* variables.
+
+  extended-mf-production-install:
+    parameters: &mf-gate-parameters
+      engine:
+        type: enum
+        enum: [mysql84, mariadb1011, mariadb114]
+      db_image:
+        type: string
+      mozq_engine:
+        type: enum
+        enum: [mysql, mariadb]
+    docker:
+      - image: cimg/php:8.4.27
+      - &mf-gate-service
+        image: << parameters.db_image >>
+        environment:
+          MYSQL_DATABASE: testing
+          MYSQL_USER: mozia_ci
+          MYSQL_PASSWORD: ci-disposable
+          MYSQL_ROOT_PASSWORD: ci-root-disposable
+    resource_class: medium
+    environment: &mf-gate-env
+      MOZQ_DISPOSABLE: 'yes'
+      MOZQ_DB_ENGINE: << parameters.mozq_engine >>
+      MOZQ_DB_HOST: 127.0.0.1
+      MOZQ_DB_PORT: '3306'
+      MOZQ_DB_USER: root
+      MOZQ_DB_PASSWORD: ci-root-disposable
+      # Read by wait-for-databases and record-db-environment only; the gate scripts set their own.
+      DB_HOST: 127.0.0.1
+      DB_PORT: '3306'
+      DB_DATABASE: testing
+      DB_USERNAME: mozia_ci
+      DB_PASSWORD: ci-disposable
+    steps:
+      - checkout
+      - assert-gate-engine:
+          scripts: g6-fresh-install.sh
+          engine: << parameters.mozq_engine >>
+      - no-private-dependency
+      - install-node
+      - restore_cache:
+          keys:
+            - composer-v1-php8.4-{{ checksum "composer.lock" }}
+      - wait-for-databases:
+          targets: << parameters.engine >>:3306
+      - record-db-environment:
+          targets: << parameters.engine >>:3306
+      - qualification-gate:
+          title: G6 fresh production-shaped install
+          script: g6-fresh-install.sh
+      - store_artifacts:
+          path: test-results
+          destination: extended-production-install-php8.4-<< parameters.engine >>
+
+  # G8 backup/restore with the engine-matched client, and G11 queue/scheduler/retention.
+  # G7m (composite-key migration rehearsal) and G14 ("not applicable") have no MySQL-family
+  # gate script yet; they are added here when DB-10/DB-13 provide them.
+  extended-mf-data-gates:
+    parameters:
+      <<: *mf-gate-parameters
+      client:
+        type: steps
+        description: Installs the dump/restore client and exports MOZQ_MYSQL_BIN_DIR or MOZQ_MARIADB_BIN_DIR.
+    docker:
+      - image: cimg/php:8.4.27
+      - *mf-gate-service
+    resource_class: medium
+    environment: *mf-gate-env
+    steps:
+      - checkout
+      - assert-gate-engine:
+          scripts: g8-backup-restore.sh g11-queue-scheduler.sh
+          engine: << parameters.mozq_engine >>
+      - steps: << parameters.client >>
+      - composer-install:
+          php: '8.4'
+      - wait-for-databases:
+          targets: << parameters.engine >>:3306
+      - record-db-environment:
+          targets: << parameters.engine >>:3306
+      - qualification-gate:
+          title: G8 backup and restore
+          script: g8-backup-restore.sh
+      - qualification-gate:
+          title: G11 queue, scheduler and retention
+          script: g11-queue-scheduler.sh
+      - store_artifacts:
+          path: test-results
+          destination: extended-data-gates-php8.4-<< parameters.engine >>
+
+  # G13 and the upload gateway. Until the two scripts list the MySQL family in MOZQ_ENGINES
+  # (an INF follow-up), the first step stops the job in seconds.
+  extended-mf-realtime-gateway:
+    parameters: *mf-gate-parameters
+    docker:
+      - image: cimg/php:8.4.27
+      - *mf-gate-service
+    resource_class: medium
+    environment: *mf-gate-env
+    steps:
+      - checkout
+      - assert-gate-engine:
+          scripts: g13-realtime.sh gateway-upload.sh
+          engine: << parameters.mozq_engine >>
+      - install-phpredis
+      - run:
+          name: nginx (packaged; not started by the package)
+          command: |
+            set -euo pipefail
+            printf '#!/bin/sh\nexit 101\n' | sudo tee /usr/sbin/policy-rc.d >/dev/null && sudo chmod +x /usr/sbin/policy-rc.d
+            sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends nginx
+            nginx -v && test -x /usr/local/sbin/php-fpm
+      - install-node
+      - composer-install:
+          php: '8.4'
+      - run:
+          name: npm ci (pusher-js for the realtime clients)
+          command: npm ci --no-audit --no-fund
+      - wait-for-databases:
+          targets: << parameters.engine >>:3306
+      - record-db-environment:
+          targets: << parameters.engine >>:3306
+      - qualification-gate:
+          title: G13 two-client realtime
+          script: g13-realtime.sh
+      - qualification-gate:
+          title: Upload gateway (nginx + php-fpm, 50 MiB contract)
+          script: gateway-upload.sh
+      - store_artifacts:
+          path: test-results
+          destination: extended-realtime-gateway-php8.4-<< parameters.engine >>
+
+  # G10 integration suite, and with playwright=true the full e2e project, on the engine.
+  extended-mf-integration:
+    parameters:
+      engine:
+        type: enum
+        enum: [mysql84, mariadb1011, mariadb114]
+      db_image:
+        type: string
+      db_connection:
+        type: enum
+        enum: [mysql, mariadb]
+      integration_service:
+        type: enum
+        enum: [mysql, mariadb, mariadb1011]
+      command:
+        type: string
+        default: run
+      playwright:
+        type: boolean
+        default: false
+    docker:
+      - image: cimg/php:8.4.27
+      - image: << parameters.db_image >>
+        environment:
+          MYSQL_DATABASE: mozia_integration
+          MYSQL_USER: mozia
+          MYSQL_PASSWORD: ci-disposable
+          MYSQL_ROOT_PASSWORD: ci-root-disposable
+      - image: cimg/redis:7.4.12
+      - image: zenko/cloudserver:latest-7.70.10
+        environment:
+          S3BACKEND: mem
+          REMOTE_MANAGEMENT_DISABLE: '1'
+          SCALITY_ACCESS_KEY_ID: integration
+          SCALITY_SECRET_ACCESS_KEY: integration
+    resource_class: medium
+    environment:
+      DB_HOST: 127.0.0.1
+      DB_PORT: '3306'
+      DB_DATABASE: mozia_integration
+      DB_USERNAME: mozia
+      DB_PASSWORD: ci-disposable
+    steps:
+      - checkout
+      - no-private-dependency
+      - install-phpredis
+      - install-node
+      - composer-install:
+          php: '8.4'
+      - run:
+          name: npm ci
+          command: npm ci --no-audit --no-fund
+      - run:
+          name: Integration environment file (<< parameters.db_connection >> on 3306)
+          command: |
+            set -euo pipefail
+            cp .env.integration.example .env.integration
+            php -r '
+              $f = ".env.integration"; $e = file_get_contents($f);
+              $set = ["DB_CONNECTION" => "<< parameters.db_connection >>", "DB_PORT" => "3306", "DB_USERNAME" => "mozia",
+                      "DB_PASSWORD" => "ci-disposable", "REDIS_PORT" => "6379", "AWS_ENDPOINT" => "http://127.0.0.1:8000",
+                      "INTEGRATION_DB_SERVICE" => "<< parameters.integration_service >>"];
+              foreach ($set as $k => $v) {
+                  $e = preg_match("/^{$k}=/m", $e) ? preg_replace("/^{$k}=.*$/m", "{$k}={$v}", $e) : $e."{$k}={$v}\n";
+              }
+              file_put_contents($f, $e);
+            '
+      - wait-for-databases:
+          targets: << parameters.engine >>:3306
+      - record-db-environment:
+          targets: << parameters.engine >>:3306
+      - run:
+          name: Wait for object storage
+          command: |
+            for i in $(seq 1 60); do curl -s -o /dev/null -m 3 http://127.0.0.1:8000/ && exit 0; sleep 2; done
+            echo "Object storage did not answer within 120s"; exit 1
+      - when:
+          condition: << parameters.playwright >>
+          steps:
+            - run:
+                name: Pinned Playwright and its Chromium (as .github/actions/e2e-setup)
+                command: |
+                  set -euo pipefail
+                  npm install --no-save --no-audit --no-fund "@playwright/test@${PLAYWRIGHT_VERSION:-1.49.1}"
+                  npx playwright install --with-deps chromium
+      - run:
+          name: scripts/integration.sh << parameters.command >>
+          no_output_timeout: 20m
+          command: ./scripts/integration.sh << parameters.command >>
+      - run:
+          name: Diagnostics (on failure, redacted by the script)
+          when: on_fail
+          command: ./scripts/integration.sh diagnose || true
+      - when:
+          condition: << parameters.playwright >>
+          steps:
+            - run:
+                name: Playwright counts (from storage/e2e/results.json; the HTML report is not uploaded)
+                when: always
+                command: |
+                  mkdir -p test-results/e2e
+                  test -f storage/e2e/results.json || { echo "no results.json"; exit 0; }
+                  cp storage/e2e/results.json test-results/e2e/results.json
+                  php -r '$r=json_decode(file_get_contents("storage/e2e/results.json"),true); $s=$r["stats"]??[]; printf("expected %d, unexpected %d, skipped %d, flaky %d\n", $s["expected"]??-1, $s["unexpected"]??-1, $s["skipped"]??-1, $s["flaky"]??-1);' | tee test-results/e2e/summary.txt
+      - store_artifacts:
+          path: storage/integration/logs
+          destination: extended-integration-logs-php8.4-<< parameters.engine >>
+      - store_artifacts:
+          path: test-results
+          destination: extended-integration-php8.4-<< parameters.engine >>
+
+  # G15 on MariaDB 11.4: the production image with a MariaDB service the script starts. No
+  # MySQL dump runs inside the image (owner decision Q7).
+  extended-mf-docker-runtime:
+    machine:
+      image: ubuntu-2404:2026.10.1
+    resource_class: medium
+    steps:
+      - checkout
+      - run:
+          name: Build the production image (umask 022, as a release build)
+          no_output_timeout: 20m
+          command: |
+            set -euo pipefail
+            umask 022
+            docker build --pull -t mozq-core:g15 .
+            docker image ls mozq-core:g15
+      - run:
+          name: G15 Docker image at runtime, MariaDB 11.4
+          no_output_timeout: 20m
+          environment:
+            MOZQ_DISPOSABLE: 'yes'
+            MOZQ_IMAGE: mozq-core:g15
+            MOZQ_DB_ENGINE: mariadb
+            MOZQ_DB_IMAGE: mariadb:11.4.13
+          command: bash scripts/qualification/g15-docker-runtime.sh
+      - store_artifacts:
+          path: test-results
+          destination: extended-docker-runtime-mariadb114
+
   # ---- Stage 2 development jobs (API-triggered only, see the db-* workflows) ----------
 
   # DB-15: the engine probes, against one server or all four at once. Probes pin engine
@@ -810,6 +1190,7 @@ jobs:
           name: The focused suites are in this commit
           command: |
             test -f phpunit.dbfocus.xml || { echo "phpunit.dbfocus.xml is missing: this commit predates DB-16a."; exit 1; }
+            if [ -f scripts/ci/check-driver-names.php ]; then php scripts/ci/check-driver-names.php; fi
       - no-private-dependency
       - composer-install:
           php: '8.4'
@@ -896,6 +1277,61 @@ workflows:
           requires:
             - quality-and-frontend
           filters: *rc-only
+      # Stage 2 F1 (DB-16b): the MySQL family on both PHP versions, after a manual approval,
+      # so an rc/core-* push spends no more than it did before until someone approves.
+      - approve-f1-mysql-family:
+          type: approval
+          requires:
+            - quality-and-frontend
+          filters: *rc-only
+      - backend:
+          name: backend-php8.2-mysql84
+          php: '8.2'
+          runtime: php82-my84
+          engine: mysql
+          requires:
+            - approve-f1-mysql-family
+          filters: *rc-only
+      - backend:
+          name: backend-php8.4-mysql84
+          php: '8.4'
+          runtime: php84-my84
+          engine: mysql
+          requires:
+            - approve-f1-mysql-family
+          filters: *rc-only
+      - backend:
+          name: backend-php8.2-mariadb1011
+          php: '8.2'
+          runtime: php82-ma1011
+          engine: mariadb1011
+          requires:
+            - approve-f1-mysql-family
+          filters: *rc-only
+      - backend:
+          name: backend-php8.4-mariadb1011
+          php: '8.4'
+          runtime: php84-ma1011
+          engine: mariadb1011
+          requires:
+            - approve-f1-mysql-family
+          filters: *rc-only
+      - backend:
+          name: backend-php8.2-mariadb114
+          php: '8.2'
+          runtime: php82-ma114
+          engine: mariadb114
+          requires:
+            - approve-f1-mysql-family
+          filters: *rc-only
+      - backend:
+          name: backend-php8.4-mariadb114
+          php: '8.4'
+          runtime: php84-ma114
+          engine: mariadb114
+          requires:
+            - approve-f1-mysql-family
+          filters: *rc-only
 
   # Manual only: trigger a pipeline with run_extended=true, then approve the hold.
   extended:
@@ -950,6 +1386,131 @@ workflows:
           matrix: *both-php
           requires:
             - approve-extended-gates
+
+      # Stage 2 F2 (DB-16b): the MySQL family, PHP 8.4 only (owner decision Q6), behind its
+      # own approval so pg and the MySQL family can be approved and rerun separately.
+      - approve-extended-mysql-family:
+          type: approval
+      - extended-mf-production-install:
+          name: extended-production-install-php8.4-mysql84
+          engine: mysql84
+          db_image: mysql:8.4.13
+          mozq_engine: mysql
+          requires:
+            - approve-extended-mysql-family
+      - extended-mf-data-gates:
+          name: extended-data-gates-php8.4-mysql84
+          engine: mysql84
+          db_image: mysql:8.4.13
+          mozq_engine: mysql
+          client:
+            - install-mysql84-client
+          requires:
+            - approve-extended-mysql-family
+      - extended-mf-realtime-gateway:
+          name: extended-realtime-gateway-php8.4-mysql84
+          engine: mysql84
+          db_image: mysql:8.4.13
+          mozq_engine: mysql
+          requires:
+            - approve-extended-mysql-family
+      - extended-mf-integration:
+          name: extended-integration-run-php8.4-mysql84
+          engine: mysql84
+          db_image: mysql:8.4.13
+          db_connection: mysql
+          integration_service: mysql
+          requires:
+            - approve-extended-mysql-family
+      - extended-mf-integration:
+          name: extended-e2e-full-php8.4-mysql84
+          engine: mysql84
+          db_image: mysql:8.4.13
+          db_connection: mysql
+          integration_service: mysql
+          command: e2e full
+          playwright: true
+          requires:
+            - approve-extended-mysql-family
+      - extended-mf-production-install:
+          name: extended-production-install-php8.4-mariadb1011
+          engine: mariadb1011
+          db_image: mariadb:10.11.19
+          mozq_engine: mariadb
+          requires:
+            - approve-extended-mysql-family
+      - extended-mf-data-gates:
+          name: extended-data-gates-php8.4-mariadb1011
+          engine: mariadb1011
+          db_image: mariadb:10.11.19
+          mozq_engine: mariadb
+          client:
+            - install-mariadb-client:
+                version: '10.11.19'
+          requires:
+            - approve-extended-mysql-family
+      - extended-mf-realtime-gateway:
+          name: extended-realtime-gateway-php8.4-mariadb1011
+          engine: mariadb1011
+          db_image: mariadb:10.11.19
+          mozq_engine: mariadb
+          requires:
+            - approve-extended-mysql-family
+      - extended-mf-integration:
+          name: extended-integration-run-php8.4-mariadb1011
+          engine: mariadb1011
+          db_image: mariadb:10.11.19
+          db_connection: mariadb
+          integration_service: mariadb1011
+          requires:
+            - approve-extended-mysql-family
+      - extended-mf-integration:
+          name: extended-e2e-full-php8.4-mariadb1011
+          engine: mariadb1011
+          db_image: mariadb:10.11.19
+          db_connection: mariadb
+          integration_service: mariadb1011
+          command: e2e full
+          playwright: true
+          requires:
+            - approve-extended-mysql-family
+      - extended-mf-production-install:
+          name: extended-production-install-php8.4-mariadb114
+          engine: mariadb114
+          db_image: mariadb:11.4.13
+          mozq_engine: mariadb
+          requires:
+            - approve-extended-mysql-family
+      - extended-mf-data-gates:
+          name: extended-data-gates-php8.4-mariadb114
+          engine: mariadb114
+          db_image: mariadb:11.4.13
+          mozq_engine: mariadb
+          client:
+            - install-mariadb-client:
+                version: '11.4.13'
+          requires:
+            - approve-extended-mysql-family
+      - extended-mf-realtime-gateway:
+          name: extended-realtime-gateway-php8.4-mariadb114
+          engine: mariadb114
+          db_image: mariadb:11.4.13
+          mozq_engine: mariadb
+          requires:
+            - approve-extended-mysql-family
+      - extended-mf-integration:
+          name: extended-integration-run-php8.4-mariadb114
+          engine: mariadb114
+          db_image: mariadb:11.4.13
+          db_connection: mariadb
+          integration_service: mariadb
+          requires:
+            - approve-extended-mysql-family
+      # G15 once, on MariaDB 11.4 (the image has its own PHP).
+      - extended-mf-docker-runtime:
+          name: extended-docker-runtime-mariadb114
+          requires:
+            - approve-extended-mysql-family
 
   # ---- Stage 2 development (DB-16a). API-triggered only: each needs a pipeline parameter
   # that defaults to off, so no push can start one. One pipeline, one job.
