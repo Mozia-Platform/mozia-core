@@ -5,6 +5,7 @@ use App\Events\RecordDeleted;
 use App\Events\RecordUpdated;
 use App\Listeners\InvalidateRecordCache;
 use App\Models\User;
+use App\Support\Database\Dialect\DialectResolver;
 use App\Support\Database\PartitionManager;
 use App\Support\Database\SchemaIndexManager;
 use App\Support\Query\QueryCache;
@@ -30,19 +31,22 @@ function createTestContext(): array
 
 // --- Partition Manager ---
 
-test('partition manager is a no-op on non-postgresql', function () {
-    if (DB::getDriverName() === 'pgsql') {
-        expect(true)->toBeTrue();
+// D7: the manager follows the engine's partitioning capability; where it is false every
+// call is a no-op, which is asserted rather than skipped (strategy 3.3).
+test('partition manager follows the partitioning capability and is a no-op without it', function () {
+    $manager = app(PartitionManager::class);
+    $partitioning = app(DialectResolver::class)->for()->capabilities()->partitioning;
 
+    expect($manager->isSupported())->toBe($partitioning);
+
+    if ($partitioning) {
         return;
     }
 
-    $manager = app(PartitionManager::class);
-
-    expect($manager->isSupported())->toBeFalse();
+    expect($manager->collectionsWithoutPartition())->toBeNull();
 
     [, , $collection] = createTestContext();
-    $manager->createPartition($collection);
+    expect($manager->createPartition($collection))->toBe('unsupported');
     $manager->dropPartition($collection);
     $manager->syncPartitions();
 });
@@ -55,16 +59,17 @@ test('partition name follows convention', function () {
 
 // --- Schema Index Manager ---
 
-test('schema index manager is a no-op on non-postgresql', function () {
-    if (DB::getDriverName() === 'pgsql') {
-        expect(true)->toBeTrue();
+// D5: `indexed: true` creates an index only where the engine has field indexes; elsewhere
+// sync and dropAll are no-ops, asserted rather than skipped.
+test('schema index manager follows the field-index capability and is a no-op without it', function () {
+    $manager = app(SchemaIndexManager::class);
+    $fieldIndexes = app(DialectResolver::class)->for()->capabilities()->fieldIndexes;
 
+    expect($manager->isSupported())->toBe($fieldIndexes);
+
+    if ($fieldIndexes) {
         return;
     }
-
-    $manager = app(SchemaIndexManager::class);
-
-    expect($manager->isSupported())->toBeFalse();
 
     [, , $collection] = createTestContext();
     $manager->sync($collection);

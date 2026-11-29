@@ -2,6 +2,8 @@
 
 namespace Tests\Compatibility;
 
+use App\Support\Database\Dialect\DialectResolver;
+use App\Support\Database\Dialect\Engine;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use PDOException;
@@ -45,8 +47,8 @@ final class InstallReport
         // name read only from config proves nothing: a stale config cache, a DSN with an
         // embedded dbname, or a search_path can all point the session somewhere else, and
         // this suite runs migrate:fresh.
-        $actual = (string) match ($connection->getDriverName()) {
-            'pgsql' => $connection->scalar('SELECT current_database()'),
+        $actual = (string) match (app(DialectResolver::class)->for($connection)->engine()) {
+            Engine::Postgres => $connection->scalar('SELECT current_database()'),
             default => $connection->scalar('SELECT DATABASE()'),
         };
 
@@ -300,7 +302,8 @@ final class InstallReport
 
     public static function isPartitioned(string $table): bool
     {
-        if (DB::connection()->getDriverName() !== 'pgsql') {
+        // D7: only an engine that partitions records can have a partitioned table.
+        if (! app(DialectResolver::class)->for()->capabilities()->partitioning) {
             return false;
         }
 
