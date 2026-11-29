@@ -79,7 +79,9 @@ test('DB-7: MySQL-family search clauses pick the collation by engine and bind on
 
     expect($mysql->carriesHiddenFields('a')->sql)->toBe("(JSON_EXTRACT(a, '\$.\"field_access\".\"hidden_fields\"') IS NOT NULL)")
         ->and($open->sql)->toContain('JSON_KEYS(d)')
-        ->and($open->sql)->toContain("JSON_SEARCH(JSON_EXTRACT(d, CONCAT('\$.', JSON_QUOTE(")
+        ->and($open->sql)->toContain("JSON_SEARCH(JSON_EXTRACT(d, CONCAT('\$.', CONVERT(JSON_QUOTE(")
+        ->and($open->sql)->toContain(' USING utf8mb4) COLLATE utf8mb4_bin))')
+        ->and($open->sql)->toContain('COALESCE(JSON_KEYS(d), JSON_ARRAY())')
         ->and($open->sql)->toContain('COLLATE utf8mb4_0900_as_ci')
         ->and($open->sql)->not->toContain('uca1400')
         ->and($open->bindings)->toBe([db7Pattern('Té'), db7Pattern('Té')])
@@ -90,6 +92,17 @@ test('DB-7: MySQL-family search clauses pick the collation by engine and bind on
         ->and($hidden->sql)->toContain("X'".bin2hex("x' OR 1=1 -- ")."'")
         ->and($hidden->sql)->not->toContain('1=1')
         ->and($hidden->sql)->not->toContain(' LIKE \'%');
+
+    // Contract 4.12: every JSON_TYPE is compared as binary, no '[]' text is a JSON constant,
+    // the role path is built from converted text, and the key that meets LIKE stays bare.
+    foreach ([$open->sql, $hidden->sql, $maria->visibleTermMatch('d', 'a', 'x', HiddenFieldSubject::publicKey())->sql] as $sql) {
+        expect(substr_count($sql, 'JSON_TYPE('))->toBe(substr_count($sql, 'CAST(JSON_TYPE('))
+            ->and($sql)->not->toContain("'[]'")
+            ->and($sql)->toContain("JSON_UNQUOTE(JSON_EXTRACT(COALESCE(JSON_KEYS(d), JSON_ARRAY()), CONCAT('\$[', search_keys.i - 1, ']'))) LIKE ? COLLATE ");
+    }
+
+    expect($hidden->sql)->toContain(' USING utf8mb4)) USING utf8mb4) COLLATE utf8mb4_bin))')
+        ->and($hidden->sql)->toContain('SUBSTRING_INDEX(CAST(JSON_UNQUOTE(');
 });
 
 test('DB-7: search is SQL on the three supported engines and nowhere else', function () {
