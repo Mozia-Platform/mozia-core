@@ -62,7 +62,7 @@ caller's own term (`profile`), never the hidden path beneath it.
 | `next_cursor` / `prev_cursor` | never built from a hidden field or a parent of one — the ordering is refused first |
 | `GET /search?q=` | a record whose only match is in a hidden field is **not** a match. Since 1.1.2 this is decided per record in the query, before the page is cut and `total` is counted; `total` is always present and exact (see [Hidden fields and public keys](#hidden-fields-and-public-keys-n4) and [Known limitations](FEATURE_AVAILABILITY.md#search)) |
 | `?include=` of a record relation | the related record is filtered by **its own** field ACL (FIX-02D.1) |
-| `?include=` of an `app_users` relation | `name` for app users and public keys; `email` and `email_verified_at` only for secret and master keys and for dashboard members granted `app_users.read` |
+| `?include=` of an `app_users` relation | since 1.1.2 (R4), app users and public keys get only the id of anyone but themselves, with empty `data` and null timestamps, the same for an id with no app user behind it ([details](IDENTIFIER_DISCLOSURE.md#relations-to-app-users-r4-112)); an app user's own entry keeps `name` and its timestamps; `name` for dashboard members and for secret and master keys; `email` and `email_verified_at` only for secret and master keys and for dashboard members granted `app_users.read` |
 | Dashboard Inertia page | `data` filtered by the viewing member's field ACL |
 | Dashboard relation picker | `canUserRead` applied, and labels built from filtered data |
 | Devtools `query/explain` | same parser and same query surface, so the same 422 |
@@ -76,7 +76,8 @@ caller's own term (`profile`), never the hidden path beneath it.
   a question about a value they may not read.
 - **Search results can shrink.** A record matching only on redacted text is no longer
   returned, and `total` reflects that.
-- **An app user resolving an `app_users` relation loses `email`.** `name` is unchanged.
+- **An app user resolving an `app_users` relation loses `email`.** DATA-01 kept `name`;
+  since 1.1.2 (R4) app users and public keys get the id only (table above).
   Dashboard and server-side principals are unaffected.
 - The 422 names no field value and no record. It does reveal *that* some record in the
   collection hides the field from the caller. The check reads every record of the
