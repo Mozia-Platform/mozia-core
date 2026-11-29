@@ -23,7 +23,8 @@ use RuntimeException;
  *    DISABLE / ENABLE KEYS, and INSERT INTO ... VALUES statements of literal tuples, either
  *    on one line (mysqldump) or, as current mariadb-dump writes them, "VALUES" ending its
  *    line and one tuple per following line, each ending "," or the statement's ";";
- *  - UNLOCK TABLES, and MariaDB's `set autocommit=0;` / `commit;`.
+ *  - UNLOCK TABLES, and MariaDB's `set autocommit=0;` / `commit;`, and the plain
+ *    autocommit save and restore SETs of newer mariadb-dump (AUTOCOMMIT_SETS).
  *
  * A statement line ends with its only ";", counted after quoted strings are removed.
  *
@@ -87,6 +88,18 @@ RE;
         'SQL_NOTES\s*=\s*@OLD_SQL_NOTES',
     ];
 
+    /**
+     * The plain (not executable-comment) SETs newer mariadb-dump clients write around the
+     * data, exactly (the image's 11.8 client; F2 rc2): save autocommit and turn it off, and
+     * put it back. Autocommit decides only when rows commit, never how a string lexes, and
+     * every DDL statement commits anyway; a restore missing rows is refused by the row
+     * check after it.
+     */
+    private const AUTOCOMMIT_SETS = [
+        '@OLD_AUTOCOMMIT\s*=\s*@@AUTOCOMMIT,\s*@@AUTOCOMMIT\s*=\s*0',
+        '(?:@@)?AUTOCOMMIT\s*=\s*@OLD_AUTOCOMMIT',
+    ];
+
     /** A backtick identifier or a single-quoted string, in a line LINE accepted. */
     private const QUOTED = <<<'RE'
 ~`(?:[^`]++|``)*+`|'(?:[^'\\]++|\\.|'')*+'~s
@@ -97,6 +110,7 @@ RE;
      * @param  list<string>  $dataTables  "-- Dumping data for table" sections
      * @param  array<string, int>  $rows  rows in each table's INSERT statements
      * @param  list<string>  $tokens  64-hex-digit strings in the token table's rows
+     * @param  list<string>  $unexpectedLines  every distinct unexpected line, up to 10 (the first is $unexpected)
      */
     public function __construct(
         public readonly string $head,
@@ -107,6 +121,7 @@ RE;
         public readonly bool $partial,
         public readonly string $trailer,
         public readonly array $tokens = [],
+        public readonly array $unexpectedLines = [],
     ) {}
 
     /**
@@ -126,6 +141,7 @@ RE;
         $rows = [];
         $tokens = [];
         $unexpected = null;
+        $unexpectedLines = [];
         $partial = false;
         $trailer = '';
         $creating = false;
@@ -149,8 +165,13 @@ RE;
                     default => self::line($line, $n, $tables, $dataTables, $rows, $tokens, $partial, $creating, $inserting, $tokenTable),
                 };
 
-                if (! $kind && $unexpected === null) {
-                    $unexpected = mb_strimwidth(trim($line), 0, 80, '...');
+                if (! $kind) {
+                    $shown = mb_strimwidth(trim($line), 0, 80, '...');
+                    $unexpected ??= $shown;
+
+                    if (count($unexpectedLines) < 10 && ! in_array($shown, $unexpectedLines, true)) {
+                        $unexpectedLines[] = $shown;
+                    }
                 }
             }
         } finally {
@@ -165,7 +186,7 @@ RE;
             $unexpected = 'an INSERT statement that never ends';
         }
 
-        return new self($head, $tables, $dataTables, $rows, $unexpected, $partial, $trailer, array_values(array_unique($tokens)));
+        return new self($head, $tables, $dataTables, $rows, $unexpected, $partial, $trailer, array_values(array_unique($tokens)), $unexpectedLines);
     }
 
     /**
@@ -272,7 +293,19 @@ RE;
             return self::knownSet($m[1]);
         }
 
-        return in_array($code, ['UNLOCK TABLES;', 'set autocommit=0;', 'commit;'], true);
+        if (in_array($code, ['UNLOCK TABLES;', 'set autocommit=0;', 'commit;'], true)) {
+            return true;
+        }
+
+        if (preg_match('/^SET (.+);$/i', $code, $m) === 1) {
+            foreach (self::AUTOCOMMIT_SETS as $set) {
+                if (preg_match('~\A'.$set.'\z~i', trim($m[1])) === 1) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
