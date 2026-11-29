@@ -32,7 +32,8 @@ function prb06Compare(string $engine, array $cases): array
 
     $predicate = ProbeTargets::isPg($engine)
         ? "jsonb_typeof(doc->'v') = 'number' AND (doc->'v')::text = ?"
-        : "JSON_TYPE(JSON_EXTRACT(doc, '$.\"v\"')) IN ('INTEGER', 'UNSIGNED INTEGER') AND CAST(JSON_EXTRACT(doc, '$.\"v\"') AS CHAR) = ?";
+        // DB-6's id test (principalIdGrant()), form B on the type name (contract 4.12).
+        : "CAST(JSON_TYPE(JSON_EXTRACT(doc, '$.\"v\"')) AS BINARY) IN ('INTEGER', 'UNSIGNED INTEGER') AND CAST(JSON_EXTRACT(doc, '$.\"v\"') AS CHAR) = ?";
 
     $id = 0;
     $observed = [];
@@ -77,9 +78,11 @@ it('PRB-06 SQL and PHP agree on integer-ness for the spellings Core can store', 
     }
 })->with(ProbeTargets::ALL)->group('PRB-06');
 
-it('PRB-06 SQL and PHP agree on integer-ness for negative-zero spellings', function (string $engine): void {
-    // Core's own writes never produce these (json_encode prints 0 and 0.0); a legacy or
-    // imported row could. MariaDB keeps "-0" verbatim, so its CAST text is "-0".
+it('PRB-06 SQL and PHP agree on integer-ness for zero as Core writes it; negative-zero spellings recorded', function (string $engine): void {
+    // Re-pinned after probe run 173 (contract section 8, C5). Agreement is asserted for what
+    // Core writes: `0`, which is also what G5 canonicalises -0.0 to. A verbatim `-0` or `-0.0`
+    // written by another client is recorded only: MariaDB keeps "-0", so its CAST text is
+    // "-0" and SQL denies id 0 where PHP's int 0 grants it, but no principal has id 0.
     $observed = prb06Compare($engine, [
         'minus_zero' => ['-0', 0],
         'minus_zero_float' => ['-0.0', 0],
@@ -88,7 +91,10 @@ it('PRB-06 SQL and PHP agree on integer-ness for negative-zero spellings', funct
 
     ProbeReport::observe('PRB-06', $engine, 'negative_zero', $observed);
 
-    foreach ($observed as $label => $row) {
-        expect($row['sql_grants'])->toBe($row['php_grants'], "{$label}: SQL and PHP disagree");
+    expect($observed['zero']['sql_grants'])->toBe($observed['zero']['php_grants'], 'zero: SQL and PHP disagree');
+
+    // The recorded spellings must still run (a refused statement is not an engine fact).
+    foreach (['minus_zero', 'minus_zero_float'] as $label) {
+        expect(is_bool($observed[$label]['sql_grants']))->toBe(true, "{$label}: the SQL integer test did not run");
     }
 })->with(ProbeTargets::ALL)->group('PRB-06');

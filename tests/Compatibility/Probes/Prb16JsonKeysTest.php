@@ -8,10 +8,11 @@ use Tests\TestCase;
 /**
  * PRB-16 -- top-level key names through JSON_KEYS and JSON_TABLE, and back into a path (contract 4.4; DB-7).
  *
- * Mirrors the key walk of MySqlFamilySearchSql::fieldsMatch() (280cacc): the top-level keys
- * of `data` are `COALESCE(JSON_KEYS(data), '[]')`, walked by JSON_TABLE ... FOR ORDINALITY
- * and read back with `JSON_UNQUOTE(JSON_EXTRACT(<keys>, CONCAT('$[', i - 1, ']')))`; the
- * field's value is `JSON_EXTRACT(data, CONCAT('$.', JSON_QUOTE(<key>)))`. The keys are
+ * Mirrors the key walk of MySqlFamilySearchSql::fieldsMatch() (a08f9dd): the top-level keys
+ * of `data` are `COALESCE(JSON_KEYS(data), JSON_ARRAY())`, walked by JSON_TABLE ... FOR
+ * ORDINALITY and read back with `JSON_UNQUOTE(JSON_EXTRACT(<keys>, CONCAT('$[', i - 1, ']')))`;
+ * the field's value is `JSON_EXTRACT(data, CONCAT('$.', CONVERT(JSON_QUOTE(<key>) USING
+ * utf8mb4) COLLATE utf8mb4_bin))` (contract 4.12 form T). The keys are
  * written as Core writes them (json_encode: non-ASCII keys as escapes, kept verbatim by
  * MariaDB). That is sound only if a
  * non-object has no keys (NULL), key names keep their full length (a key may be far
@@ -56,11 +57,11 @@ it('PRB-16 every top-level key is enumerated in full and round-trips through a q
     $db->insert('INSERT INTO probe_prb16 (id, data) VALUES (1, ?)', [$inserted]);
     $escape = '/'.preg_quote(chr(92), '/').'u[0-9a-fA-F]{4}/';
 
-    // The key walk of MySqlFamilySearchSql::fieldsMatch() (280cacc), with t.data as $data:
-    // $keys, $key and $value exactly as it builds them.
-    $keys = "COALESCE(JSON_KEYS(t.data), '[]')";
+    // The key walk of MySqlFamilySearchSql::fieldsMatch() (a08f9dd, after DB-7c), with t.data
+    // as $data: $keys (form J), $key and $value (form T on the quoted path) exactly as it builds them.
+    $keys = 'COALESCE(JSON_KEYS(t.data), JSON_ARRAY())';
     $key = "JSON_UNQUOTE(JSON_EXTRACT({$keys}, CONCAT('\$[', search_keys.i - 1, ']')))";
-    $value = "JSON_EXTRACT(t.data, CONCAT('\$.', JSON_QUOTE({$key})))";
+    $value = "JSON_EXTRACT(t.data, CONCAT('\$.', CONVERT(JSON_QUOTE({$key}) USING utf8mb4) COLLATE utf8mb4_bin))";
 
     $enumerated = ProbeReport::attempt(fn () => collect($db->select(
         "SELECT {$key} AS name, CHAR_LENGTH({$key}) AS length, JSON_UNQUOTE({$value}) AS value "

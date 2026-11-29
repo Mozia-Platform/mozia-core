@@ -1,6 +1,7 @@
 <?php
 
 use Tests\Compatibility\ProbeReport;
+use Tests\Compatibility\ProbeSql;
 use Tests\Compatibility\ProbeTargets;
 use Tests\TestCase;
 
@@ -38,9 +39,9 @@ it('PRB-22 the 1024-byte binary key and its cursor operand agree with ORDER BY',
         $db->insert('INSERT INTO probe_prb22 (id, data) VALUES (?, ?)', [$id, json_encode(['s' => $key])]);
     }
 
-    $json = "json_extract(data, '$.\"s\"')";
-    $key = "LEFT(CAST((CASE JSON_TYPE({$json}) WHEN 'STRING' THEN JSON_UNQUOTE({$json}) WHEN 'BOOLEAN' THEN JSON_UNQUOTE({$json}) END) AS BINARY), 1024)";
-    $operand = 'LEFT(CAST(? AS BINARY), 1024)';
+    // DB-4c's textSortKey() and textSortOperand() (ProbeSql copies, a08f9dd).
+    $key = ProbeSql::textSortKey('s');
+    $operand = ProbeSql::textSortOperand();
     $ids = fn (string $sql, array $bindings = []) => array_map('intval', array_column($db->select($sql, $bindings), 'id'));
 
     $cut = (array) $db->selectOne("SELECT LENGTH({$key}) AS length, HEX(RIGHT({$key}, 2)) AS tail FROM probe_prb22 WHERE id = 5");

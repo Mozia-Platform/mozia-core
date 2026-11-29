@@ -28,10 +28,12 @@ it('PRB-02 JSON_TYPE names each JSON value as the dialect expects', function (st
         '{"int": 5, "neg": -5, "i64": 9223372036854775807, "u64": 18446744073709551615, '
         .'"beyond": 123456789012345678901234567890, "dbl": 5.5, "five0": 5.0, "exp": 1e2, '
         .'"dec": 0.1, "str": "s", "numstr": "5", "t": true, "f": false, "n": null, '
-        .'"arr": [1], "obj": {"a": 1}}',
+        .'"arr": [1], "obj": {"a": 1}, "e25": 1.0e+25, "e300": 1.5e+300}',
     ]);
 
-    $keys = ['int', 'neg', 'i64', 'u64', 'beyond', 'dbl', 'five0', 'exp', 'dec', 'str', 'numstr', 't', 'f', 'n', 'arr', 'obj', 'missing'];
+    // e25/e300: the integral floats json_encode writes with a fraction digit (1.0e+25), never as
+    // 1e25 (contract section 8, C3).
+    $keys = ['int', 'neg', 'i64', 'u64', 'beyond', 'dbl', 'five0', 'exp', 'dec', 'e25', 'e300', 'str', 'numstr', 't', 'f', 'n', 'arr', 'obj', 'missing'];
     $types = [];
 
     foreach ($keys as $key) {
@@ -51,15 +53,24 @@ it('PRB-02 JSON_TYPE names each JSON value as the dialect expects', function (st
     ProbeReport::observe('PRB-02', $engine, 'null_vs_missing', $nullness);
     ProbeReport::observe('PRB-02', $engine, 'cast_decimal_as_json', $decimal);
 
+    // Re-pinned after probe run 173 (contract section 8, C3): each engine's own names. MySQL
+    // names int64 max UNSIGNED INTEGER and parses 1e2 as a DOUBLE; MariaDB classifies the
+    // literal, so int64 max and 1e2 are INTEGER there. Both integer names are accepted
+    // everywhere Core tests for an integer. Core never writes 1e2: json_encode writes an
+    // integral float with a fraction digit, which MariaDB must name DOUBLE (e25, e300; if it
+    // does not, DB-7 must exclude them from nameableInteger()).
+    $mysql = ProbeTargets::isMySql($engine);
     $expected = [
         'int' => 'INTEGER',
         'neg' => 'INTEGER',
-        'i64' => 'INTEGER',
-        'u64' => ProbeTargets::isMySql($engine) ? 'UNSIGNED INTEGER' : 'INTEGER',
+        'i64' => $mysql ? 'UNSIGNED INTEGER' : 'INTEGER',
+        'u64' => $mysql ? 'UNSIGNED INTEGER' : 'INTEGER',
         'dbl' => 'DOUBLE',
         'five0' => 'DOUBLE',
-        'exp' => 'DOUBLE',
+        'exp' => $mysql ? 'DOUBLE' : 'INTEGER',
         'dec' => 'DOUBLE',
+        'e25' => 'DOUBLE',
+        'e300' => 'DOUBLE',
         'str' => 'STRING',
         'numstr' => 'STRING',
         't' => 'BOOLEAN',

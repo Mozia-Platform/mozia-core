@@ -47,7 +47,10 @@ it('PRB-05 JSON_TYPE and CAST over a JSON column report the element itself', fun
     $types = ['INTEGER', 'DOUBLE', 'STRING', 'BOOLEAN', 'NULL', 'OBJECT', 'ARRAY',
         ProbeTargets::isMySql($engine) ? 'UNSIGNED INTEGER' : 'INTEGER', 'INTEGER', 'STRING'];
 
-    foreach (['json_column' => $column, 'ordinality_fallback' => $ordinality] as $form => $result) {
+    // Re-pinned after probe run 173 (contract section 8, C4; 4.12 rule 7): the ordinality form
+    // is the one every dialect method uses and is asserted. The JSON-typed column form is
+    // recorded only: MySQL turns a JSON null element into SQL NULL there.
+    foreach (['ordinality_fallback' => $ordinality] as $form => $result) {
         expect($result)->toHaveKey('ok', message: "{$form} errored");
         expect(array_column($result['ok'], 'type'))->toBe($types, "{$form}: element types");
 

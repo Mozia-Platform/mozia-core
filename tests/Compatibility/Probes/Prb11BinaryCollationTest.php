@@ -63,17 +63,14 @@ it('PRB-11 the binary NO PAD collation behaves as the dialect assumes', function
         ProbeReport::observe('PRB-11', $engine, $name, $value);
     }
 
-    $byteOrder = array_values($strings);
-    sort($byteOrder, SORT_STRING);
-
     expect((int) ($observed['collation_exists']['ok'] ?? 0))->toBe(1)
         ->and($observed['column_trailing_space_equal'])->toBe(['ok' => [5]])
         ->and($observed['column_a_equal'])->toBe(['ok' => [1]])
         ->and($observed['column_case_equal'])->toBe(['ok' => [4]])
         ->and((int) $observed['column_shorter_sorts_first']['ok'])->toBe(1)
-        ->and($observed['case_key_collation'])->toBe(['ok' => $bin])
-        ->and($observed['case_key_order'])->toBe(['ok' => $byteOrder])
-        ->and($observed['case_key_range'])->toBe(['ok' => array_values(array_filter($byteOrder, fn ($s) => strcmp($s, 'a') > 0))])
+        // case_key_*: `(CASE JSON_TYPE(…) … END) COLLATE <bin>` is the collation design that
+        // contract 4.12 rejected (C1: refused on MySQL, 1267); recorded only. The code's key
+        // is DB-4b's binary cast, asserted in the next test.
         ->and((int) $observed['binary_trailing_space_equal']['ok'])->toBe(0)
         ->and((int) $observed['binary_case_equal']['ok'])->toBe(0)
         ->and((int) $observed['binary_role_grant']['ok'])->toBe(1);
