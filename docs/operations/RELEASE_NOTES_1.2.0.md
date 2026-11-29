@@ -385,7 +385,14 @@ No behaviour change; listed for operators who read the SQL.
   qualification; until the qualification summary records an engine, do not rely on its
   version. The audit is needed only on installations that ran 1.1.0 or earlier, which on
   MySQL and MariaDB were never supported.
-<!-- R5-F2 placeholder: when sec-plugin's commit lands (the legacy-users rewrite step merges legacy `read.users` into an existing `read.app_users` instead of replacing it, on every engine; also a docs-only fix for 1.1.2 on main), add one bullet here naming the change and that records already carrying `read.app_users` keep those grants. Do not add it before the commit exists. -->
+- **Legacy `users` rewrite keeps existing grants.** The step that rewrites a legacy
+  `read.users` ACL entry now adds those ids to an existing `read.app_users` list instead of
+  replacing it: existing entries first, then the legacy ones, without duplicates. A record
+  that already granted `app_users: [7]` and carried legacy `users: [9]` ends with
+  `app_users: [7, 9]`. The step as documented for 1.1.2 left `[9]`, so app user 7 lost
+  access; the 1.1.2 documentation is being corrected the same way. When `read.app_users`
+  exists but is not a list, the record is left unchanged. This holds on every engine, and the
+  MySQL and MariaDB audit step lists exactly the records the PostgreSQL one lists.
 - **Security filtering stays in SQL on every engine.** Record ACLs, search membership and
   hidden fields, and the relation reference check run in SQL on each engine;
   `mozia:deployment-check` fails if an engine would fall back to filtering in PHP.
