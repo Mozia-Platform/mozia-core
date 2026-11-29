@@ -259,18 +259,22 @@ without an event to the client. Treat events as hints and re-query.
 
 Search is on by default and has no switch to turn it off. It matches the term as a literal,
 case-insensitive substring of the record's serialised JSON, so it also matches key names
-and JSON syntax. Since 1.1.2 the collection gate and the record ACL are applied in the
-query before counting and paging, a record whose only match is in a field hidden from the
-caller is excluded before the count and the page, `%` and `_` are literal characters, and
-the route runs the same SDK rate limits as the records routes. What remains:
+and JSON syntax. Since 1.1.2 the collection gate, the record ACL and the fields hidden from
+the caller on each record are applied in the query before counting and paging, so
+`meta.total` is always present and exact; `%` and `_` are literal characters; and the
+route runs the same SDK rate limits as the records routes
+([FIELD_CONFIDENTIALITY.md](FIELD_CONFIDENTIALITY.md#hidden-fields-and-public-keys-n4)).
+What remains:
 
-- **A bound on hidden-field checks.** For a caller who may have fields hidden (app users,
-  public keys, Dashboard members), the hidden-field check covers at most
-  `mozia.search.max_exact_total` (default 1000) records. The bound is counted over the
-  records that caller may read in the searched collections and that carry
-  `field_access.hidden_fields`, never over the term's matches. Above it, those records are
-  left out of that caller's search, and `meta.total` is omitted. Master and secret keys see
-  every field and are not bounded.
+- **Search can hide more than the record body does, never less.** A dotted hidden name
+  such as `profile.ssn` makes the whole top-level `profile` key unsearchable for that
+  caller on that record, and a malformed hidden-field entry makes the record match no term
+  for that caller. The record itself is returned as usual by show and listing.
+- **Timing is not addressed.** Records that carry `field_access.hidden_fields` cost more to
+  match, so a search's duration can depend on how many such records the searched
+  collections hold, including records the caller cannot read.
+- **Certified on PostgreSQL only.** On other engines the hidden-field match is evaluated in
+  PHP, linear in the readable records that hide something from the caller.
 - **Substring only.** No ranking, stemming or full-text index.
 
 ### Identifiers and names
