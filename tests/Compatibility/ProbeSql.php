@@ -39,6 +39,8 @@ final class ProbeSql
 
     private const PG_SEARCH = 'App\Support\Database\Dialect\Postgres\PostgresSearchSql';
 
+    private const PG_ACL = 'App\Support\Database\Dialect\Postgres\PostgresRecordAclSql';
+
     private const REFS = 'App\Support\Database\Dialect\MySql\MySqlFamilyRelationReferenceSql';
 
     private const LOCKS = 'App\Support\Database\Dialect\MySql\MySqlFamilyLockingSql';
@@ -73,6 +75,7 @@ final class ProbeSql
         self::ACL.'::roleGrant' => ['acl.roleGrant'],
         self::ACL.'::anyValue' => ['acl.principalIdGrant.app_users', 'acl.roleGrant'],
         self::ACL.'::aclColumn' => ['acl.aclColumn'],
+        self::PG_ACL.'::aclColumn' => ['acl.aclColumn.pg'],
         self::SHAPE.'::topLevelIsList' => ['shape.topLevelIsList'],
         self::REGEX.'::matches' => ['regex.matches'],
         self::SEARCH.'::carriesHiddenFields' => ['search.carriesHiddenFields', 'search.appUser'],
@@ -302,6 +305,16 @@ final class ProbeSql
     public static function aclColumn(string $column): string
     {
         return $column;
+    }
+
+    /**
+     * PostgresRecordAclSql::aclColumn() (FileService, 80678c3): a column holding a NUL escape
+     * reads as NULL instead of failing the jsonb cast. The backslash is built with chr(92),
+     * never typed, so the escape cannot be decoded on its way to disk (QA2-CI-1).
+     */
+    public static function pgAclColumn(string $column): string
+    {
+        return "(CASE WHEN strpos(({$column})::text, '".chr(92)."u0000') > 0 THEN NULL ELSE ({$column})::jsonb END)";
     }
 
     // ---- MySqlFamilyRecordShapeSql (DB-21d) ------------------------------------------------
