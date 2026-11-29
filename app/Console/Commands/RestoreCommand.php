@@ -3,6 +3,8 @@
 namespace App\Console\Commands;
 
 use App\Support\Backup\BackupManifest;
+use App\Support\Backup\MaintenanceWindow;
+use App\Support\Backup\Tools\DatabaseDumpTool;
 use App\Support\Backup\Tools\DumpTools;
 use App\Support\Database\Dialect\DialectResolver;
 use App\Support\Database\Dialect\Engine;
@@ -95,7 +97,7 @@ class RestoreCommand extends Command
         }
 
         if ($restoredExternally) {
-            if (($mismatch = $this->externalRestoreMismatch($manifest)) !== null) {
+            if (($mismatch = $this->externalRestoreMismatch($manifest, $tool)) !== null) {
                 return $this->refuse("This database does not hold this backup: {$mismatch}. Restore its database.dump into an EMPTY database with the official client first, then run this again. Nothing was restored.");
             }
         } else {
@@ -162,6 +164,28 @@ class RestoreCommand extends Command
                 : 'Database restore FAILED. '.$source->label().' commits the DDL in a dump as it goes, so the target database may now hold part of the backup: drop and recreate it, empty, before running mozia:restore again. Uploaded files were not touched. '.$e->getMessage());
         }
 
+        // The restored database holds every table and row the backup counted (MySQL family;
+        // a no-op on PostgreSQL, whose restore is one transaction).
+        if (! $restoredExternally) {
+            try {
+                $tool->verifyRestored($manifest);
+            } catch (Throwable $e) {
+                $this->discardStaging($staging);
+
+                return $this->refuse('Database restore INCOMPLETE: '.$e->getMessage().' Drop and recreate the target database, empty, before running mozia:restore again. Uploaded files were not touched.');
+            }
+        }
+
+        // R-19-1 (ARCH_REVIEW_WAVE2 §20): close any window the source had open, so its token
+        // proves nothing here; the rows stay, so the counts still match (MySQL/MariaDB only).
+        try {
+            MaintenanceWindow::closeRestored();
+        } catch (Throwable $e) {
+            $this->discardStaging($staging);
+
+            return $this->refuse('RESTORE INCOMPLETE: the database is restored, but the maintenance window the source had open could not be closed ('.get_class($e).'). Set ended_at on every maintenance_windows row where it is empty, then run mozia:restore again with --database-restored-externally. Uploaded files were not touched.');
+        }
+
         // --- files into place ----------------------------------------------------------
         foreach ($staging as $disk => $path) {
             $root = $this->diskRoot($disk);
@@ -203,6 +227,10 @@ class RestoreCommand extends Command
             ? "  This code has {$pending} migration(s) newer than the backup: run `php artisan migrate`, then `php artisan mozia:deployment-check`."
             : '  Next: `php artisan mozia:deployment-check`, then `php artisan up` if the source was left in maintenance mode.');
 
+        if ($source->isMySqlFamily()) {
+            $this->line('  Backups with --database-dump are refused until you run `php artisan up`, then `php artisan down`: the restore closed the maintenance window the source had open.');
+        }
+
         return self::SUCCESS;
     }
 
@@ -213,13 +241,21 @@ class RestoreCommand extends Command
      *
      * @param  array<string, mixed>  $manifest
      */
-    protected function externalRestoreMismatch(array $manifest): ?string
+    protected function externalRestoreMismatch(array $manifest, DatabaseDumpTool $tool): ?string
     {
         try {
             $migrations = DB::table('migrations')->pluck('migration')->sort()->values()->all();
             $rows = DB::table('files')->count();
         } catch (Throwable) {
             return 'its migrations or files table cannot be read';
+        }
+
+        // Every table and its row count, as the backup counted them (QA2-DB12-2): a partial
+        // restore, or a restore of another dump, differs.
+        try {
+            $tool->verifyRestored($manifest);
+        } catch (Throwable $e) {
+            return rtrim(str_replace('The database does not hold this backup: ', '', $e->getMessage()), '.');
         }
 
         $expected = collect($manifest['migrations'] ?? [])->sort()->values()->all();

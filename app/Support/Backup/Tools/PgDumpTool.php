@@ -109,6 +109,8 @@ class PgDumpTool implements DatabaseDumpTool
             '--dbname='.(string) $this->connection->getConfig('database'), $file], 'pg_restore');
     }
 
+    public function verifyRestored(array $manifest): void {}
+
     public function restoresAtomically(): bool
     {
         return true;

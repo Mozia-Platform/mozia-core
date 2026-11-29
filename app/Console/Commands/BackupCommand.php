@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Support\Backup\BackupManifest;
+use App\Support\Backup\MaintenanceWindow;
 use App\Support\Backup\Tools\BackupToolUnavailable;
 use App\Support\Backup\Tools\DatabaseDumpTool;
 use App\Support\Backup\Tools\DumpTools;
@@ -75,15 +76,41 @@ class BackupCommand extends Command
             }
 
             if (! is_file($external) || ! is_readable($external)) {
-                return $this->refuse("Cannot read the database dump {$external}.");
+                return $this->refuse("Cannot read the database dump {$external}. Nothing was written.");
             }
 
-            // The maintenance-mode marker's age is when the window began. A dump older than
-            // it may miss writes made before the site went down.
-            $down = storage_path('framework/down');
+            // The window's token must be in the dump's data: a --single-transaction dump reads
+            // one snapshot taken when it starts, so the token is there only if the dump began
+            // after `php artisan down` recorded it (QA2-DB12-7). Exact whatever the client's
+            // time zone, and on every server that shares the database.
+            $window = MaintenanceWindow::current();
 
-            if (is_file($down) && filemtime($external) < filemtime($down)) {
-                return $this->refuse("The database dump {$external} is older than maintenance mode: writes made before `php artisan down` may be missing from it. Make the dump after `php artisan down`, then run mozia:backup again. Nothing was written.");
+            if ($window === null) {
+                return $this->refuse('There is no current maintenance window token, so the dump cannot be shown to come from this window. Run `php artisan up`, then `php artisan down` (Mozia records the window), make the dump, and run mozia:backup again. Nothing was written.');
+            }
+
+            // Every check on the dump itself runs now, before anything is written.
+            try {
+                $inspection = $tool->inspectExternal($external);
+            } catch (Throwable $e) {
+                return $this->refuse("The database dump {$external} cannot be used: ".$e->getMessage().' Nothing was written.');
+            }
+
+            $table = MaintenanceWindow::TABLE;
+            $outside = match (true) {
+                ! in_array($table, $inspection->tables, true) => "it does not include the {$table} table (made with --ignore-table or a table list?), so it cannot show which window it comes from",
+                in_array($window['token'], $inspection->tokens, true) => null,
+                $inspection->tokens === [] => "its {$table} rows hold no window token, so its snapshot was taken before `php artisan down` recorded this window",
+                default => "its {$table} rows hold only other windows' tokens, so its snapshot was taken before `php artisan down` recorded this window",
+            };
+
+            if ($outside !== null) {
+                return $this->refuse("The database dump {$external} was not made inside this maintenance window: {$outside}. Make a whole dump after `php artisan down`, then run mozia:backup again. Nothing was written.");
+            }
+
+            // Secondary: the dump's own completion time, read as UTC.
+            if (($problem = MaintenanceWindow::completionProblem($inspection->completedAt(), $window['started_at'], now()->toImmutable())) !== null) {
+                return $this->refuse("The database dump {$external} cannot be used: {$problem}. Then run mozia:backup again. Nothing was written.");
             }
         }
 
@@ -103,7 +130,7 @@ class BackupCommand extends Command
                 $tool->ensureUsable();
             }
         } catch (BackupToolUnavailable $e) {
-            return $this->refuse($e->getMessage().' If this container cannot run the client, make the dump on a host or in a sidecar with the official client and pass it with --database-dump (see BACKUP_RESTORE.md). Nothing was written.');
+            return $this->refuse($e->getMessage().' Nothing was written.');
         }
 
         $root = rtrim((string) $this->argument('destination'), '/');
@@ -116,6 +143,13 @@ class BackupCommand extends Command
         try {
             $manifest = $this->capture($tool, $directory, array_values(array_diff($disks, $externalDisks)), $externalDisks !== [], $external);
         } catch (Throwable $e) {
+            // An adopted dump that does not hold this database fails before anything is
+            // written: the directory is still empty, and only then is it removed (rmdir never
+            // removes a directory with something in it).
+            if (@rmdir($directory)) {
+                return $this->refuse('Backup FAILED: '.$e->getMessage().' Nothing was written.');
+            }
+
             // Whatever was written stays for inspection; without a manifest it cannot be restored.
             return $this->refuse('Backup FAILED: '.$e->getMessage()." Partial output left in {$directory}; it has no manifest and cannot be restored.");
         }

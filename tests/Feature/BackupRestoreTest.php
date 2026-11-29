@@ -4,6 +4,7 @@ use App\Casts\EncryptedPluginConfig;
 use App\Models\AppPlugin;
 use App\Models\User;
 use App\Support\Backup\BackupManifest;
+use App\Support\Backup\MaintenanceWindow;
 use App\Support\Backup\Tools\BackupToolUnavailable;
 use App\Support\Backup\Tools\DatabaseDumpTool;
 use App\Support\Backup\Tools\DumpTools;
@@ -145,6 +146,11 @@ function brTools(array $override = []): void
                 public function restore(string $file): void
                 {
                     $this->__call('restore', [$file]);
+                }
+
+                public function verifyRestored(array $manifest): void
+                {
+                    $this->__call('verifyRestored', [$manifest]);
                 }
 
                 public function restoresAtomically(): bool
@@ -316,16 +322,127 @@ test('backup refuses clearly when no compatible client is present, and writes no
 
 // --- MySQL 8.4 from a host or sidecar (owner decision on Q7) ------------------------------
 
-test('a dump made outside is taken in on MySQL and MariaDB only, and only if made after the site went down', function (): void {
-    $dump = brDir().'/sidecar.sql';
-    file_put_contents($dump, "-- MySQL dump\n");
-    touch($dump, time() - 3600);
+/**
+ * A dump of the database under test as the engine's own client writes it: a header naming
+ * this database and server, `apps` and the maintenance-window table with their data
+ * sections, the window's row when $token is given, and the completion trailer.
+ */
+function brDump(string $completedAt, ?string $token = null, bool $windowTable = true): string
+{
+    $server = (string) DB::selectOne('select version() as v')->v;
+    preg_match('/^\d+\.\d+\.\d+/', $server, $m);
+    $header = brEngine() === Engine::MySql
+        ? "-- MySQL dump 10.13  Distrib {$m[0]}, for Linux (x86_64)"
+        : "-- MariaDB dump 10.19-{$m[0]}-MariaDB, for Linux (x86_64)";
+    $file = brDir().'/sidecar.sql';
+    file_put_contents($file, "{$header}\n--\n-- Host: 127.0.0.1    Database: ".DB::connection()->getConfig('database')."\n-- ------------------------------------------------------\n-- Server version\t{$server}\n\n"
+        ."CREATE TABLE `apps` (\n  `id` bigint\n);\n\n--\n-- Dumping data for table `apps`\n--\n\n"
+        .($windowTable ? "CREATE TABLE `maintenance_windows` (\n  `id` bigint unsigned NOT NULL AUTO_INCREMENT,\n  `token` char(64) NOT NULL,\n  `started_at` datetime NOT NULL,\n  `ended_at` datetime DEFAULT NULL\n);\n\n--\n-- Dumping data for table `maintenance_windows`\n--\n\n" : '')
+        .($windowTable && $token !== null ? "INSERT INTO `maintenance_windows` VALUES (1,'{$token}','{$completedAt}',NULL);\n" : '')
+        ."\n-- Dump completed on {$completedAt}\n");
+
+    return $file;
+}
+
+test('php artisan down opens a window with a fresh token on MySQL and MariaDB, and up ends it', function (): void {
+    $windows = fn () => DB::table('maintenance_windows')->orderBy('id')->get(['token', 'ended_at']);
+
+    if (! brEngine()->isMySqlFamily()) {
+        // PostgreSQL's down and up do no database I/O at all (ARCH_REVIEW_WAVE2 §19).
+        $queries = [];
+        DB::listen(function ($query) use (&$queries): void {
+            $queries[] = $query->sql;
+        });
+
+        $this->artisan('down');
+        $this->artisan('up');
+
+        expect($queries)->toBe([])
+            ->and($windows())->toHaveCount(0);
+
+        return;
+    }
+
+    $this->artisan('down');
+    $first = $windows();
+    $this->artisan('up');
+    $afterUp = $windows();
+    $this->artisan('down');
+    $second = $windows();
+    $this->artisan('up');
+
+    expect($first)->toHaveCount(1)
+        ->and($first[0]->token)->toMatch('/^[0-9a-f]{64}$/')
+        ->and($first[0]->ended_at)->toBeNull()
+        ->and($afterUp[0]->ended_at)->not->toBeNull()
+        ->and($second)->toHaveCount(2)
+        ->and($second[1]->token)->toMatch('/^[0-9a-f]{64}$/')
+        ->and($second[1]->token)->not->toBe($first[0]->token)
+        ->and($second[1]->ended_at)->toBeNull()
+        ->and($windows()->whereNull('ended_at'))->toHaveCount(0);
+});
+
+test('a dump made outside is taken in on MySQL and MariaDB only, and only if its data holds this window\'s token', function (): void {
     $this->artisan('down');
 
     try {
+        if (! brEngine()->isMySqlFamily()) {
+            $this->artisan('mozia:backup', ['destination' => brDir(), '--database-dump' => brDir().'/any.sql'])
+                ->expectsOutputToContain('--database-dump is for MySQL and MariaDB')
+                ->assertExitCode(1);
+
+            return;
+        }
+
+        $token = MaintenanceWindow::current()['token'] ?? null;
+        $now = now()->utc();
+        $destination = brDir();
+        expect($token)->not->toBeNull();
+
+        // The table left out of the dump (--ignore-table): no proof either way.
+        $this->artisan('mozia:backup', ['destination' => $destination, '--database-dump' => brDump($now->format('Y-m-d H:i:s'), $token, windowTable: false)])
+            ->expectsOutputToContain('does not include the maintenance_windows table')
+            ->assertExitCode(1);
+
+        // No row with a token: the dump's snapshot predates `down` (whatever its time says).
+        $this->artisan('mozia:backup', ['destination' => $destination, '--database-dump' => brDump($now->format('Y-m-d H:i:s'))])
+            ->expectsOutputToContain('was not made inside this maintenance window: its maintenance_windows rows hold no window token')
+            ->assertExitCode(1);
+
+        // Another window's token is no better.
+        $this->artisan('mozia:backup', ['destination' => $destination, '--database-dump' => brDump($now->format('Y-m-d H:i:s'), str_repeat('0', 64))])
+            ->expectsOutputToContain("hold only other windows' tokens")
+            ->assertExitCode(1);
+
+        // The token, but a completion time ahead of this clock (A-17-1, secondary).
+        $this->artisan('mozia:backup', ['destination' => $destination, '--database-dump' => brDump($now->copy()->addHour()->format('Y-m-d H:i:s'), $token)])
+            ->expectsOutputToContain('run the dump client with TZ=UTC')
+            ->assertExitCode(1);
+
+        // The token and an in-window time: the window checks pass, and the dump is then
+        // refused only because it does not hold this whole database.
+        $this->artisan('mozia:backup', ['destination' => $destination, '--database-dump' => brDump($now->format('Y-m-d H:i:s'), $token)])
+            ->expectsOutputToContain('does not hold this database as it is now')
+            ->doesntExpectOutputToContain('maintenance window')
+            ->assertExitCode(1);
+
+        expect(File::glob("{$destination}/mozia-backup-*"))->toBe([]);
+    } finally {
+        $this->artisan('up');
+    }
+});
+
+test('a dump made outside is refused when there is no current window token', function (): void {
+    $this->artisan('down');
+    MaintenanceWindow::close();
+
+    try {
         $expected = brEngine()->isMySqlFamily()
-            ? 'older than maintenance mode'
+            ? 'There is no current maintenance window token'
             : '--database-dump is for MySQL and MariaDB';
+
+        // On PostgreSQL the option is refused before the file is read.
+        $dump = brEngine()->isMySqlFamily() ? brDump(now()->utc()->format('Y-m-d H:i:s')) : brDir().'/any.sql';
 
         $this->artisan('mozia:backup', ['destination' => brDir(), '--database-dump' => $dump])
             ->expectsOutputToContain($expected)
@@ -352,9 +469,37 @@ test('a database restored outside is accepted only when it holds the backup', fu
         ->expectsOutputToContain('This database does not hold this backup: 0 file row(s) here, 5 in the backup')
         ->assertExitCode(1);
 
-    $this->artisan('mozia:restore', ['backup' => brBackup(), '--yes' => true, '--database-restored-externally' => true])
-        ->expectsOutputToContain('Restore complete and verified.')
-        ->assertExitCode(0);
+    // R-19-1 (ARCH_REVIEW_WAVE2 §20): a backup taken during a window carries that open
+    // window. The restore closes it -- rows kept, so the counts still match -- and external
+    // dumps are refused until a new `down` opens a window of this installation.
+    $this->artisan('down');
+
+    try {
+        $sourceToken = str_repeat('ab', 32);
+        DB::table('maintenance_windows')->insert(['token' => $sourceToken, 'started_at' => now()->utc(), 'ended_at' => null]);
+        $rows = DB::table('maintenance_windows')->count();
+
+        $this->artisan('mozia:restore', ['backup' => brBackup(), '--yes' => true, '--database-restored-externally' => true])
+            ->expectsOutputToContain('Restore complete and verified.')
+            ->expectsOutputToContain('refused until you run `php artisan up`, then `php artisan down`')
+            ->assertExitCode(0);
+
+        expect(DB::table('maintenance_windows')->whereNull('ended_at')->count())->toBe(0)
+            ->and(DB::table('maintenance_windows')->count())->toBe($rows)
+            ->and(MaintenanceWindow::current())->toBeNull();
+
+        $this->artisan('mozia:backup', ['destination' => brDir(), '--database-dump' => brDump(now()->utc()->format('Y-m-d H:i:s'), $sourceToken)])
+            ->expectsOutputToContain('There is no current maintenance window token')
+            ->assertExitCode(1);
+
+        $this->artisan('up');
+        $this->artisan('down');
+
+        expect(MaintenanceWindow::current())->not->toBeNull()
+            ->and(MaintenanceWindow::current()['token'])->not->toBe($sourceToken);
+    } finally {
+        $this->artisan('up');
+    }
 });
 
 // --- the deployment check sees a wrong key ----------------------------------------------

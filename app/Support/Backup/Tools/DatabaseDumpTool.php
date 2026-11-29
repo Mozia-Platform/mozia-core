@@ -74,6 +74,15 @@ interface DatabaseDumpTool
 
     public function restore(string $file): void;
 
+    /**
+     * After a restore (here or with the official client outside), throw unless the database
+     * holds what the backup recorded. A no-op where the restore is one transaction of a dump
+     * that cannot be partial (PostgreSQL), or where the backup recorded no counts.
+     *
+     * @param  array<string, mixed>  $manifest
+     */
+    public function verifyRestored(array $manifest): void;
+
     /** True when a failed restore leaves the target as it was (one transaction). */
     public function restoresAtomically(): bool;
 }
