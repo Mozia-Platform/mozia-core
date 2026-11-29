@@ -5,6 +5,10 @@ namespace App\Support\Database\Dialect\MySql;
 use App\Support\Database\Dialect\Contracts\RegexSql;
 use App\Support\Query\Regex\PortableRegex;
 use App\Support\Query\Regex\RegexFlavour;
+use Illuminate\Database\Connection;
+use Illuminate\Database\MySqlConnection;
+use Illuminate\Database\QueryException;
+use PDOException;
 
 /**
  * MySQL's REGEXP is ICU, MariaDB's is PCRE2. One rendering serves both, because each
@@ -22,6 +26,9 @@ use App\Support\Query\Regex\RegexFlavour;
  */
 class MySqlFamilyRegexSql implements RegexSql
 {
+    /** ER_REGEXP_ERROR: MariaDB's code for every PCRE2 failure, error or warning. */
+    protected const MARIADB_REGEX_ERROR = 1139;
+
     public function matches(string $expr): string
     {
         return "{$expr} REGEXP ?";
@@ -30,5 +37,38 @@ class MySqlFamilyRegexSql implements RegexSql
     public function render(PortableRegex $regex): string
     {
         return $regex->render(new RegexFlavour(prefix: '(?-imsx)', anyChar: '(?s:.)', start: '^', end: '\z'));
+    }
+
+    /**
+     * Probe run 173, C2: when PCRE2 gives up (match limit, depth limit), MariaDB does not
+     * fail the statement. It adds Warning 1139 "Regex error 'match limit exceeded'" and
+     * treats the row as not matching, so a backtracking-heavy pattern silently dropped rows.
+     * The warning is read back right after the statement and raised as the error MariaDB
+     * would have given, which the classifier maps to the time limit (422).
+     *
+     * MySQL's ICU raises its limits as errors (3698, 3699), so nothing is read there. Whether
+     * the server is MariaDB comes from the PDO server version, without a query.
+     *
+     * @throws QueryException
+     */
+    public function raiseSuppressedFailure(Connection $connection): void
+    {
+        if (! $connection instanceof MySqlConnection || ! $connection->isMaria()) {
+            return;
+        }
+
+        foreach ($connection->select('SHOW WARNINGS') as $warning) {
+            $row = array_change_key_case((array) $warning, CASE_LOWER);
+
+            if ((int) ($row['code'] ?? 0) !== self::MARIADB_REGEX_ERROR) {
+                continue;
+            }
+
+            $message = (string) ($row['message'] ?? 'Regex error');
+            $pdo = new PDOException($message);
+            $pdo->errorInfo = ['HY000', self::MARIADB_REGEX_ERROR, $message];
+
+            throw new QueryException($connection->getName(), 'SHOW WARNINGS', [], $pdo);
+        }
     }
 }

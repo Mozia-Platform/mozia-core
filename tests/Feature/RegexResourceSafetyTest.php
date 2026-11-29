@@ -324,27 +324,36 @@ it('answers a timeout during a $regex read with a 422 that carries no SQL', func
     }
 });
 
-it('never answers 500 for a pattern a backtracking engine finds expensive', function (): void {
+it('answers a pattern a backtracking engine gives up on with 422, never 500 and never silently', function (string $pattern, string $title): void {
     $f = rrs();
     Record::factory()->create([
         'app_id' => $f['app']->id,
         'collection_id' => $f['collection']->id,
-        'data' => ['title' => str_repeat('a', 40).'b'],
+        'data' => ['title' => $title],
         'acl' => ['read' => ['public' => true]],
     ]);
 
-    // Exponential for ICU and PCRE2 backtracking (MySQL stops it at regexp_time_limit,
-    // MariaDB at PCRE2's match limit or max_statement_time); linear for PostgreSQL's ARE.
-    $response = rrsGet($this, $f, '^(a|a)*$');
+    // Exponential for ICU and PCRE2 backtracking, linear for PostgreSQL's ARE. MySQL stops at
+    // regexp_time_limit (3699). MariaDB's PCRE2 stops at its match limit with only a WARNING
+    // and reads the row as "no match" (probe run 173, C2): the read must still say so.
+    $response = rrsGet($this, $f, $pattern);
 
-    expect($response->status())->toBeIn([200, 422]);
+    if (rrsEngine() === Engine::Postgres) {
+        expect($response->status())->toBe(200)
+            ->and(rrsTitles($response))->toBe([]);
 
-    if ($response->status() === 422) {
-        expect($response->json('errors.where.0'))->toContain('time limit');
-    } else {
-        expect(rrsTitles($response))->toBe([]);
+        return;
     }
-});
+
+    expect($response->status())->toBe(422)
+        ->and($response->json('errors.where.0'))->toContain('time limit')
+        ->and($response->getContent())->not->toContain('SQLSTATE');
+})->with([
+    // The PRB-13 cases from probe run 173.
+    'nested plus' => ['^(a+)+$', str_repeat('a', 30).'!'],
+    'alternation inside plus' => ['^((a|aa)+)+$', str_repeat('a', 40).'b'],
+    'alternation inside star' => ['^(a|a)*$', str_repeat('a', 40).'b'],
+]);
 
 it('applies the limit to the regex read only, and restores the session setting', function (): void {
     $f = rrs();

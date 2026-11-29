@@ -26,6 +26,9 @@ class RecordQueryBuilder
     /** O24: the answer to a NUL character in a query value, under `errors.where`. */
     public const NUL_IN_WHERE = 'Query values may not contain the NUL character (U+0000).';
 
+    /** True while a read carrying `$regex` runs; afterRegexStatement() checks only then. */
+    protected bool $regexRead = false;
+
     /**
      * Build a query from a QueryDTO without executing. Used for EXPLAIN / DevTools.
      */
@@ -63,7 +66,25 @@ class RecordQueryBuilder
             return $this->run($collection, $query, $scope, $decoded);
         }
 
-        return $this->boundedRegexRead($query->conditions, fn (): array => $this->run($collection, $query, $scope, $decoded));
+        $this->regexRead = true;
+
+        try {
+            return $this->boundedRegexRead($query->conditions, fn (): array => $this->run($collection, $query, $scope, $decoded));
+        } finally {
+            $this->regexRead = false;
+        }
+    }
+
+    /**
+     * C2: after each statement of a `$regex` read, let the engine raise what it only warned
+     * about (MariaDB's PCRE2 match limit), inside boundedRegexRead(), so it is classified and
+     * answered 422 like a timeout rather than read as "no match".
+     */
+    protected function afterRegexStatement(): void
+    {
+        if ($this->regexRead) {
+            $this->dialect()->regex()->raiseSuppressedFailure(Record::query()->getConnection());
+        }
     }
 
     /**
@@ -155,6 +176,9 @@ class RecordQueryBuilder
         $scoped = $scope !== null ? ['acl_scoped' => true] : [];
 
         $total = $query->includeTotal ? $builder->count() : null;
+        if ($query->includeTotal) {
+            $this->afterRegexStatement();
+        }
 
         if ($query->usesKeyset()) {
             return [...$this->executeCursorQuery($builder, $query, $total, $collection, $decoded), ...$scoped];
@@ -166,6 +190,7 @@ class RecordQueryBuilder
             ->skip($query->skip)
             ->take($query->limit)
             ->get();
+        $this->afterRegexStatement();
 
         return ['items' => $items, 'total' => $total, ...$scoped];
     }
@@ -207,6 +232,7 @@ class RecordQueryBuilder
         $this->applyOrdering($builder, $query->orders, $collection, reverse: ! $forward);
 
         $items = $builder->take($query->limit + 1)->get();
+        $this->afterRegexStatement();
 
         $hasMore = $items->count() > $query->limit;
         if ($hasMore) {

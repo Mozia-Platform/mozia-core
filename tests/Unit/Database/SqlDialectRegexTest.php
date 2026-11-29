@@ -112,6 +112,47 @@ describe('DB-5 portable regex and limits', function () {
         expect($session->withStatementTimeout(250, fn () => 'rows'))->toBe('rows');
     });
 
+    test('a PCRE2 limit MariaDB only warns about is raised as the error the classifier reads (C2)', function () {
+        $connection = Mockery::mock(Illuminate\Database\MariaDbConnection::class);
+        $connection->shouldReceive('isMaria')->andReturn(true);
+        $connection->shouldReceive('getName')->andReturn('mariadb');
+        $connection->shouldReceive('select')->once()->with('SHOW WARNINGS')->andReturn([
+            (object) ['Level' => 'Warning', 'Code' => 1265, 'Message' => 'Data truncated'],
+            (object) ['Level' => 'Warning', 'Code' => 1139, 'Message' => "Regex error 'match limit exceeded'"],
+        ]);
+
+        try {
+            (new MySqlFamilyRegexSql)->raiseSuppressedFailure($connection);
+            $this->fail('the warning was expected to be raised');
+        } catch (QueryException $e) {
+            expect($e->errorInfo)->toBe(['HY000', 1139, "Regex error 'match limit exceeded'"])
+                ->and((new MySqlFamilyQueryErrorClassifier)->classify($e))->toBe(QueryErrorKind::StatementTimeout);
+        }
+    });
+
+    test('no PCRE2 warning, or a server that raises its own limits, leaves the read alone (C2)', function () {
+        $quiet = Mockery::mock(Illuminate\Database\MariaDbConnection::class);
+        $quiet->shouldReceive('isMaria')->andReturn(true);
+        $quiet->shouldReceive('select')->once()->with('SHOW WARNINGS')->andReturn([
+            (object) ['Level' => 'Note', 'Code' => 1003, 'Message' => 'plan'],
+        ]);
+
+        // MySQL's ICU fails the statement itself (3698, 3699): no extra round trip.
+        $mysql = Mockery::mock(Illuminate\Database\MySqlConnection::class);
+        $mysql->shouldReceive('isMaria')->andReturn(false);
+        $mysql->shouldNotReceive('select');
+
+        // PostgreSQL never only warns.
+        $postgres = Mockery::mock(Connection::class);
+        $postgres->shouldNotReceive('select');
+
+        (new MySqlFamilyRegexSql)->raiseSuppressedFailure($quiet);
+        (new MySqlFamilyRegexSql)->raiseSuppressedFailure($mysql);
+        (new PostgresRegexSql)->raiseSuppressedFailure($postgres);
+
+        expect(true)->toBeTrue();
+    });
+
     test('the MySQL family states the D3 limit once its session concern is in', function () {
         expect((new DialectResolver)->for(regexConnection('mariadb'))->capabilities()->statementTimeout)->toBeTrue()
             ->and((new DialectResolver)->for(regexConnection('mysql'))->capabilities()->statementTimeout)->toBeTrue()
