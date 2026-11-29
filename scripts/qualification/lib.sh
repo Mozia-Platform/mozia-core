@@ -187,11 +187,19 @@ digest() {
     done
 }
 # numbers_sql <n> -- MySQL family: a derived table `g` with column `n` = 1..<n> (at most
-# 1,000,000), from six cross-joined digit tables: no generate_series, no recursion limit.
+# 1,000,000), from cross-joined digit tables: no generate_series, no recursion limit. Only as
+# many digit tables as <n> needs, so 5 rows read 10 and 100,000 rows read 100,000.
 numbers_sql() {
-    [ "$1" -le 1000000 ] || { echo "numbers_sql: at most 1000000, got $1" >&2; return 1; }
+    [ "$1" -ge 1 ] && [ "$1" -le 1000000 ] || { echo "numbers_sql: 1 to 1000000, got $1" >&2; return 1; }
     local d="(select 0 d union all select 1 union all select 2 union all select 3 union all select 4 union all select 5 union all select 6 union all select 7 union all select 8 union all select 9)"
-    printf '(select a.d + 10*b.d + 100*c.d + 1000*e.d + 10000*f.d + 100000*h.d + 1 as n from %s a cross join %s b cross join %s c cross join %s e cross join %s f cross join %s h having n <= %s) g' "$d" "$d" "$d" "$d" "$d" "$d" "$1"
+    local from="" expr="" i=0 scale=1
+    while :; do
+        from="${from:+$from cross join }$d t$i"
+        expr="${expr:+$expr + }$scale*t$i.d"
+        i=$((i + 1)) scale=$((scale * 10))
+        [ "$scale" -ge "$1" ] && break
+    done
+    printf '(select %s + 1 as n from %s having n <= %s) g' "$expr" "$from" "$1"
 }
 # tables_in <db> -- base tables in that database
 tables_in() {

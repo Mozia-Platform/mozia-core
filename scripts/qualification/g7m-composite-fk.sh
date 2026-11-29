@@ -26,6 +26,8 @@ trap 'dropdbs $DB $DB2; rm -rf "$W"/st "$W"/st2' EXIT
 newkey "$W/key"; newdb $DB; newstorage "$W/st"
 composite() { myq "$1" "select count(*) from information_schema.table_constraints where constraint_schema = database() and table_name = 'records' and constraint_type = 'FOREIGN KEY' and constraint_name = '$KEY'"; }
 fk_refused() { myq "$1" "$2" 2>&1 | grep -c 'foreign key constraint fails'; }
+# Refused by the named constraint: MySQL and MariaDB print "CONSTRAINT `<name>` FOREIGN KEY".
+fk_refused_by() { myq "$1" "$2" 2>&1 | grep -cF "CONSTRAINT \`$3\`"; }
 # pre_p8 <db> <storage>: migrate, then roll back P8 and every migration after it
 pre_p8() {
     env_run "$1" "$2" "$W/key" php artisan migrate --force >/dev/null 2>&1
@@ -59,7 +61,7 @@ t1=$(now)
 expect "upgrade migrate exit" "$rc" "0"
 log "upgrade wall time: $(php -r "echo round($t1-$t0,2);") s for ${TOTAL} records (this runner; InnoDB copies the table to add a key; not a production estimate)"
 expect "composite key after the upgrade" "$(composite $DB)" "1"
-expect "cross-app insert (app 1 into app 2's collection) refused" "$(fk_refused $DB "insert into records(app_id,collection_id,data,created_at,updated_at) values(1,3,'{}',now(),now())")" "1"
+expect "cross-app insert (app 1 into app 2's collection) refused by $KEY" "$(fk_refused_by $DB "insert into records(app_id,collection_id,data,created_at,updated_at) values(1,3,'{}',now(),now())" "$KEY")" "1"
 expect "missing-collection insert refused" "$(fk_refused $DB "insert into records(app_id,collection_id,data,created_at,updated_at) values(1,999,'{}',now(),now())")" "1"
 env_run $DB "$W/st" "$W/key" php artisan tinker --execute 'app(\Modules\Collections\app\Services\CollectionService::class)->delete(\Modules\Collections\app\Models\Collection::query()->where("name","doomed")->firstOrFail());' >/dev/null 2>&1
 expect "records of the deleted collection" "$(myq $DB 'select count(*) from records where collection_id=2')" "0"
@@ -82,6 +84,9 @@ expect "upgrade refused over cross-app records: exit non-zero" "$([ "$rc" != 0 ]
 expect "refusal names P8" "$(echo "$out" | grep -q 'P8: refusing' && echo yes)" "yes"
 expect "records unchanged by the refused upgrade" "$(digest_records $DB2 | tr '\n' ' ')" "$before"
 expect "no composite key added" "$(composite $DB2)" "0"
+# The migration refuses before its first DDL: no unique key on collections, and not recorded.
+expect "no unique key (id, app_id) on collections" "$(myq $DB2 "select count(*) from information_schema.statistics where table_schema = database() and table_name = 'collections' and index_name = 'collections_id_app_id_unique'")" "0"
+expect "the P8 migration is not recorded as run" "$(myq $DB2 "select count(*) from migrations where migration = '$P8'")" "0"
 expect "mozia:records-orphans reports them" "$(env_run $DB2 "$W/st2" "$W/key" php artisan mozia:records-orphans 2>&1 | grep -cE '^5 record\(s\) whose')" "1"
 
 finish

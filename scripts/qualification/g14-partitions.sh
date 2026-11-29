@@ -18,6 +18,10 @@
 # On MySQL and MariaDB (MOZQ_DB_ENGINE) partitioning is PostgreSQL-only (D7): the gate asserts
 # that it is not applicable -- PartitionManager reports unsupported and creates nothing,
 # records stay readable and writable in `records`, and deployment-check reports the D7 INFO.
+#
+# Needs DB-3 in the tree on the MySQL family: the D7 text of deployment-check's partitions
+# line is DB-3's (feat/db-engine-requirements-01); before it, that check fails. The pg path
+# needs nothing new.
 
 MOZQ_GATE=G14 MOZQ_ENGINES="pgsql mysql mariadb"
 source "$(dirname "$0")/lib.sh"
