@@ -36,6 +36,12 @@ have.
 | | `{"qty": {"$regex": "^4"}}` over `{"qty": 42}` | matched | **not matched** (numbers never match) | use `$gte`/`$lt` on numbers |
 | [String order and range comparison](#strings-compare-and-sort-in-code-point-order-d4-pgc-4) use code-point order | `order=name` over `"a"`, `"B"`, `"é"` | `a`, `B`, `é` | **`B`, `a`, `é`** | sort case-insensitively in the client, or sort on a lowercased copy |
 | | `{"name": {"$gt": "a"}}` over `{"name": "B"}` | matched | **not matched** (`"B"` < `"a"`) | compare a lowercased copy |
+| [Operand types are checked](#query-operands-of-the-wrong-type-get-422-pgc-13) | `{"v": {"$eq": ["a"]}}` over `{"v": "a"}` | `200`, matched | **`422`** | write `{"v": {"$eq": "a"}}` |
+| | `{"v": {"$gt": ["m"]}}` | `200`, compared with `"m"` | **`422`** | write `{"v": {"$gt": "m"}}` |
+| | `{"v": {"$gt": null}}` | `200`, no rows | **`422`** | drop the condition, or use `$exists` |
+| | `{"v": {"$gt": true}}`, `{"v": {"$eq": ["a", "b"]}}` | `500` | **`422`** | compare with a number or a string |
+| [App-user file listing follows the read rule](#app-user-file-listing-follows-the-single-file-read-rule-pgc-14) | a file shared through `read.app_users`, or whose `read.users` is an object | not listed | **listed** | none needed |
+| | a file whose `read.users` holds `5.0`, listed by app user 5 | listed | **not listed** | store integer ids (`5`) |
 
 #### Search matches field names and string values (D1, PGC-1)
 
@@ -124,6 +130,54 @@ ASCII: `["B", "a", "é"]` sorts as `B`, `a`, `é`, where an `en_US` locale gave 
 lowercased copy of the field to sort and compare on. Credentials and identities (emails, keys)
 are not affected: they keep exact comparison.
 
+#### Query operands of the wrong type get 422 (PGC-13)
+
+On every engine, PostgreSQL included, a record query is refused with `422` before any SQL
+runs when:
+
+- a range operator (`$gt`, `$gte`, `$lt`, `$lte`) has an operand that is neither a number nor
+  a string (for example `null`, `true`, a list or an object). The message names the operator
+  and the field, for example "$gt for v requires a number or a string.";
+- `$eq`, `$ne`, `$in` or `$nin` has a list or object operand, or a `$in`/`$nin` list contains
+  a list or object element.
+
+What these requests got on PostgreSQL in 1.1.2:
+
+- **`200` with a result, now `422`:** a one-element list or one-member object operand was
+  compared as its single value. `{"v": {"$eq": ["a"]}}` matched records whose `v` is `"a"`,
+  and `{"v": {"$gt": ["m"]}}` compared `v` with `"m"`. This was not documented behaviour.
+- **`200` with no rows, now `422`:** a range with a `null` operand.
+- **`500`, now `422`:** any other list or object operand, and a range with a boolean operand.
+
+The same operands are refused wherever a `where` filter is accepted, with the same
+`422 VALIDATION_ERROR` under `errors.where`: the records listing, realtime subscriptions (at
+subscribe time) and DevTools query explain. On 1.1.2 a realtime subscription accepted them
+and its events were matched against them loosely: for example `{"v": {"$eq": ["a"]}}` matched
+events whose `v` is the list `["a"]`. Such a subscription is now refused when you subscribe.
+
+Only new subscribe requests are refused. A subscription stored before the upgrade with one of
+these operands keeps its 1.1.2 loose matching until it ends; it does not fail. To apply the
+new rule at once, ask clients to subscribe again.
+
+**Migration advice:** compare with numbers or strings only. To test for presence or absence,
+use `$exists`; to test for a JSON `null`, use `$eq: null`.
+
+#### App-user file listing follows the single-file read rule (PGC-14)
+
+An app user's file listing now applies the same rule as reading a single file, on every
+engine. On PostgreSQL in 1.1.2 the listing differed from that rule:
+
+| File ACL | 1.1.2 listing | 1.2.0 listing |
+|---|---|---|
+| `read.app_users` grants the app user | not listed | **listed** |
+| `read.users` stored as an object (for example `{"a": 5}`) rather than a list, granting the app user | not listed | **listed** |
+| `read.users` holds the id as a float (`5.0`) | listed for app user 5 | **not listed** |
+
+The listing never shows a file that the single-file read refuses. Reading each of these files
+gives the same answer as in 1.1.2.
+
+**Migration advice:** store ids in file ACLs as integers (`5`).
+
 ### Breaking for edge data
 
 These change results only for data of an unusual shape.
@@ -133,9 +187,10 @@ These change results only for data of an unusual shape.
 | [Mixed-type ordering](#mixed-type-ordering-d4a-pgc-5) | `order=v` over `"b"`, `{"x": 1}`, `2` | `2`, then `"b"` and `{"x": 1}` ordered by their text | `2`, `"b"`, `{"x": 1}` (objects and lists last) |
 | [Top-level `data` and `included` always objects](#record-data-and-included-are-always-json-objects-pgc-8) | a record whose every field is hidden from the caller | `"data": []` | `"data": {}` |
 | | a record stored as `{"0": "a", "1": "b"}` | `"data": ["a", "b"]` | `"data": {"0": "a", "1": "b"}` |
-| [Nested `0`…`n-1` maps](#nested-0n-1-maps-and-negative-zero-are-canonicalised-on-write-pgc-9) | write `{"m": {"1": "b", "0": "a"}}` | write response: an object; later reads: a list | write response and later reads: `["a", "b"]` |
+| [Nested `0`…`n-1` maps](#nested-0n-1-maps-are-canonicalised-on-write-pgc-9) | write `{"m": {"1": "b", "0": "a"}}` | write response: an object; later reads: a list | write response and later reads: `["a", "b"]` |
 | [Legacy list-shaped records](#legacy-list-shaped-records) | a pre-1.2.0 record stored as a top-level list, searched for one of its values | found | not found until converted |
 | [Unsupported drivers](#unsupported-drivers-sqlite) | a record listing on SQLite | evaluated in PHP | `500` |
+| [NUL in a file ACL](#a-nul-character-in-a-file-acl-is-refused-on-upload) | a file upload whose ACL has a NUL in a key or a string | stored | **`422`** on `acl` |
 
 #### Mixed-type ordering (D4a, PGC-5)
 
@@ -158,13 +213,17 @@ that search and field filters see (`where: {"0": …}` matches them).
 Clients that call the REST API directly and test `data` for an array must accept an object.
 The official SDKs need no change: they already turn a list-shaped `data` into an object.
 
-#### Nested `0`…`n-1` maps and negative zero are canonicalised on write (PGC-9)
+#### Nested `0`…`n-1` maps are canonicalised on write (PGC-9)
 
 Below the top level, a map whose keys are exactly `"0"` … `"n-1"`, **in any order**, is stored,
 returned by the write and returned by every later read as the list of its values. On 1.1.2 a
 map written out of order (`{"1": "b", "0": "a"}`) came back as an object in the create response
 and as a list afterwards; now the write response equals the next read. Nested `{}` is still
-stored as `[]`. `-0.0` is stored as `0.0`. Integers and floats otherwise keep their type.
+stored as `[]`.
+
+Numbers keep the representation 1.1.2 gave them: `-0.0` is stored and served as the integer
+`0`, and a float with a zero fraction such as `100.0` is stored and served as `100`, as in
+1.1.2. Other floats stay floats.
 
 **Migration advice:** as before, use keys that are not the sequence `"0"` … `"n-1"` (for
 example `"k0"`) when you need an object.
@@ -194,6 +253,13 @@ A record listing, search, field filters and analytics dates on an unsupported da
 (for example SQLite) answer `500` instead of being evaluated in PHP or with another engine's
 SQL. This affects development and test setups only: production installations on such a driver
 are refused by `mozia:deployment-check`.
+
+#### A NUL character in a file ACL is refused on upload
+
+A file upload whose ACL contains a NUL character (U+0000) anywhere, in a key or in a string at
+any depth, is refused with `422 VALIDATION_ERROR` on `acl`, and nothing is stored. The message
+never echoes the value. This is the file counterpart of the record rule
+([PGC-10](#a-nul-character-is-refused-with-422-pgc-10)).
 
 ## Security and integrity tightenings
 
@@ -261,6 +327,29 @@ A relation value that is a numeric-looking string with Unicode spaces (for examp
 non-breaking space around the digits) no longer makes deleting the record it points at answer
 `500`. The value is read with an explicit ASCII whitespace rule on every engine, and the
 delete gets its normal answer.
+
+### Public files in the app-user file listing on MariaDB
+
+**Public files on MariaDB** are listed again. They were left out, because MariaDB compared the
+stored `true` differently. See also
+[PGC-14](#app-user-file-listing-follows-the-single-file-read-rule-pgc-14).
+
+### A stored file ACL with a NUL no longer breaks the file listing on PostgreSQL
+
+On PostgreSQL, one stored file ACL containing a NUL character (possible before 1.2.0, through
+an id list sent as an object) made every app-user file listing of that app answer `500`. The
+listing now works, and such a file is listed only for its uploader; a single-file read still
+applies the file's ACL as stored. An ACL that contains the literal text `\u0000` is treated
+the same way, which can only hide that file from other app users, never show it to them. On
+MySQL and MariaDB such a stored file still follows its grants.
+
+### A malformed file ACL denies instead of answering 500
+
+A file whose stored ACL holds a scalar `read` or `write` (a string, number or boolean instead
+of a grant object) made a single-file read, download or write by an app user answer `500`.
+It now denies access instead. The uploader keeps access, and `read.public: true` still grants
+read. The file listing already left such files out, so the listing and single-file reads now
+agree.
 
 ### DevTools and Dashboard listings
 
