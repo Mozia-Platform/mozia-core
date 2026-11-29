@@ -54,11 +54,14 @@ every app user the collection lets read.
 against a key that can write.** A key holding `records.update` or `records.delete`
 (`rest_api_key`, `write` and `admin`, unless its `scopes` leave them out) may update or
 delete **any** record of its app, whatever its ACL, including records it gets `404` for on
-`GET`. The update response returns the full record (every field, `acl` and `created_by`),
-also for an update that sends no change, and the key can rewrite the record's ACL. What
-the read rule withholds from such a key is passive and bulk reading: show, listing,
-`?include=` and search leave those records out (realtime differs for `read.public: true`,
-above). Treat a key that can write records as able to reach every record of its app, and
+`GET`, and the key can rewrite the record's ACL. What the read rule withholds from such a
+key is passive and bulk reading: show, listing, `?include=` and search leave those records
+out (realtime differs for `read.public: true`, above). Since 1.1.2 the write response does
+not return such a record either: a create or update of a record the key cannot `GET`
+afterwards (including any record, for a key scoped without `records.read`) answers with a
+receipt, `{"id", "app_id", "collection_id", "readable": false, "created_at", "updated_at"}`,
+and no `data`, `acl` or `created_by`. A record the key can `GET` comes back as `GET`
+returns it. Treat a key that can write records as able to reach every record of its app, and
 keep it server-side. A key scoped with `records.delete` but without `records.update` can
 delete records it cannot read. A key write stores `created_by = null`: the record has no
 app-user owner, so only keys and the Dashboard can change its ACL afterwards.
