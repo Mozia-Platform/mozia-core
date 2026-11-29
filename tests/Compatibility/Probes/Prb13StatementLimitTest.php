@@ -128,3 +128,62 @@ it('PRB-13 a malformed pattern and a runaway pattern raise the classified codes'
         expect($observed['malformed']['error'] ?? null)->toBe(1139);
     }
 })->with(ProbeTargets::ALL)->group('PRB-13');
+
+/*
+ * DB-5 (26a3cf1) tests its limit with SLEEP() inside a query, because SLEEP() alone returns
+ * 1 when interrupted instead of failing. This pins that form: under the limit, a query that
+ * calls SLEEP() per row fails with the timeout code on both engines, while a bare
+ * SELECT SLEEP() is only recorded.
+ */
+it('PRB-13 SLEEP() inside a query fails with the timeout code', function (string $engine): void {
+    $db = ProbeTargets::connect($engine);
+    ProbeTargets::table($db, $engine, 'probe_prb13s', 'id INT PRIMARY KEY');
+    $db->insert('INSERT INTO probe_prb13s (id) VALUES (1)');
+
+    $inQuery = prb13WithLimit($db, $engine, 'SELECT COUNT(*) AS c FROM probe_prb13s WHERE SLEEP(3) = 0');
+    $bare = prb13WithLimit($db, $engine, 'SELECT SLEEP(3)');
+
+    ProbeReport::observe('PRB-13', $engine, 'sleep_in_query', $inQuery);
+    ProbeReport::observe('PRB-13', $engine, 'sleep_bare', $bare);
+
+    expect($inQuery['outcome']['error'] ?? null)->toBe(ProbeTargets::isMySql($engine) ? 3024 : 1969)
+        ->and((string) $inQuery['after'])->toBe((string) $inQuery['before'])
+        ->and((string) $bare['after'])->toBe((string) $bare['before']);
+})->with(ProbeTargets::MYSQL_FAMILY)->group('PRB-13');
+
+/*
+ * MariaDB reports every PCRE2 problem as 1139 (ER_REGEXP_ERROR). DB-5's classifier calls a
+ * 1139 a timeout when its message mentions a limit (/limit|recursion|stack|depth|heap/i)
+ * and an invalid pattern otherwise. This pins both halves: a runaway portable pattern
+ * raises 1139 -- an error, not a warning that silently reads as "no match" -- with a
+ * limit message, and a malformed pattern raises 1139 without one. Warnings are recorded.
+ */
+it('PRB-13 MariaDB PCRE2 errors: a limit message for a runaway pattern, none for a malformed one', function (string $engine): void {
+    $db = ProbeTargets::connect($engine);
+    $limitMessage = '/limit|recursion|stack|depth|heap/i';
+
+    $run = function (string $subject, string $pattern) use ($db): array {
+        $result = ProbeReport::attempt(fn () => (int) $db->scalar('SELECT ? REGEXP ?', [$subject, $pattern]));
+        $warnings = array_map(fn ($row) => (array) $row, $db->select('SHOW WARNINGS'));
+
+        return $result + ['warnings' => $warnings];
+    };
+
+    $runaway = [
+        'nested_plus' => $run(str_repeat('a', 30).'!', '(?-imsx)^(?:a+)+\z'),
+        'nested_alternation' => $run(str_repeat('a', 40).'b', '(?-imsx)^(?:(?:a|aa)+)+\z'),
+        'long_nested_star' => $run(str_repeat('ab', 3000).'!', '(?-imsx)^(?:(?:ab)*)*\z'),
+    ];
+    $malformed = $run('a', '(?-imsx)(');
+
+    // The classifier reads the driver's message (errorInfo[2]) when it has one.
+    $text = fn (array $r) => (string) ($r['driver_message'] ?? $r['message'] ?? '');
+    $limitErrors = array_filter($runaway, fn ($r) => ($r['error'] ?? null) === 1139 && preg_match($limitMessage, $text($r)) === 1);
+
+    ProbeReport::observe('PRB-13', $engine, 'pcre2_runaway', $runaway);
+    ProbeReport::observe('PRB-13', $engine, 'pcre2_malformed', $malformed);
+
+    expect($limitErrors)->not->toBe([], 'no runaway pattern raised 1139 with a limit message')
+        ->and($malformed['error'] ?? null)->toBe(1139)
+        ->and(preg_match($limitMessage, $text($malformed)))->toBe(0);
+})->with(['mariadb1011', 'mariadb114'])->group('PRB-13');

@@ -42,7 +42,7 @@ final class ProbeReport
      * Run $query and return either ['ok' => value] or the driver's error. Some probes
      * pin that a statement fails, and with which code, so a throw is an observation.
      *
-     * @return array{ok?: mixed, error?: int|string|null, sqlstate?: string|null, message?: string}
+     * @return array{ok?: mixed, error?: int|string|null, sqlstate?: string|null, driver_message?: string|null, message?: string}
      */
     public static function attempt(callable $query): array
     {
@@ -54,7 +54,7 @@ final class ProbeReport
     }
 
     /**
-     * @return array{error: int|string|null, sqlstate: string|null, message: string}
+     * @return array{error: int|string|null, sqlstate: string|null, driver_message: string|null, message: string}
      */
     public static function error(Throwable $e): array
     {
@@ -73,6 +73,8 @@ final class ProbeReport
         return [
             'error' => is_array($info) ? ($info[1] ?? null) : null,
             'sqlstate' => is_array($info) ? ($info[0] ?? null) : null,
+            // The server's own text, without Laravel's SQL suffix: what QueryErrorClassifier reads.
+            'driver_message' => is_array($info) ? ($info[2] ?? null) : null,
             'message' => trim(explode("\n", $e->getMessage())[0]),
         ];
     }
