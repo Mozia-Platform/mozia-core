@@ -321,7 +321,7 @@ test('the creator still sees every field and the acl exactly as stored', functio
 |--------------------------------------------------------------------------
 */
 
-test('string-keyed data, lists and empty data are encoded exactly as before', function (): void {
+test('string-keyed data is encoded as before; list-shaped and empty data are objects (G1)', function (): void {
     $fixture = r6Fixture();
     $headers = r6Key($fixture['app'], AppKeyType::RestApiKey);
 
@@ -338,14 +338,14 @@ test('string-keyed data, lists and empty data are encoded exactly as before', fu
     $listBody = $this->getJson(r6Url($fixture['app'], $fixture['collection'], $list), $headers)
         ->assertOk()
         ->assertJsonPath('data.data', ['a', 'b']);
-    expect((string) $listBody->getContent())->toContain('"data":["a","b"]');
+    expect((string) $listBody->getContent())->toContain('"data":{"0":"a","1":"b"}');
 
-    // An empty `data` was `[]` before -- the filter's array_values() of nothing -- and the
-    // encoder still writes an empty PHP array as `[]`.
+    // An empty `data` was `[]` up to 1.1.2 -- the filter's array_values() of nothing. Since
+    // 1.2.0 (Stage 2 G1) top-level `data` is always a JSON object.
     $emptyBody = $this->getJson(r6Url($fixture['app'], $fixture['collection'], $empty), $headers)
         ->assertOk()
         ->assertJsonPath('data.data', []);
-    expect((string) $emptyBody->getContent())->toContain('"data":[]');
+    expect((string) $emptyBody->getContent())->toContain('"data":{}');
 });
 
 /*

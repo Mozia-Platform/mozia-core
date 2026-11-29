@@ -2,6 +2,7 @@
 
 namespace Modules\Records\app\Models;
 
+use App\Casts\RecordData;
 use App\Models\User;
 use App\Support\PrincipalDTO;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -37,7 +38,8 @@ class Record extends Model
     protected function casts(): array
     {
         return [
-            'data' => 'array',
+            // Stage 2 G1/G3/G5: stored by the record JSON shape rules (RecordJsonShape).
+            'data' => RecordData::class,
             'acl' => 'array',
         ];
     }
