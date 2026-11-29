@@ -176,14 +176,14 @@ class RestoreCommand extends Command
             }
         }
 
-        // R-19-1: the restored database must not carry the source installation's maintenance
-        // windows, or its token (MySQL/MariaDB; nothing on PostgreSQL).
+        // R-19-1 (ARCH_REVIEW_WAVE2 §20): close any window the source had open, so its token
+        // proves nothing here; the rows stay, so the counts still match (MySQL/MariaDB only).
         try {
-            MaintenanceWindow::forgetRestored();
+            MaintenanceWindow::closeRestored();
         } catch (Throwable $e) {
             $this->discardStaging($staging);
 
-            return $this->refuse('RESTORE INCOMPLETE: the database is restored, but its maintenance_windows rows, which belong to the source installation, could not be cleared ('.get_class($e).'). Delete every row of maintenance_windows, then run mozia:restore again with --database-restored-externally. Uploaded files were not touched.');
+            return $this->refuse('RESTORE INCOMPLETE: the database is restored, but the maintenance window the source had open could not be closed ('.get_class($e).'). Set ended_at on every maintenance_windows row where it is empty, then run mozia:restore again with --database-restored-externally. Uploaded files were not touched.');
         }
 
         // --- files into place ----------------------------------------------------------
@@ -227,6 +227,10 @@ class RestoreCommand extends Command
             ? "  This code has {$pending} migration(s) newer than the backup: run `php artisan migrate`, then `php artisan mozia:deployment-check`."
             : '  Next: `php artisan mozia:deployment-check`, then `php artisan up` if the source was left in maintenance mode.');
 
+        if ($source->isMySqlFamily()) {
+            $this->line('  Backups with --database-dump are refused until you run `php artisan up`, then `php artisan down`: the restore closed the maintenance window the source had open.');
+        }
+
         return self::SUCCESS;
     }
 
@@ -247,13 +251,8 @@ class RestoreCommand extends Command
         }
 
         // Every table and its row count, as the backup counted them (QA2-DB12-2): a partial
-        // restore, or a restore of another dump, differs. maintenance_windows may already be
-        // empty: R-19-1 clears it after every restore, and a re-run follows a failed clear.
+        // restore, or a restore of another dump, differs.
         try {
-            if (isset($manifest['database']['tables'][MaintenanceWindow::TABLE]) && DB::table(MaintenanceWindow::TABLE)->count() === 0) {
-                $manifest['database']['tables'][MaintenanceWindow::TABLE] = 0;
-            }
-
             $tool->verifyRestored($manifest);
         } catch (Throwable $e) {
             return rtrim(str_replace('The database does not hold this backup: ', '', $e->getMessage()), '.');

@@ -94,14 +94,17 @@ final class MaintenanceWindow
     }
 
     /**
-     * After a restore on MySQL or MariaDB (R-19-1): the restored database must not carry the
-     * source installation's windows, or its token. Nothing to do when the backup predates
-     * the table. Raises on failure: the caller reports the restore as incomplete.
+     * After a restore on MySQL or MariaDB (R-19-1, ARCH_REVIEW_WAVE2 §20): a window the source
+     * installation had open when it was backed up is closed, so its token can never prove a
+     * dump of the restored database. The rows stay, so the restored row count still matches
+     * the backup. Until the operator runs `up` and then `down`, there is no open window and
+     * --database-dump refuses. Nothing to do when the backup predates the table. Raises on
+     * failure: the caller reports the restore as incomplete.
      */
-    public static function forgetRestored(): void
+    public static function closeRestored(): void
     {
         if (self::onMySqlFamily() && Schema::hasTable(self::TABLE)) {
-            DB::table(self::TABLE)->delete();
+            DB::table(self::TABLE)->whereNull('ended_at')->update(['ended_at' => CarbonImmutable::now('UTC')->format('Y-m-d H:i:s')]);
         }
     }
 

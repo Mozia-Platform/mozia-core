@@ -524,3 +524,29 @@ test('the maintenance-window tokens are read from that table\'s rows only', func
     expect(MySqlDumpInspection::of("{$dir}/t.sql", MaintenanceWindow::TABLE)->tokens)->toBe([$token])
         ->and(MySqlDumpInspection::of("{$dir}/t.sql")->tokens)->toBe([]);
 });
+
+// --- QA2-DB12-11: lexed as MySQL would, every line ending neutral -------------------------
+
+test('strings with every escape the clients write are read whole', function (): void {
+    $inspection = MySqlDumpInspection::of(btLines(btDir(), "INSERT INTO `apps` VALUES (1,'it''s'),(2,'a\\\\'),(3,'x;y'),(4,'\\''),(5,'-- #/*\"');\n"));
+
+    expect($inspection->unexpected)->toBeNull()
+        ->and($inspection->rows)->toBe(['apps' => 5]);
+});
+
+test('a line that leaves a string, identifier or comment open, or uses another quoting, refuses the dump', function (string $body, string $shown): void {
+    $inspection = MySqlDumpInspection::of(btLines(btDir(), $body));
+
+    expect($inspection->unexpected)->not->toBeNull()
+        ->and($inspection->unexpected)->toContain($shown);
+})->with([
+    'a string left open, continued by a comment line' => ["INSERT INTO `apps` VALUES (1,'x);\n-- ');USE `production`;DROP TABLE `records`;\n", "VALUES (1,'x);"],
+    'a string ended by a trailing backslash' => ["INSERT INTO `apps` VALUES (1,'x\\\n');DROP TABLE `records`;\n", "VALUES (1,'x\\"],
+    'a double-quoted string' => ["INSERT INTO `apps` VALUES (1,\"x);\n\");DROP TABLE `records`;\n", 'VALUES (1,"x);'],
+    'a comment opened here and closed on a later line' => ["INSERT INTO `apps` VALUES (1);/*\n*/ DROP TABLE `records`;\n", 'VALUES (1);/*'],
+    'a # comment after a statement' => ["INSERT INTO `apps` VALUES (1); # ';DROP TABLE `records`;\n", 'VALUES (1); #'],
+    'a # comment line' => ["# DROP TABLE `records`;\n", '# DROP TABLE'],
+    'a comment close with no opening' => ["/*!40101 SET NAMES utf8mb4 */ */;\n", 'SET NAMES utf8mb4 */ */;'],
+    'a backslash outside a string' => ["INSERT INTO `apps` VALUES (\\N);\n", 'VALUES (\\N);'],
+    'an identifier left open' => ["LOCK TABLES `apps WRITE;\n", 'LOCK TABLES `apps WRITE;'],
+]);

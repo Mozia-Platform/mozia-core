@@ -469,14 +469,37 @@ test('a database restored outside is accepted only when it holds the backup', fu
         ->expectsOutputToContain('This database does not hold this backup: 0 file row(s) here, 5 in the backup')
         ->assertExitCode(1);
 
-    // R-19-1: the source installation's window, restored with the data, is cleared.
-    DB::table('maintenance_windows')->insert(['token' => str_repeat('ab', 32), 'started_at' => now()->utc(), 'ended_at' => now()->utc()]);
+    // R-19-1 (ARCH_REVIEW_WAVE2 §20): a backup taken during a window carries that open
+    // window. The restore closes it -- rows kept, so the counts still match -- and external
+    // dumps are refused until a new `down` opens a window of this installation.
+    $this->artisan('down');
 
-    $this->artisan('mozia:restore', ['backup' => brBackup(), '--yes' => true, '--database-restored-externally' => true])
-        ->expectsOutputToContain('Restore complete and verified.')
-        ->assertExitCode(0);
+    try {
+        $sourceToken = str_repeat('ab', 32);
+        DB::table('maintenance_windows')->insert(['token' => $sourceToken, 'started_at' => now()->utc(), 'ended_at' => null]);
+        $rows = DB::table('maintenance_windows')->count();
 
-    expect(DB::table('maintenance_windows')->count())->toBe(0);
+        $this->artisan('mozia:restore', ['backup' => brBackup(), '--yes' => true, '--database-restored-externally' => true])
+            ->expectsOutputToContain('Restore complete and verified.')
+            ->expectsOutputToContain('refused until you run `php artisan up`, then `php artisan down`')
+            ->assertExitCode(0);
+
+        expect(DB::table('maintenance_windows')->whereNull('ended_at')->count())->toBe(0)
+            ->and(DB::table('maintenance_windows')->count())->toBe($rows)
+            ->and(MaintenanceWindow::current())->toBeNull();
+
+        $this->artisan('mozia:backup', ['destination' => brDir(), '--database-dump' => brDump(now()->utc()->format('Y-m-d H:i:s'), $sourceToken)])
+            ->expectsOutputToContain('There is no current maintenance window token')
+            ->assertExitCode(1);
+
+        $this->artisan('up');
+        $this->artisan('down');
+
+        expect(MaintenanceWindow::current())->not->toBeNull()
+            ->and(MaintenanceWindow::current()['token'])->not->toBe($sourceToken);
+    } finally {
+        $this->artisan('up');
+    }
 });
 
 // --- the deployment check sees a wrong key ----------------------------------------------

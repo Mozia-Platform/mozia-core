@@ -25,6 +25,13 @@ use RuntimeException;
  *
  * A statement line ends with its only ";", counted after quoted strings are removed.
  *
+ * Lexing (QA2-DB12-11): MySQL lets an unclosed string, identifier or comment run on into
+ * the next line, so each line is lexed as MySQL would and must end in the neutral state; as
+ * every line starts where the last one ended, that holds for the whole stream. Outside
+ * strings and identifiers, `"`, `#` and backslashes are refused, and `/*` only opens a
+ * complete executable comment (`/*!...*\/`, `/*M!...*\/`) closed on the same line, with no ";"
+ * inside. A line the lexer cannot read, for any reason, is refused: a misread never accepts.
+ *
  * It also collects the tables created, the tables with a data section ("-- Dumping data for
  * table", absent under --no-data), whether --where cut the dump ("-- WHERE:"), the rows of
  * each table's INSERT lines, the maintenance-window tokens in one table's data, the header
@@ -32,6 +39,21 @@ use RuntimeException;
  */
 final class MySqlDumpInspection
 {
+    /**
+     * One whole line of SQL, in tokens that leave the lexer neutral at its end: plain code
+     * without quotes, backslashes, `#`, `/` or `*`; single-quoted strings (backslash and ''
+     * escapes); backtick identifiers (`` escape); complete executable comments without ";";
+     * and a `/` or `*` that neither opens nor closes a comment.
+     */
+    private const LINE = <<<'RE'
+~\A(?:[^'"`\\#/*]++|'(?:[^'\\]++|\\.|'')*+'|`(?:[^`]++|``)*+`|/\*M?!\d*+(?:[^'*`;]++|\*(?!/)|'(?:[^'\\]++|\\.|'')*+'|`(?:[^`]++|``)*+`)*+\*/|/(?!\*)|\*(?!/))*+\z~s
+RE;
+
+    /** A backtick identifier or a single-quoted string, in a line LINE accepted. */
+    private const QUOTED = <<<'RE'
+~`(?:[^`]++|``)*+`|'(?:[^'\\]++|\\.|'')*+'~s
+RE;
+
     /**
      * @param  list<string>  $tables  CREATE TABLE, in order
      * @param  list<string>  $dataTables  "-- Dumping data for table" sections
@@ -106,13 +128,15 @@ final class MySqlDumpInspection
      */
     private static function definitionLine(string $line, bool &$creating): bool
     {
+        $code = self::code($line);
+
         if (str_starts_with($line, ')')) {
             $creating = false;
 
-            return preg_match('/^\)[^;]*;$/', self::withoutStrings($line)) === 1;
+            return $code !== null && preg_match('/^\)[^;]*;$/', $code) === 1;
         }
 
-        return preg_match('/^\s+\S/', $line) === 1 && ! str_contains(self::withoutStrings($line), ';');
+        return $code !== null && preg_match('/^\s+\S/', $code) === 1 && ! str_contains($code, ';');
     }
 
     /**
@@ -143,26 +167,32 @@ final class MySqlDumpInspection
             return true;
         }
 
-        if (preg_match('/^INSERT INTO `((?:[^`]|``)+)` VALUES /', $line, $m) === 1) {
+        // Every other kind is judged on the lexed line: strings emptied, nothing left open.
+        $code = self::code($line);
+
+        if ($code === null) {
+            return false;
+        }
+
+        if (preg_match('/^INSERT INTO `((?:[^`]|``)+)` VALUES /', $code, $m) === 1) {
             $table = str_replace('``', '`', $m[1]);
-            $values = substr($line, strlen($m[0]));
-            $stripped = self::withoutStrings($values);
+            $values = substr($code, strlen($m[0]));
 
             // Literal tuples only, and the line's one ";" at its end.
-            if (! in_array($table, $tables, true) || preg_match('/^\([^;()]*+\)(?:,\([^;()]*+\))*+;$/', $stripped) !== 1) {
+            if (! in_array($table, $tables, true) || preg_match('/^\([^;()]*+\)(?:,\([^;()]*+\))*+;$/', $values) !== 1) {
                 return false;
             }
 
-            $rows[$table] = ($rows[$table] ?? 0) + substr_count($stripped, '),(') + 1;
+            $rows[$table] = ($rows[$table] ?? 0) + substr_count($values, '),(') + 1;
 
-            if ($table === $tokenTable && preg_match_all("/'([0-9a-f]{64})'/", $values, $found) > 0) {
+            if ($table === $tokenTable && preg_match_all("/'([0-9a-f]{64})'/", $line, $found) > 0) {
                 array_push($tokens, ...$found[1]);
             }
 
             return true;
         }
 
-        if (preg_match('/^CREATE TABLE `((?:[^`]|``)+)` \($/', $line, $m) === 1) {
+        if (preg_match('/^CREATE TABLE `((?:[^`]|``)+)` \($/', $code, $m) === 1) {
             $tables[] = str_replace('``', '`', $m[1]);
             $creating = true;
 
@@ -171,33 +201,32 @@ final class MySqlDumpInspection
 
         $known = static fn (string $quoted): bool => in_array(str_replace('``', '`', $quoted), $tables, true);
 
-        if (preg_match('/^LOCK TABLES `((?:[^`]|``)+)` WRITE;$/', $line, $m) === 1) {
+        if (preg_match('/^LOCK TABLES `((?:[^`]|``)+)` WRITE;$/', $code, $m) === 1) {
             return $known($m[1]);
         }
 
-        if (preg_match('~^/\*!\d{5} ALTER TABLE `((?:[^`]|``)+)` (?:DISABLE|ENABLE) KEYS \*/;$~', $line, $m) === 1) {
+        if (preg_match('~^/\*!\d{5} ALTER TABLE `((?:[^`]|``)+)` (?:DISABLE|ENABLE) KEYS \*/;$~', $code, $m) === 1) {
             return $known($m[1]);
         }
 
-        if (preg_match('~^/\*M?!\d{5,6} SET (.*) \*/;$~', $line, $m) === 1) {
-            $body = self::withoutStrings($m[1]);
-
-            return ! str_contains($body, ';') && ! str_contains($body, '*/') && ! str_contains($body, '/*');
+        if (preg_match('~^/\*M?!\d{5,6} SET (.*) \*/;$~', $code, $m) === 1) {
+            return ! str_contains($m[1], ';') && ! str_contains($m[1], '*/') && ! str_contains($m[1], '/*');
         }
 
-        return in_array($line, ['UNLOCK TABLES;', 'set autocommit=0;', 'commit;'], true);
+        return in_array($code, ['UNLOCK TABLES;', 'set autocommit=0;', 'commit;'], true);
     }
 
-    /** The text with every single-quoted string emptied, so separators inside them vanish. */
-    private static function withoutStrings(string $text): string
+    /**
+     * The line as MySQL would lex it, with every string emptied to '' (identifiers kept), or
+     * null when it does not lex to the neutral state (LINE) or the lexer fails for any reason.
+     */
+    private static function code(string $line): ?string
     {
-        $stripped = preg_replace("/'(?:[^'\\\\]++|\\\\.)*+'/s", "''", $text);
-
-        if ($stripped === null) {
-            throw new RuntimeException('A line in the dump could not be read.');
+        if (preg_match(self::LINE, $line) !== 1) {
+            return null;
         }
 
-        return $stripped;
+        return preg_replace_callback(self::QUOTED, static fn (array $m): string => $m[0][0] === '`' ? $m[0] : "''", $line);
     }
 
     /**
@@ -206,7 +235,11 @@ final class MySqlDumpInspection
      */
     public static function tuples(string $values): int
     {
-        $stripped = self::withoutStrings($values);
+        $stripped = self::code($values);
+
+        if ($stripped === null) {
+            throw new RuntimeException('The INSERT values could not be read.');
+        }
 
         return trim($stripped) === '' ? 0 : substr_count($stripped, '),(') + 1;
     }
