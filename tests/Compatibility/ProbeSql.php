@@ -25,7 +25,7 @@ use Illuminate\Database\Query\Builder;
  */
 final class ProbeSql
 {
-    public const SOURCE = 'a08f9dd';
+    public const SOURCE = '80678c3';
 
     private const JSON = 'App\Support\Database\Dialect\MySql\MySqlFamilyJsonSql';
 
@@ -72,6 +72,7 @@ final class ProbeSql
         self::ACL.'::principalIdGrant' => ['acl.principalIdGrant.app_users', 'acl.principalIdGrant.users'],
         self::ACL.'::roleGrant' => ['acl.roleGrant'],
         self::ACL.'::anyValue' => ['acl.principalIdGrant.app_users', 'acl.roleGrant'],
+        self::ACL.'::aclColumn' => ['acl.aclColumn'],
         self::SHAPE.'::topLevelIsList' => ['shape.topLevelIsList'],
         self::REGEX.'::matches' => ['regex.matches'],
         self::SEARCH.'::carriesHiddenFields' => ['search.carriesHiddenFields', 'search.appUser'],
@@ -295,6 +296,12 @@ final class ProbeSql
             "(EXISTS (SELECT 1 FROM JSON_TABLE({$values}, '\$[*]' COLUMNS (i FOR ORDINALITY)) AS acl_values WHERE {$where}))",
             $bindings,
         );
+    }
+
+    /** MySqlFamilyRecordAclSql::aclColumn() (FileService, 80678c3: the column passes through). */
+    public static function aclColumn(string $column): string
+    {
+        return $column;
     }
 
     // ---- MySqlFamilyRecordShapeSql (DB-21d) ------------------------------------------------

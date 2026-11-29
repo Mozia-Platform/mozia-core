@@ -80,6 +80,7 @@ function prb00Cases(): array
         'acl.principalIdGrant.app_users' => [$pair($acl->principalIdGrant('t.acl', 'app_users', 5)), $pair(ProbeSql::principalIdGrant('t.acl', 'app_users', 5))],
         'acl.principalIdGrant.users' => [$pair($acl->principalIdGrant('t.acl', 'users', 12)), $pair(ProbeSql::principalIdGrant('t.acl', 'users', 12))],
         'acl.roleGrant' => [$pair($acl->roleGrant('t.acl', 'editor')), $pair(ProbeSql::roleGrant('t.acl', 'editor'))],
+        'acl.aclColumn' => [$acl->aclColumn('files.acl'), ProbeSql::aclColumn('files.acl')],
         'shape.topLevelIsList' => [$shape->topLevelIsList('t.data'), ProbeSql::topLevelIsList('t.data')],
         'regex.matches' => [$regex->matches('(subject)'), ProbeSql::regexMatches('(subject)')],
         'search.carriesHiddenFields' => [$pair($mysqlSearch->carriesHiddenFields('t.acl')), $pair(ProbeSql::carriesHiddenFields('t.acl'))],
