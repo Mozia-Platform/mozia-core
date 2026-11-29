@@ -32,7 +32,7 @@ final class Capabilities
          * where TIMESTAMP ends in 2038 and converts through the session time zone; the
          * values are UTC on every engine.
          */
-        public readonly string $temporalType,
+        public readonly string $temporalType = 'timestamp',
     ) {}
 
     /**
