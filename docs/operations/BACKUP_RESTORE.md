@@ -5,7 +5,7 @@ A Mozia installation is three things, and a backup needs all three:
 | Part | Where | Backed up by |
 |---|---|---|
 | PostgreSQL database | `DB_*` | `php artisan mozia:backup` (`pg_dump`, custom format) |
-| MySQL or MariaDB database (Core 1.2.0, **not qualified**) | `DB_*` | `php artisan mozia:backup` (the engine's own dump client); see [MySQL and MariaDB](#mysql-and-mariadb-core-120-not-qualified) |
+| MySQL or MariaDB database (since Core 1.2.0) | `DB_*` | `php artisan mozia:backup` (the engine's own dump client); see [MySQL and MariaDB](#mysql-and-mariadb-core-120) |
 | Uploaded files | the `local` and `public` disks (`storage/app/private`, `storage/app/public`), or S3-compatible storage | `mozia:backup` for local disks; your provider for S3 |
 | `APP_KEY` | `.env` | **you**, in a separate secrets backup (below) |
 
@@ -172,11 +172,7 @@ decision; this needs a supervised manual `pg_restore`, because `mozia:restore` r
 Then re-enter each plugin's secrets, and have users re-enrol two-factor authentication.
 `mozia:deployment-check` reports the unreadable values until that is done.
 
-## MySQL and MariaDB (Core 1.2.0, not qualified)
-
-> **Not qualified.** This describes Core 1.2.0, which is not released. Until its
-> qualification summary records MySQL and MariaDB, PostgreSQL 16 is the only supported
-> engine and nothing in this section is a supported procedure.
+## MySQL and MariaDB (Core 1.2.0)
 
 The commands are the same (`mozia:backup`, `mozia:backup-verify`, `mozia:restore`); what
 differs is the client, the consistency rule and how a failed restore behaves.
@@ -242,8 +238,8 @@ it, is read in full and refused if:
   `SET` lines that `mysqldump` 8.4 and `mariadb-dump` 10.11 / 11.4 write are accepted (for
   example `NAMES utf8mb4`, `TIME_ZONE='+00:00'`, `SQL_MODE='NO_AUTO_VALUE_ON_ZERO'`); a
   `SET SQL_MODE` with `NO_BACKSLASH_ESCAPES`, or another character set, is refused. The accepted line
-  forms were built from the documented output of the official clients and are confirmed by
-  the first qualification runs; a line Core does not recognise is refused, never accepted.
+  forms were built from the documented output of the official clients and were confirmed by
+  the qualification runs; a line Core does not recognise is refused, never accepted.
   A hand-edited dump is therefore usually refused.
 
 The per-table row counts are recorded in the manifest (`database.tables`), and
@@ -309,7 +305,7 @@ together with `--online`) adopts the dump only if:
 - the site is down and a window is open, with its token;
 - the dump includes the `maintenance_windows` table (no `--ignore-table` or table list) and
   its rows hold the current window's token;
-- it passes every check in [What Core accepts as a dump](#mysql-and-mariadb-core-120-not-qualified),
+- it passes every check in [What Core accepts as a dump](#mysql-and-mariadb-core-120),
   against this database as it is now;
 - it is of this database, from this server's series, made by a client of that series or newer;
 - as secondary checks, its `-- Dump completed on` time, read as UTC, is not before the window

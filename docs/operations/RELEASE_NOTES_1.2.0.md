@@ -1,26 +1,18 @@
-# Mozia Core 1.2.0 release notes (DRAFT, not qualified)
+# Mozia Core 1.2.0 release notes
 
-> **DRAFT. Not released and not qualified.** These notes describe the planned 1.2.0. Nothing
-> here is supported until 1.2.0 is released with the qualification summary below filled in.
-> Until then **Core 1.1.2 is the current release, and PostgreSQL 16 is the only supported
-> database engine.** Statements below about MySQL and MariaDB describe what 1.2.0 is built to
-> do, not a qualified result.
->
-> **Qualification so far** (final candidate `rc/core-1.2.0-rc1` = `d2cb31c`):
-> - **F1, the backend suite:** passed on PostgreSQL 16, MySQL 8.4, MariaDB 10.11 and
->   MariaDB 11.4, each on PHP 8.2 and 8.4, with 3331 tests per job, at `afe76a8` and
->   `82273c1`. **Re-running at `d2cb31c`.**
-> - **F2, the extended release gates** (data, realtime, end-to-end, integration, production
->   install and Docker): passed at `afe76a8` on PostgreSQL (PHP 8.2 and 8.4) and on MySQL and
->   MariaDB (PHP 8.4), except backup and restore on MariaDB. That was fixed (see
->   [Backup on MariaDB](#backup-on-mariadb)) and the backup gates were re-qualified.
-> - **F3, the Mozia Examples core integration, realtime included:** passed on all four engines
->   against `afe76a8`.
-> - **Client SDKs against the candidate:** Android 1.1.0, the `@mozia/js` 0.4.0 candidate, the
->   CLI (two-factor login), Flutter, React Native (against the unpublished JS candidate) and
->   iOS (on macOS) passed.
+1.2.0 was released on 2026-11-30. Its code was qualified at commit `818dc68`
+(`rc/core-1.2.0-rc1`); the release adds only documentation on top of it. It was qualified on
+CircleCI:
 
-<!-- QUALIFICATION SUMMARY: final candidate d2cb31c; F1 re-run at d2cb31c pending. Remove the DRAFT and not-qualified markers only when the coordinator confirms the final SHA. Record no result that has not run. -->
+- **the backend suite** on PostgreSQL 16, MySQL 8.4, MariaDB 10.11 and MariaDB 11.4, each on
+  PHP 8.2 and 8.4: all 8 combinations at `818dc68`;
+- **the extended release gates** (data, realtime, end-to-end, integration, production install,
+  Docker, backup and restore) on PostgreSQL with PHP 8.2 and 8.4 and on MySQL and MariaDB with
+  PHP 8.4, at `afe76a8`; the MySQL and MariaDB backup gates and the Docker runtime gate were
+  re-qualified at `818dc68`, after the fixes in [Backup on MariaDB](#backup-on-mariadb);
+- **the Mozia Examples core integration**, realtime included, on all four engines;
+- **the client SDKs** against the release candidate: Android 1.1.0, the `@mozia/js` 0.4.0
+  candidate, the CLI (two-factor login), Flutter, React Native and iOS.
 
 ## Breaking behaviour changes
 
@@ -419,6 +411,9 @@ affected.
 - **Autocommit lines of the image's `mariadb-dump` 11.8.** The client in the Docker image
   writes `SET @OLD_AUTOCOMMIT=@@AUTOCOMMIT, @@AUTOCOMMIT=0;` and its restore line around the
   data. These exact lines are now accepted; any other plain `SET` is still refused.
+- **`COMMIT;` from the image's `mariadb-dump` 11.8.** That client writes `COMMIT;` in capitals
+  where the CI clients write `commit;`. Both exact spellings are now accepted; other forms,
+  such as `COMMIT WORK;`, are still refused.
 
 ### DevTools and Dashboard listings
 
@@ -500,10 +495,9 @@ No behaviour change; listed for operators who read the SQL.
 - **Legacy ACL audit and principal-separation SQL per engine.** The SQL in
   [UPGRADES.md](UPGRADES.md#legacy-acl-audit-required-before-upgrading) and
   [ACL_PRINCIPAL_SEPARATION.md](ACL_PRINCIPAL_SEPARATION.md) gains MySQL and MariaDB versions
-  alongside the PostgreSQL one. Each engine's version is verified per engine in
-  qualification; until the qualification summary records an engine, do not rely on its
-  version. The audit is needed only on installations that ran 1.1.0 or earlier, which on
-  MySQL and MariaDB were never supported.
+  alongside the PostgreSQL one. Each engine runs its own version in the backend suite that
+  qualified 1.2.0 on that engine. The audit is needed only on installations that ran 1.1.0
+  or earlier, which on MySQL and MariaDB were never supported.
 - **Legacy `users` rewrite keeps existing grants.** The step that rewrites a legacy
   `read.users` ACL entry now adds those ids to an existing `read.app_users` list instead of
   replacing it: existing entries first, then the legacy ones, without duplicates. A record
@@ -520,14 +514,13 @@ No behaviour change; listed for operators who read the SQL.
 
 ### Database engines
 
-1.2.0 is built to run on four engines. Each line becomes supported only when the
-qualification summary records it.
+1.2.0 supports four engines:
 
-| Engine | Versions | Status in this draft |
+| Engine | Versions | Status |
 |---|---|---|
-| PostgreSQL | 16 | supported since 1.0; 1.2.0 not yet qualified |
-| MySQL | 8.4.x | **not qualified**; fresh installations only |
-| MariaDB | 10.11.x, 11.4.x | **not qualified**; fresh installations only |
+| PostgreSQL | 16 | supported since 1.0 |
+| MySQL | 8.4.x | supported since 1.2.0; fresh installations only |
+| MariaDB | 10.11.x, 11.4.x | supported since 1.2.0; fresh installations only |
 
 **Fresh installations only on MySQL and MariaDB.** Core never supported MySQL or MariaDB
 before 1.2.0. An installation that was run on one of them anyway is not migrated: 1.2.0 does
@@ -641,7 +634,7 @@ which serves both 10.11 and 11.4 servers. PostgreSQL is unchanged.
 
 ### Backup and restore on MySQL and MariaDB
 
-Details: [BACKUP_RESTORE.md](BACKUP_RESTORE.md#mysql-and-mariadb-core-120-not-qualified).
+Details: [BACKUP_RESTORE.md](BACKUP_RESTORE.md#mysql-and-mariadb-core-120).
 
 - **Maintenance mode only:** `mozia:backup --online` is refused on MySQL and MariaDB. During
   the backup window, stop queue workers and the scheduler, or make sure none runs with
@@ -658,8 +651,8 @@ Details: [BACKUP_RESTORE.md](BACKUP_RESTORE.md#mysql-and-mariadb-core-120-not-qu
   other than a complete one-line `/*!…*/` executable comment, is refused, so hand-edited
   dumps are refused. Only the exact `SET` lines the official clients write are accepted; a
   `SET` such as `SQL_MODE='NO_BACKSLASH_ESCAPES'` or another character set is refused. The
-  accepted line forms come from the official clients' documented output and are confirmed by
-  the first qualification runs; an unrecognised line is refused, never accepted. Core's own
+  accepted line forms come from the official clients' documented output and were confirmed by
+  the qualification runs; an unrecognised line is refused, never accepted. Core's own
   dump uses `--skip-add-drop-table` and never `--databases`.
 - **The restore client runs no client commands.** `mozia:restore` runs it with
   `--binary-mode` plus `--system-command=OFF` (MySQL) or `--sandbox` (MariaDB), and refuses,

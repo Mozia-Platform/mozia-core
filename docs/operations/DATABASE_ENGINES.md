@@ -1,14 +1,10 @@
-# Database engines (DRAFT for Core 1.2.0, not qualified)
-
-> **DRAFT. Not qualified.** This page describes Core 1.2.0, which is not released. Until the
-> 1.2.0 qualification summary records an engine, **PostgreSQL 16 is the only supported engine**
-> (Core 1.1.2) and nothing here about MySQL or MariaDB is a supported configuration.
+# Database engines (Core 1.2.0)
 
 | Engine | Versions | `DB_CONNECTION` | Status |
 |---|---|---|---|
-| PostgreSQL | 16 | `pgsql` | supported since 1.0; 1.2.0 not yet qualified |
-| MySQL | 8.4.x | `mysql` | **not qualified**; fresh installations only |
-| MariaDB | 10.11.x, 11.4.x | `mariadb` | **not qualified**; fresh installations only |
+| PostgreSQL | 16 | `pgsql` | supported since 1.0 |
+| MySQL | 8.4.x | `mysql` | supported since 1.2.0; fresh installations only |
+| MariaDB | 10.11.x, 11.4.x | `mariadb` | supported since 1.2.0; fresh installations only |
 
 Use `DB_CONNECTION=mariadb` for MariaDB. The `mysql` driver against a MariaDB server is a
 `mozia:deployment-check` warning.
@@ -69,7 +65,7 @@ Dashboard users see the engine name and capabilities; no public API reports them
 | Ordering strings longer than 1024 bytes | whole string | strings equal over their first 1024 bytes are ordered by id |
 | Object key order in stored `data` | sorted | MySQL sorts; MariaDB keeps insertion order. Do not depend on key order |
 | Search beyond case pairs (fullwidth letters, zero-width characters, `ß`/`ss`) | kept distinct | can match or be ignored ([release notes](RELEASE_NOTES_1.2.0.md#search-matches-field-names-and-string-values-d1-pgc-1)) |
-| Backup client | `pg_dump`, in the image | MariaDB: `mariadb-dump`, in the image; MySQL 8.4: Oracle's client, on the host or in a sidecar ([BACKUP_RESTORE.md](BACKUP_RESTORE.md#mysql-and-mariadb-core-120-not-qualified)) |
+| Backup client | `pg_dump`, in the image | MariaDB: `mariadb-dump`, in the image; MySQL 8.4: Oracle's client, on the host or in a sidecar ([BACKUP_RESTORE.md](BACKUP_RESTORE.md#mysql-and-mariadb-core-120)) |
 | `mozia:backup --online` | yes | no; maintenance mode only |
 | Restore | one transaction | not atomic: recreate the database after a failed restore |
 

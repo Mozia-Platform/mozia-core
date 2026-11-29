@@ -29,7 +29,7 @@ Server prerequisites (InnoDB, a binary log in `ROW` or `MIXED` format if enabled
 `max_sort_length` of 1024 or more) and the deployment-check lines are in
 [DATABASE_ENGINES.md](DATABASE_ENGINES.md). Backups: MariaDB uses the image's `mariadb-dump`;
 MySQL 8.4 needs Oracle's client on the host (`MOZIA_MYSQL_BIN_DIR`) or in a sidecar container
-([BACKUP_RESTORE.md](BACKUP_RESTORE.md#mysql-and-mariadb-core-120-not-qualified)). What
+([BACKUP_RESTORE.md](BACKUP_RESTORE.md#mysql-and-mariadb-core-120)). What
 behaves differently between engines is listed in the
 [1.2.0 release notes](RELEASE_NOTES_1.2.0.md#what-differs-between-engines).
 
