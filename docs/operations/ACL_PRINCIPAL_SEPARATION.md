@@ -381,7 +381,9 @@ WHERE id = :record_id
 ```
 
 MySQL 8.4 and MariaDB (type the record id in place of `:record_id`). Values are compared
-as JSON text, so `7` and `7.0` both stay (`7.0` grants nobody):
+as JSON text, so `7` and `7.0` both stay (`7.0` grants nobody). The order of the merged
+list is not guaranteed here (`JSON_ARRAYAGG` does not promise one); which principals it
+grants does not depend on the order:
 
 ```sql mysql
 -- Dry run for one reviewed record.

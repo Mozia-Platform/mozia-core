@@ -653,19 +653,43 @@ it('finds, classifies and rewrites the same legacy-users records on this engine'
     $stored = fn (int $id): ?string => DB::selectOne('SELECT '.d10Normalized('acl').' AS acl FROM records WHERE id = ?', [$id])->acl;
     $run = fn (int $id): int => DB::update($bind($rewrite, $id));
 
+    // The merged list as compared on this engine. PostgreSQL orders it by position
+    // (jsonb_agg ... ORDER BY), so the order is asserted there. MySQL documents
+    // JSON_ARRAYAGG's element order as undefined, so on the MySQL family the list is
+    // compared as a set: the same members, each once (grants do not depend on order).
+    $merged = function (?string $json): ?string {
+        if ($json === null || d10EngineName() === 'pgsql') {
+            return $json;
+        }
+
+        $acl = json_decode($json, false, flags: JSON_THROW_ON_ERROR);
+        $list = $acl->read->app_users ?? null;
+
+        if (is_array($list)) {
+            $texts = array_map(fn (mixed $v): string => json_encode($v, JSON_THROW_ON_ERROR), $list);
+
+            expect(count(array_unique($texts)))->toBe(count($texts), "app_users holds a duplicate: {$json}");
+
+            sort($texts);
+            $acl->read->app_users = array_map(fn (string $t): mixed => json_decode($t, false, flags: JSON_THROW_ON_ERROR), $texts);
+        }
+
+        return d10Jsonb(json_encode($acl, JSON_THROW_ON_ERROR));
+    };
+
     $cases = [
         'read users member' => "{\"read\": {\"app_users\": [{$m}]}}",
-        // app user 7 keeps access: [7] + legacy [9, 7] is [7, 9], not [9].
+        // app user 7 keeps access: [7] + legacy [9, 7] is [7, 9] (as a set on MySQL), not [9].
         'app_users and legacy users' => "{\"read\": {\"app_users\": [{$seven}, {$nine}]}}",
     ];
 
     foreach ($cases as $label => $acl) {
         $before = $stored($ids[$label]);
 
-        expect($proposed($ids[$label]))->toBe(d10Jsonb($acl), "dry run of {$label}")
+        expect($merged($proposed($ids[$label])))->toBe($merged(d10Jsonb($acl)), "dry run of {$label}")
             ->and($stored($ids[$label]))->toBe($before, "the dry run of {$label} writes nothing")
             ->and($run($ids[$label]))->toBe(1, $label)
-            ->and($stored($ids[$label]))->toBe(d10Jsonb($acl), "rewritten {$label}")
+            ->and($merged($stored($ids[$label])))->toBe($merged(d10Jsonb($acl)), "rewritten {$label}")
             ->and($run($ids[$label]))->toBe(0, "{$label} a second time");
     }
 
