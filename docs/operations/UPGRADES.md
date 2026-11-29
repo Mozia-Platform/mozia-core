@@ -204,7 +204,9 @@ are not part of this audit.
 **Limits of the audit:**
 - **One block per engine.** Each step has a PostgreSQL block and a MySQL 8.4 / MariaDB
   block. They select and change exactly the same rows; run the one for your engine. The
-  `read` test in each is the clause the record listing itself uses on that engine.
+  `read` test in each is the clause the record listing itself uses on that engine. The
+  MySQL/MariaDB blocks compare JSON-function results as `CAST(… AS BINARY)`, because the
+  client's default collation differs from that text's; keep the casts.
 - **Deleted creators drop out.** `records.created_by` is `ON DELETE SET NULL`. If an app
   user row was deleted directly in SQL (there is no API for it), their records now have
   `created_by` null. They fall outside the `created_by IS NOT NULL` criterion but stay
@@ -232,7 +234,7 @@ SELECT r.app_id, r.collection_id, COUNT(*) AS public_by_omission
 FROM records r
 WHERE r.created_by IS NOT NULL
   AND r.deleted_at IS NULL
-  AND COALESCE(JSON_TYPE(JSON_EXTRACT(r.acl, '$."read"')), 'NULL') = 'NULL'
+  AND COALESCE(CAST(JSON_TYPE(JSON_EXTRACT(r.acl, '$."read"')) AS BINARY), 'NULL') = 'NULL'
 GROUP BY r.app_id, r.collection_id
 ORDER BY r.app_id, r.collection_id;
 ```
@@ -280,7 +282,7 @@ collection list.
    SELECT r.id, r.collection_id, r.app_id, r.acl, NOW() AS saved_at
    FROM records r
    WHERE r.created_by IS NOT NULL AND r.deleted_at IS NULL
-     AND COALESCE(JSON_TYPE(JSON_EXTRACT(r.acl, '$."read"')), 'NULL') = 'NULL'
+     AND COALESCE(CAST(JSON_TYPE(JSON_EXTRACT(r.acl, '$."read"')) AS BINARY), 'NULL') = 'NULL'
      AND r.app_id = :app_id AND r.collection_id IN (:approved_collection_ids);
    ```
 2. **Dry run.** Compare `acl` with the proposed value. Nothing is written. PostgreSQL:
@@ -294,7 +296,7 @@ collection list.
    MySQL 8.4 and MariaDB:
    ```sql mysql
    SELECT r.id, r.collection_id, r.acl AS current_acl,
-          JSON_SET(CASE WHEN JSON_TYPE(r.acl) = 'OBJECT' THEN r.acl ELSE JSON_OBJECT() END,
+          JSON_SET(CASE WHEN CAST(JSON_TYPE(r.acl) AS BINARY) = 'OBJECT' THEN r.acl ELSE JSON_OBJECT() END,
                    '$."read"', JSON_OBJECT('app_users', JSON_ARRAY(r.created_by))) AS proposed_acl
    FROM records r
    JOIN acl_audit_backup_111 b ON b.id = r.id AND b.collection_id = r.collection_id;
@@ -314,9 +316,9 @@ collection list.
    ```sql mysql
    UPDATE records r
    JOIN acl_audit_backup_111 b ON b.id = r.id AND b.collection_id = r.collection_id
-   SET r.acl = JSON_SET(CASE WHEN JSON_TYPE(r.acl) = 'OBJECT' THEN r.acl ELSE JSON_OBJECT() END,
+   SET r.acl = JSON_SET(CASE WHEN CAST(JSON_TYPE(r.acl) AS BINARY) = 'OBJECT' THEN r.acl ELSE JSON_OBJECT() END,
                         '$."read"', JSON_OBJECT('app_users', JSON_ARRAY(r.created_by)))
-   WHERE COALESCE(JSON_TYPE(JSON_EXTRACT(r.acl, '$."read"')), 'NULL') = 'NULL';
+   WHERE COALESCE(CAST(JSON_TYPE(JSON_EXTRACT(r.acl, '$."read"')) AS BINARY), 'NULL') = 'NULL';
    ```
    **Idempotent:** a row that already has a `read` grant is never changed, so running it again
    changes nothing. `write` and `field_access` are kept.

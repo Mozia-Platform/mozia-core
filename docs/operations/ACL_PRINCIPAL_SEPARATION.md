@@ -125,6 +125,11 @@ Nothing is rewritten automatically. The whole problem is that a bare number does
 say which principal it meant, so only you can say what each entry was for — a script
 would have to guess, and guessing is what produced the vulnerability.
 
+The `mysql` and `mariadb` clients use the server's default collation, while the text that
+JSON functions return is binary-collated; the MySQL 8.4 and MariaDB blocks therefore compare
+that text as `CAST(… AS BINARY)` and build regular-expression subjects with
+`CONVERT(… USING utf8mb4) COLLATE utf8mb4_bin`. Keep those casts if you adapt a query.
+
 Each query below has a PostgreSQL block and a MySQL 8.4 / MariaDB block (the second fence
 in each step). Run the one for your engine. They select the same records, except where a
 step notes a shape on which the PostgreSQL query fails instead.
@@ -163,17 +168,17 @@ SELECT r.id,
 FROM records r
 WHERE r.acl IS NOT NULL
   AND (
-       JSON_TYPE(JSON_EXTRACT(r.acl, '$."read"."users"'))  = 'ARRAY'
-    OR JSON_TYPE(JSON_EXTRACT(r.acl, '$."write"."users"')) = 'ARRAY'
+       CAST(JSON_TYPE(JSON_EXTRACT(r.acl, '$."read"."users"')) AS BINARY)  = 'ARRAY'
+    OR CAST(JSON_TYPE(JSON_EXTRACT(r.acl, '$."write"."users"')) AS BINARY) = 'ARRAY'
     OR JSON_CONTAINS_PATH(r.acl, 'one', '$."field_access"."hidden_fields"."users"')
     OR CAST(JSON_UNQUOTE(JSON_EXTRACT(r.acl, '$."field_access"."hidden_fields"')) AS BINARY) = 'users'
-    OR (JSON_TYPE(JSON_EXTRACT(r.acl, '$."field_access"."hidden_fields"')) = 'ARRAY' AND EXISTS (
+    OR (CAST(JSON_TYPE(JSON_EXTRACT(r.acl, '$."field_access"."hidden_fields"')) AS BINARY) = 'ARRAY' AND EXISTS (
           SELECT 1
           FROM JSON_TABLE(JSON_EXTRACT(r.acl, '$."field_access"."hidden_fields"'), '$[*]' COLUMNS (i FOR ORDINALITY)) AS e
           WHERE CAST(JSON_UNQUOTE(JSON_EXTRACT(r.acl, CONCAT('$."field_access"."hidden_fields"[', e.i - 1, ']'))) AS BINARY) = 'users'))
     OR JSON_CONTAINS_PATH(r.acl, 'one', '$."field_access"."readonly_fields"."users"')
     OR CAST(JSON_UNQUOTE(JSON_EXTRACT(r.acl, '$."field_access"."readonly_fields"')) AS BINARY) = 'users'
-    OR (JSON_TYPE(JSON_EXTRACT(r.acl, '$."field_access"."readonly_fields"')) = 'ARRAY' AND EXISTS (
+    OR (CAST(JSON_TYPE(JSON_EXTRACT(r.acl, '$."field_access"."readonly_fields"')) AS BINARY) = 'ARRAY' AND EXISTS (
           SELECT 1
           FROM JSON_TABLE(JSON_EXTRACT(r.acl, '$."field_access"."readonly_fields"'), '$[*]' COLUMNS (i FOR ORDINALITY)) AS e
           WHERE CAST(JSON_UNQUOTE(JSON_EXTRACT(r.acl, CONCAT('$."field_access"."readonly_fields"[', e.i - 1, ']'))) AS BINARY) = 'users'))
@@ -232,10 +237,10 @@ WHERE r.acl IS NOT NULL
            '$[*]' COLUMNS (i FOR ORDINALITY)
          ) AS entry
     JOIN app_user au ON au.app_id = r.app_id
-    WHERE JSON_TYPE(JSON_EXTRACT(JSON_MERGE_PRESERVE(
+    WHERE CAST(JSON_TYPE(JSON_EXTRACT(JSON_MERGE_PRESERVE(
               COALESCE(JSON_EXTRACT(r.acl, '$."read"."users"'),  JSON_ARRAY()),
               COALESCE(JSON_EXTRACT(r.acl, '$."write"."users"'), JSON_ARRAY())
-            ), CONCAT('$[', entry.i - 1, ']'))) IN ('INTEGER', 'UNSIGNED INTEGER')
+            ), CONCAT('$[', entry.i - 1, ']'))) AS BINARY) IN ('INTEGER', 'UNSIGNED INTEGER')
       AND CAST(JSON_EXTRACT(JSON_MERGE_PRESERVE(
               COALESCE(JSON_EXTRACT(r.acl, '$."read"."users"'),  JSON_ARRAY()),
               COALESCE(JSON_EXTRACT(r.acl, '$."write"."users"'), JSON_ARRAY())
@@ -298,13 +303,13 @@ WHERE r.acl IS NOT NULL
   AND (
        JSON_CONTAINS_PATH(r.acl, 'one', '$."field_access"."hidden_fields"."users"')
     OR CAST(JSON_UNQUOTE(JSON_EXTRACT(r.acl, '$."field_access"."hidden_fields"')) AS BINARY) = 'users'
-    OR (JSON_TYPE(JSON_EXTRACT(r.acl, '$."field_access"."hidden_fields"')) = 'ARRAY' AND EXISTS (
+    OR (CAST(JSON_TYPE(JSON_EXTRACT(r.acl, '$."field_access"."hidden_fields"')) AS BINARY) = 'ARRAY' AND EXISTS (
           SELECT 1
           FROM JSON_TABLE(JSON_EXTRACT(r.acl, '$."field_access"."hidden_fields"'), '$[*]' COLUMNS (i FOR ORDINALITY)) AS e
           WHERE CAST(JSON_UNQUOTE(JSON_EXTRACT(r.acl, CONCAT('$."field_access"."hidden_fields"[', e.i - 1, ']'))) AS BINARY) = 'users'))
     OR JSON_CONTAINS_PATH(r.acl, 'one', '$."field_access"."readonly_fields"."users"')
     OR CAST(JSON_UNQUOTE(JSON_EXTRACT(r.acl, '$."field_access"."readonly_fields"')) AS BINARY) = 'users'
-    OR (JSON_TYPE(JSON_EXTRACT(r.acl, '$."field_access"."readonly_fields"')) = 'ARRAY' AND EXISTS (
+    OR (CAST(JSON_TYPE(JSON_EXTRACT(r.acl, '$."field_access"."readonly_fields"')) AS BINARY) = 'ARRAY' AND EXISTS (
           SELECT 1
           FROM JSON_TABLE(JSON_EXTRACT(r.acl, '$."field_access"."readonly_fields"'), '$[*]' COLUMNS (i FOR ORDINALITY)) AS e
           WHERE CAST(JSON_UNQUOTE(JSON_EXTRACT(r.acl, CONCAT('$."field_access"."readonly_fields"[', e.i - 1, ']'))) AS BINARY) = 'users'))
@@ -319,10 +324,10 @@ WHERE r.acl IS NOT NULL
            '$[*]' COLUMNS (i FOR ORDINALITY)
          ) AS entry
     JOIN app_user au ON au.app_id = r.app_id
-    WHERE JSON_UNQUOTE(JSON_EXTRACT(JSON_MERGE_PRESERVE(
+    WHERE CONVERT(JSON_UNQUOTE(JSON_EXTRACT(JSON_MERGE_PRESERVE(
               COALESCE(JSON_KEYS(r.acl, '$."field_access"."hidden_fields"."users"'),   JSON_ARRAY()),
               COALESCE(JSON_KEYS(r.acl, '$."field_access"."readonly_fields"."users"'), JSON_ARRAY())
-            ), CONCAT('$[', entry.i - 1, ']'))) REGEXP '^[0-9]+$'
+            ), CONCAT('$[', entry.i - 1, ']'))) USING utf8mb4) COLLATE utf8mb4_bin REGEXP '^[0-9]+$'
       AND au.user_id = CAST(JSON_UNQUOTE(JSON_EXTRACT(JSON_MERGE_PRESERVE(
               COALESCE(JSON_KEYS(r.acl, '$."field_access"."hidden_fields"."users"'),   JSON_ARRAY()),
               COALESCE(JSON_KEYS(r.acl, '$."field_access"."readonly_fields"."users"'), JSON_ARRAY())
@@ -405,9 +410,9 @@ SELECT id, acl AS current_acl,
        ) AS proposed_acl
 FROM records
 WHERE id = :record_id
-  AND JSON_TYPE(JSON_EXTRACT(acl, '$."read"."users"')) = 'ARRAY'
+  AND CAST(JSON_TYPE(JSON_EXTRACT(acl, '$."read"."users"')) AS BINARY) = 'ARRAY'
   AND (JSON_EXTRACT(acl, '$."read"."app_users"') IS NULL
-       OR JSON_TYPE(JSON_EXTRACT(acl, '$."read"."app_users"')) = 'ARRAY');
+       OR CAST(JSON_TYPE(JSON_EXTRACT(acl, '$."read"."app_users"')) AS BINARY) = 'ARRAY');
 ```
 
 ```sql mysql
@@ -428,9 +433,9 @@ SET acl = JSON_SET(
          ), JSON_ARRAY())
        )
 WHERE id = :record_id
-  AND JSON_TYPE(JSON_EXTRACT(acl, '$."read"."users"')) = 'ARRAY'
+  AND CAST(JSON_TYPE(JSON_EXTRACT(acl, '$."read"."users"')) AS BINARY) = 'ARRAY'
   AND (JSON_EXTRACT(acl, '$."read"."app_users"') IS NULL
-       OR JSON_TYPE(JSON_EXTRACT(acl, '$."read"."app_users"')) = 'ARRAY');
+       OR CAST(JSON_TYPE(JSON_EXTRACT(acl, '$."read"."app_users"')) AS BINARY) = 'ARRAY');
 ```
 
 Entries you cannot account for should be **deleted rather than guessed** (`acl #-
@@ -555,7 +560,7 @@ SELECT r.id, r.app_id, r.collection_id, r.created_by, r.acl
 FROM records r
 WHERE r.created_by IS NOT NULL
   AND r.deleted_at IS NULL
-  AND COALESCE(JSON_TYPE(JSON_EXTRACT(r.acl, '$."read"')), 'NULL') = 'NULL'
+  AND COALESCE(CAST(JSON_TYPE(JSON_EXTRACT(r.acl, '$."read"')) AS BINARY), 'NULL') = 'NULL'
 ORDER BY r.app_id, r.id;
 ```
 
