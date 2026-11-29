@@ -129,17 +129,41 @@ test('MySQL-family reference SQL reads scalars, lists and index-keyed objects, w
 
     expect($byId->bindings)->toBe([...$number, 42, $path, $path, ...$number, 42, ...$indexKeyed, $path, $path, ...$number, 42])
         ->and(substr_count($byId->sql, '?'))->toBe(count($byId->bindings))
-        ->and($byId->sql)->toContain("JSON_TABLE(CASE WHEN JSON_TYPE(JSON_EXTRACT(`records`.`data`, ?)) = 'ARRAY'")
+        ->and($byId->sql)->toContain("JSON_TABLE(CASE WHEN CAST(JSON_TYPE(JSON_EXTRACT(`records`.`data`, ?)) AS BINARY) = 'ARRAY' THEN JSON_EXTRACT(`records`.`data`, ?) ELSE JSON_ARRAY() END")
         ->toContain("'\$[*]' COLUMNS (i FOR ORDINALITY)) AS g")
         ->toContain('TRUNCATE(CAST(JSON_UNQUOTE(')
-        ->toContain("TRUNCATE(CAST(REGEXP_REPLACE(JSON_UNQUOTE(JSON_EXTRACT(`records`.`data`, ?)), ?, '') AS DECIMAL(65,30)), 0)")
+        ->toContain("TRUNCATE(CAST(REGEXP_REPLACE(CONVERT(JSON_UNQUOTE(JSON_EXTRACT(`records`.`data`, ?)) USING utf8mb4) COLLATE utf8mb4_bin, ?, '') AS DECIMAL(65,30)), 0)")
         ->not->toContain('TRIM(')
-        ->toContain('REGEXP ?')
+        ->toContain('CONVERT(JSON_UNQUOTE(JSON_EXTRACT(`records`.`data`, ?)) USING utf8mb4) COLLATE utf8mb4_bin REGEXP ?')
+        ->toContain("CAST(JSON_TYPE(JSON_EXTRACT(`records`.`data`, ?)) AS BINARY) IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL')")
         ->toContain('JSON_LENGTH(JSON_EXTRACT(`records`.`data`, ?)) = (SELECT COUNT(*) FROM JSON_TABLE(')
         ->toContain("WHERE JSON_CONTAINS_PATH(JSON_EXTRACT(`records`.`data`, ?), 'one', CONCAT('\$.\"', kk.ki - 1, '\"'))")
-        ->toContain("JSON_TABLE(CASE WHEN JSON_TYPE(JSON_EXTRACT(`records`.`data`, ?)) = 'OBJECT' THEN JSON_KEYS(JSON_EXTRACT(`records`.`data`, ?)) ELSE '[]' END, '\$[*]' COLUMNS (i FOR ORDINALITY)) AS h")
+        ->toContain("JSON_TABLE(CASE WHEN CAST(JSON_TYPE(JSON_EXTRACT(`records`.`data`, ?)) AS BINARY) = 'OBJECT' THEN JSON_KEYS(JSON_EXTRACT(`records`.`data`, ?)) ELSE JSON_ARRAY() END, '\$[*]' COLUMNS (i FOR ORDINALITY)) AS h")
         ->not->toContain('JSON_TABLE(JSON_KEYS(')
         ->and($live->bindings)->toBe([...$number, 7, 9, $path, $path, ...$number, 7, 9, ...$indexKeyed, $path, $path, ...$number, 7, 9])
         ->and(substr_count($live->sql, '?'))->toBe(count($live->bindings))
         ->and($live->sql)->toContain('IN (SELECT t.id FROM records AS t WHERE t.app_id = ? AND t.collection_id = ? AND t.deleted_at IS NULL)');
+});
+
+test('MySQL-family reference SQL never lets JSON-function text meet a literal or parameter bare (contract 4.12, C1)', function () {
+    $relations = new MySqlFamilyRelationReferenceSql;
+
+    foreach ([
+        $relations->referencesId('`records`.`data`', 'customer', 42)->sql,
+        $relations->referencesLiveRecordIn('`records`.`data`', 'customer', 7, 9)->sql,
+    ] as $sql) {
+        // Form B: every JSON_TYPE is compared as binary, directly around the call.
+        expect(substr_count($sql, 'JSON_TYPE('))->toBe(substr_count($sql, 'CAST(JSON_TYPE('))
+            // Form T: each REGEXP and REGEXP_REPLACE subject is converted text, never binary;
+            // every other JSON_UNQUOTE is a numeric cast operand (rule 6).
+            ->and(substr_count($sql, ' REGEXP '))->toBe(substr_count($sql, 'COLLATE utf8mb4_bin REGEXP '))
+            ->and(substr_count($sql, 'REGEXP_REPLACE('))->toBe(substr_count($sql, 'REGEXP_REPLACE(CONVERT(JSON_UNQUOTE('))
+            ->and(substr_count($sql, 'JSON_UNQUOTE('))->toBe(
+                substr_count($sql, 'CAST(JSON_UNQUOTE(') + substr_count($sql, 'CONVERT(JSON_UNQUOTE('),
+            )
+            ->and($sql)->not->toContain('AS BINARY) REGEXP')
+            // Form J: no string literal JSON document.
+            ->not->toContain("'[]'")
+            ->not->toContain("'{}'");
+    }
 });

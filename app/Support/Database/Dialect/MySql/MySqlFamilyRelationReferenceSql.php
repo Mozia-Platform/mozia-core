@@ -29,7 +29,14 @@ use App\Support\Schema\LegacyRelationDeleteRules;
  * The pattern spells whitespace as PHP's is_numeric() does (PGC-12): MySQL's ICU and
  * MariaDB's PCRE2 would read `\s` as Unicode whitespace, which the cast does not accept.
  * It ends with `\z` (numericStringPattern()). Every JSON_TABLE gets a document that is
- * never NULL: the array, the object's keys, or '[]'.
+ * never NULL: the array, the object's keys, or JSON_ARRAY().
+ *
+ * Collation (contract 4.12, probe run 173 C1): JSON_TYPE and JSON_UNQUOTE return
+ * utf8mb4_bin text, and literals and parameters take the connection collation, so the two
+ * never meet bare. A compared type name is form B (`CAST(JSON_TYPE(..) AS BINARY)`); a
+ * REGEXP or REGEXP_REPLACE subject is form T (`CONVERT(.. USING utf8mb4) COLLATE
+ * utf8mb4_bin`, never binary: ICU refuses it, PCRE2 would match bytes); a JSON_TABLE
+ * document constant is form J (`JSON_ARRAY()`, not '[]'). Numeric casts need nothing.
  *
  * The field name goes in as a bound JSON path with the member quoted, so a name with dots,
  * spaces, quotes or leading digits reads that one key. The SQL is assembled by compose(),
@@ -92,18 +99,18 @@ class MySqlFamilyRelationReferenceSql implements RelationReferenceSql
         $element = self::compose("JSON_EXTRACT({v}, CONCAT('\$[', g.i - 1, ']'))", ['v' => $v]);
         $member = self::compose("JSON_EXTRACT({v}, CONCAT('\$.\"', h.i - 1, '\"'))", ['v' => $v]);
         $indexKeyed = self::compose(
-            "(JSON_TYPE({v}) = 'OBJECT' AND JSON_LENGTH({v}) = (SELECT COUNT(*) FROM JSON_TABLE("
-            ."CASE WHEN JSON_TYPE({v}) = 'OBJECT' THEN JSON_KEYS({v}) ELSE '[]' END, '\$[*]' COLUMNS (ki FOR ORDINALITY)) AS kk "
+            "(CAST(JSON_TYPE({v}) AS BINARY) = 'OBJECT' AND JSON_LENGTH({v}) = (SELECT COUNT(*) FROM JSON_TABLE("
+            ."CASE WHEN CAST(JSON_TYPE({v}) AS BINARY) = 'OBJECT' THEN JSON_KEYS({v}) ELSE JSON_ARRAY() END, '\$[*]' COLUMNS (ki FOR ORDINALITY)) AS kk "
             ."WHERE JSON_CONTAINS_PATH({v}, 'one', CONCAT('\$.\"', kk.ki - 1, '\"'))))",
             ['v' => $v],
         );
 
         return self::compose(
             '({scalar} {test} '
-            ."OR EXISTS (SELECT 1 FROM JSON_TABLE(CASE WHEN JSON_TYPE({v}) = 'ARRAY' THEN {v} ELSE '[]' END, "
+            ."OR EXISTS (SELECT 1 FROM JSON_TABLE(CASE WHEN CAST(JSON_TYPE({v}) AS BINARY) = 'ARRAY' THEN {v} ELSE JSON_ARRAY() END, "
             ."'\$[*]' COLUMNS (i FOR ORDINALITY)) AS g WHERE {element} {test}) "
             .'OR ({indexKeyed} AND EXISTS (SELECT 1 FROM JSON_TABLE('
-            ."CASE WHEN JSON_TYPE({v}) = 'OBJECT' THEN JSON_KEYS({v}) ELSE '[]' END, "
+            ."CASE WHEN CAST(JSON_TYPE({v}) AS BINARY) = 'OBJECT' THEN JSON_KEYS({v}) ELSE JSON_ARRAY() END, "
             ."'\$[*]' COLUMNS (i FOR ORDINALITY)) AS h WHERE {member} {test})))",
             [
                 'scalar' => $this->number($v),
@@ -122,10 +129,11 @@ class MySqlFamilyRelationReferenceSql implements RelationReferenceSql
     protected function number(SqlFragment $e): SqlFragment
     {
         return self::compose(
-            "CASE WHEN JSON_TYPE({e}) IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL') "
+            "CASE WHEN CAST(JSON_TYPE({e}) AS BINARY) IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL') "
             .'THEN TRUNCATE(CAST(JSON_UNQUOTE({e}) AS DECIMAL(65,30)), 0) '
-            ."WHEN JSON_TYPE({e}) = 'STRING' AND JSON_UNQUOTE({e}) REGEXP {pattern} "
-            ."THEN TRUNCATE(CAST(REGEXP_REPLACE(JSON_UNQUOTE({e}), {trim}, '') AS DECIMAL(65,30)), 0) END",
+            ."WHEN CAST(JSON_TYPE({e}) AS BINARY) = 'STRING' "
+            .'AND CONVERT(JSON_UNQUOTE({e}) USING utf8mb4) COLLATE utf8mb4_bin REGEXP {pattern} '
+            .'THEN TRUNCATE(CAST(REGEXP_REPLACE(CONVERT(JSON_UNQUOTE({e}) USING utf8mb4) COLLATE utf8mb4_bin, {trim}, \'\') AS DECIMAL(65,30)), 0) END',
             [
                 'e' => $e,
                 'pattern' => new SqlFragment('?', [self::numericStringPattern()]),
