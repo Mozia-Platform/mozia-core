@@ -8,6 +8,7 @@ use App\Support\Backup\Tools\MySqlDumpInspection;
 use App\Support\Backup\Tools\MySqlDumpTool;
 use App\Support\Backup\Tools\PgDumpTool;
 use App\Support\Database\Dialect\Engine;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Connection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
@@ -454,4 +455,25 @@ test('the start of the maintenance window is recorded, never guessed', function 
     // Recorded by Mozia when `down` ran: wins, with either driver.
     file_put_contents($marker, '2026-11-29T10:00:00Z');
     expect(MaintenanceWindow::start(true, 'cache', $marker, $down)?->format('Y-m-d\TH:i:s\Z'))->toBe('2026-11-29T10:00:00Z');
+});
+
+test('a dump completion time must lie inside the window and not ahead of this clock', function (): void {
+    $start = CarbonImmutable::parse('2026-11-29 10:00:00', 'UTC');
+    $now = CarbonImmutable::parse('2026-11-29 10:30:00', 'UTC');
+    $at = fn (string $time): CarbonImmutable => CarbonImmutable::parse("2026-11-29 {$time}", 'UTC');
+
+    // Inside the window, up to the allowance for clock drift.
+    expect(MaintenanceWindow::completionProblem($at('10:00:00'), $start, $now))->toBeNull()
+        ->and(MaintenanceWindow::completionProblem($at('10:29:00'), $start, $now))->toBeNull()
+        ->and(MaintenanceWindow::completionProblem($at('10:35:00'), $start, $now))->toBeNull();
+
+    // Before the window.
+    expect(MaintenanceWindow::completionProblem($at('09:59:59'), $start, $now))->toContain('before this maintenance window began');
+
+    // A-17-1: later than now plus the allowance -- a client ahead of UTC, whose dump from
+    // before the window would otherwise look in-window.
+    expect(MaintenanceWindow::completionProblem($at('10:35:01'), $start, $now))->toContain('later than now')->toContain('TZ=UTC')
+        ->and(MaintenanceWindow::completionProblem($at('12:00:00'), $start, $now))->toContain('run the dump client with TZ=UTC');
+
+    expect(MaintenanceWindow::completionProblem(null, $start, $now))->toContain('no completion time');
 });

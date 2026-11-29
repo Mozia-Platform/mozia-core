@@ -42,6 +42,31 @@ final class MaintenanceWindow
         );
     }
 
+    /** How far a dump's completion time may lie ahead of this clock (clock drift only). */
+    public const FUTURE_ALLOWANCE_MINUTES = 5;
+
+    /**
+     * Why a dump that completed at $completed cannot come from the window that began at
+     * $start, or null when it can.
+     *
+     * The time comes from the dump's "-- Dump completed on" line: the client's local time
+     * without a zone, read as UTC. A client ahead of UTC would make a dump from before the
+     * window look as if it were inside it, and such a time also lies in the future, so a
+     * completion more than FUTURE_ALLOWANCE_MINUTES after $now is refused (A-17-1). A client
+     * behind UTC only ever looks earlier, which the window check already refuses.
+     */
+    public static function completionProblem(?CarbonImmutable $completed, CarbonImmutable $start, CarbonImmutable $now): ?string
+    {
+        $utc = static fn (CarbonImmutable $t): string => $t->utc()->format('Y-m-d H:i:s').' UTC';
+
+        return match (true) {
+            $completed === null => 'it has no completion time',
+            $completed->gt($now->addMinutes(self::FUTURE_ALLOWANCE_MINUTES)) => 'it completed at '.$utc($completed).', later than now ('.$utc($now).'), so its client clock is not on UTC: run the dump client with TZ=UTC, as the official image does, and make the dump again',
+            $completed->lt($start) => 'it completed at '.$utc($completed).', before this maintenance window began at '.$utc($start).', so writes made before `php artisan down` may be missing from it: make the dump after `php artisan down`, with the client in UTC',
+            default => null,
+        };
+    }
+
     /**
      * @param  string  $driver  app.maintenance.driver: file or cache
      */

@@ -361,6 +361,13 @@ test('a dump made outside is taken in on MySQL and MariaDB only, and only if it 
             ->assertExitCode(1);
 
         expect(File::glob("{$destination}/mozia-backup-*"))->toBe([]);
+
+        // A-17-1: a time ahead of this clock means a client not on UTC.
+        $this->artisan('mozia:backup', ['destination' => $destination, '--database-dump' => brDump(now()->utc()->addHour()->format('Y-m-d H:i:s'))])
+            ->expectsOutputToContain('run the dump client with TZ=UTC')
+            ->assertExitCode(1);
+
+        expect(File::glob("{$destination}/mozia-backup-*"))->toBe([]);
     } finally {
         $this->artisan('up');
     }

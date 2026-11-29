@@ -95,8 +95,8 @@ class BackupCommand extends Command
                 return $this->refuse("The database dump {$external} cannot be used: ".$e->getMessage().' Nothing was written.');
             }
 
-            if ($completed === null || $completed->lt($start)) {
-                return $this->refuse("The database dump {$external} completed at ".($completed?->format('Y-m-d H:i:s') ?? 'an unknown time').' UTC, before this maintenance window began at '.$start->format('Y-m-d H:i:s').' UTC: writes made before `php artisan down` may be missing from it. Make the dump after `php artisan down` (with the client in UTC, as the official image is), then run mozia:backup again. Nothing was written.');
+            if (($problem = MaintenanceWindow::completionProblem($completed, $start, now()->toImmutable())) !== null) {
+                return $this->refuse("The database dump {$external} cannot be used: {$problem}. Then run mozia:backup again. Nothing was written.");
             }
         }
 
