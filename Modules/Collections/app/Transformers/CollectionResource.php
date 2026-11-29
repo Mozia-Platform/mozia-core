@@ -25,7 +25,7 @@ class CollectionResource extends JsonResource
             'id' => $this->id,
             'app_id' => $this->app_id,
             'name' => $this->name,
-            'schema' => $this->schemaWithoutOnDelete(),
+            'schema' => $this->schema,
             // The permission maps say which collections are server-only and exactly what
             // the open ones allow — a target list. They go only to callers who may
             // change them, which is a strictly narrower set than those who may view the
@@ -37,36 +37,6 @@ class CollectionResource extends JsonResource
             'created_at' => $this->created_at?->toISOString(),
             'updated_at' => $this->updated_at?->toISOString(),
         ];
-    }
-
-    /**
-     * The stored schema minus any `on_delete` (A2, 1.1.2).
-     *
-     * Before 1.1.2 a relation could be stored with `on_delete` restrict, nullify or cascade
-     * -- the Dashboard wrote `restrict` on every relation it created -- and none of them was
-     * ever enforced. Writing one is now refused; a stored one is left untouched in the
-     * database but not returned, so no response claims a delete behaviour Core does not
-     * have, and a client that sends back the schema it read is not refused for it.
-     *
-     * @return array<string, mixed>|null
-     */
-    protected function schemaWithoutOnDelete(): ?array
-    {
-        $schema = $this->schema;
-
-        if (! is_array($schema) || ! is_array($schema['fields'] ?? null)) {
-            return $schema;
-        }
-
-        $schema['fields'] = array_map(function (mixed $field): mixed {
-            if (is_array($field)) {
-                unset($field['on_delete']);
-            }
-
-            return $field;
-        }, $schema['fields']);
-
-        return $schema;
     }
 
     /**

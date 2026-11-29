@@ -6,6 +6,7 @@ use App\Events\CollectionCreated;
 use App\Events\CollectionDeleted;
 use App\Services\CollectionMigrationService;
 use App\Support\Database\SchemaIndexManager;
+use App\Support\Schema\LegacyRelationDeleteRules;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -24,6 +25,7 @@ class CollectionService
         protected CollectionRepository $repository,
         protected SchemaIndexManager $indexManager,
         protected CollectionMigrationService $migrationService,
+        protected LegacyRelationDeleteRules $legacyDeleteRules,
     ) {}
 
     /**
@@ -161,6 +163,13 @@ class CollectionService
      * and its records disappear in one statement. The field indexes are dropped in the same
      * transaction -- PostgreSQL DDL is transactional -- so a failure anywhere leaves the
      * collection, its records and its indexes exactly as they were.
+     *
+     * A2 (1.1.2): when another collection's relation field carries a delete rule stored
+     * before 1.1.2 and targets this one, the rule is enforced as restrict. While a live
+     * record there still references one of this collection's live records the delete is
+     * refused (409) and nothing changes. The check runs after the index drop: when there
+     * are indexes to drop, that DDL already holds the records table exclusively, and
+     * taking the row locks first could deadlock against a writer waiting on one of them.
      */
     public function delete(Collection $collection): bool
     {
@@ -168,6 +177,8 @@ class CollectionService
 
         $result = DB::transaction(function () use ($collection): bool {
             $this->indexManager->dropAll($collection);
+
+            $this->legacyDeleteRules->guardCollectionDelete($collection);
 
             return $this->repository->delete($collection);
         });

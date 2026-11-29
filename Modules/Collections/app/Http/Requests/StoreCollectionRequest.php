@@ -35,8 +35,9 @@ class StoreCollectionRequest extends FormRequest
             'schema.fields.*.indexed' => ['nullable', 'boolean'],
             'schema.fields.*.target_collection' => ['nullable', 'string', 'max:255'],
             'schema.fields.*.mode' => ['nullable', 'string'],
-            // Kept so validated() still carries the key: CollectionSchemaValidator refuses any
-            // non-null value (A2) with one message, whatever its type.
+            // Kept so validated() still carries the key: CollectionSchemaValidator refuses a
+            // new or changed non-null value (A2) with one message, whatever its type, and
+            // accepts a stored rule sent back unchanged.
             'schema.fields.*.on_delete' => ['nullable'],
             // App-user permissions are default-deny: an omitted column, an omitted
             // action, or anything other than boolean true keeps the collection
