@@ -336,8 +336,9 @@ Move each reviewed entry to the key for the principal you meant. Take a backup o
 `records.acl` first — this is the destructive step.
 
 The entries are **added** to the target list, never written over it: a record that already
-has `app_users: [7]` and the legacy `users: [9]` ends with `app_users: [7, 9]`. Existing
-entries come first, and a value already in the list is not added twice. To move the
+has `app_users: [7]` and the legacy `users: [9]` ends with `app_users: [7, 9]`. A value
+already in the list is not added twice. On PostgreSQL the existing entries come first; on
+MySQL and MariaDB the order is not guaranteed (see below). To move the
 entries to `dashboard_users` instead, replace `app_users` with `dashboard_users` everywhere
 in the statement. A record whose target is present but not a list (an object, a number,
 `null`) is not changed: rewrite that ACL through the record API instead.
