@@ -216,6 +216,12 @@ made by Core (`local`) or adopted from outside (`external`, see
 which the file list cannot share, so an online backup could fail its own check at restore
 time. `--online` remains available on PostgreSQL only.
 
+**Keep the window quiet.** The backup is consistent only because maintenance mode stops
+every write. Queue workers and the scheduler pause in maintenance mode only when they run
+without `--force` (workers) or `evenInMaintenanceMode` (scheduled tasks). During the backup
+window, do not run them with those options, or stop the workers and the scheduler until
+`php artisan up`.
+
 **Verify.** `mozia:backup-verify` checks the dump's header and its `-- Dump completed`
 trailer on MySQL and MariaDB, so a truncated dump is refused even if its checksums were
 recomputed.
@@ -286,7 +292,9 @@ docker run --rm -i --network mozia_default -v "$PWD/mozia-client.cnf:/etc/mozia-
 docker compose exec app php artisan mozia:restore /backups/mozia-backup-<timestamp> --yes --database-restored-externally
 ```
 
-- Take the dump only after `php artisan down`; Core refuses an older dump.
+- Take the dump only after `php artisan down`; Core refuses an older dump. Keep the window
+  quiet as described above: no queue worker run with `--force` and no scheduled task with
+  `evenInMaintenanceMode`, or stop them, until the Mozia backup in step 3 has finished.
 - The restore target must be empty before the official client runs.
 - As with any MySQL-family restore, a failed client restore can leave partial data: drop and
   recreate the database, empty, and start the restore again.

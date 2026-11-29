@@ -115,7 +115,9 @@ which serves both 10.11 and 11.4 servers. PostgreSQL is unchanged.
 
 Details: [BACKUP_RESTORE.md](BACKUP_RESTORE.md#mysql-and-mariadb-core-120-not-qualified).
 
-- **Maintenance mode only:** `mozia:backup --online` is refused on MySQL and MariaDB.
+- **Maintenance mode only:** `mozia:backup --online` is refused on MySQL and MariaDB. During
+  the backup window, stop queue workers and the scheduler, or make sure none runs with
+  `--force` or `evenInMaintenanceMode`, so that nothing writes.
 - **Not atomic:** a failed or interrupted restore can leave partial data. Drop and recreate
   the target database, empty, and restore again; `mozia:restore` never drops anything.
 - **Same engine only, and not into an older server series.** Manifests from before 1.2.0
@@ -294,15 +296,23 @@ value is never echoed. A literal six-character `\u0000` text is stored as sent.
 | Every other validated text input: names, emails, signup and login fields, the search term | `422 VALIDATION_ERROR` on that field |
 | The analytics `payload`, and `device_info` on signup, login and session creation | `422 VALIDATION_ERROR`, at any depth |
 
-### Planned, not yet implemented in this draft (PGC-11, PGC-12)
+### Relation delete rules read `0`…`n-1` objects as lists (PGC-11)
 
-- **PGC-11:** the relation delete check will treat a ruled field value that is an object with
-  keys exactly `"0"` … `"n-1"` as the list it represents, so such a value can no longer let a
-  restricted delete through.
-- **PGC-12:** Unicode spaces in a numeric-looking string will no longer reach the numeric
-  conversion, which answered `500`.
+A relation field with a stored `on_delete` rule whose stored value is an object with keys
+exactly `"0"` … `"n-1"`, in any order (for example `{"1": 12, "0": 7}`, as records written
+before 1.2.0 can hold), is now read as the list of ids it represents, on every engine. Deleting a record such a value points at is refused with
+`409 RELATION_DELETE_RESTRICTED`, like any other referenced record. On 1.1.2 the check did not
+see those ids, and the delete went through, leaving the reference dangling.
 
-Remove this section, or move each item up, when it lands.
+**Migration advice:** if a delete that used to succeed now answers `409`, remove the
+references or the rule first, as for any restricted delete.
+
+### Unicode spaces in relation values no longer cause a 500 (PGC-12)
+
+A relation value that is a numeric-looking string with Unicode spaces (for example a
+non-breaking space around the digits) no longer makes deleting the record it points at answer
+`500`. The value is read with an explicit ASCII whitespace rule on every engine, and the
+delete gets its normal answer.
 
 ## Legacy list-shaped records
 
