@@ -31,6 +31,13 @@ class MySqlFamilyRequirements implements EngineRequirements
         'mariadb' => 'utf8mb4_nopad_bin',
     ];
 
+    /**
+     * The bytes of a string the MySQL family's text sort key and cursor operand keep (DB-4,
+     * MySqlFamilyJsonSql::SORT_KEY_BYTES, contract Q7). ORDER BY compares only the first
+     * `max_sort_length` bytes, so the server must keep at least this many.
+     */
+    public const SORT_KEY_BYTES = 1024;
+
     /** Supported server series, as major.minor (Core 1.2.0). */
     public const SUPPORTED_SERIES = [
         'mysql' => ['8.4'],
@@ -64,6 +71,7 @@ class MySqlFamilyRequirements implements EngineRequirements
             $this->timeZone(),
             $this->collation($engine),
             $this->strictMode(),
+            $this->sortLength(),
             $this->storageEngine(),
             $this->binlog(),
             $this->temporalColumns(),
@@ -171,6 +179,24 @@ class MySqlFamilyRequirements implements EngineRequirements
             return array_intersect(['STRICT_TRANS_TABLES', 'STRICT_ALL_TABLES'], $modes) !== []
                 ? new RequirementCheck('database_strict_mode', RequirementCheck::OK, 'Strict SQL mode is on.')
                 : new RequirementCheck('database_strict_mode', RequirementCheck::FAIL, 'Strict SQL mode is off: the server would truncate or coerce invalid values instead of refusing them. Core sets it through the connection option strict; remove the DB_STRICT override.');
+        });
+    }
+
+    /**
+     * D4/Q7: record sorts and keyset cursors cut text keys to SORT_KEY_BYTES on both sides.
+     * Below that, ORDER BY would compare fewer bytes than the cursor comparison does, and a
+     * cursor walk over long strings could skip or repeat records. The server default is
+     * 1024, so this fails only where someone lowered it.
+     */
+    protected function sortLength(): RequirementCheck
+    {
+        return $this->guard('database_sort_length', RequirementCheck::FAIL, function (): RequirementCheck {
+            $length = (int) $this->variable('max_sort_length');
+            $required = self::SORT_KEY_BYTES;
+
+            return $length >= $required
+                ? new RequirementCheck('database_sort_length', RequirementCheck::OK, "max_sort_length is {$length} bytes, at least the {$required} that record sort keys use.")
+                : new RequirementCheck('database_sort_length', RequirementCheck::FAIL, "max_sort_length is {$length} bytes. Record sort keys and cursors compare the first {$required} bytes of text, and a server that sorts on fewer can skip or repeat records in a paginated read. Set max_sort_length to {$required} or more (the server default is 1024).");
         });
     }
 

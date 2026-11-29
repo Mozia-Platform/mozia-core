@@ -64,7 +64,7 @@ test('each engine reports exactly its own lines', function (): void {
         Engine::Postgres => ['database_unicode', 'record_shapes'],
         Engine::MySql, Engine::MariaDb => [
             'database', 'database_binlog', 'database_collation', 'database_composite_key',
-            'database_field_indexes', 'database_isolation', 'database_storage_engine',
+            'database_field_indexes', 'database_isolation', 'database_sort_length', 'database_storage_engine',
             'database_strict_mode', 'database_temporal_columns', 'database_time_zone', 'record_shapes',
         ],
         Engine::Unsupported => [],
@@ -106,6 +106,28 @@ test('a misconfigured MySQL-family session fails the matching check', function (
     'a _ci collation (P6)' => [['collation' => 'utf8mb4_general_ci'], 'database_collation'],
     'non-strict mode' => [['strict' => false], 'database_strict_mode'],
 ]);
+
+test('a session that sorts on fewer bytes than the sort keys fails on the MySQL family', function (): void {
+    if (! erEngine()->isMySqlFamily()) {
+        // PostgreSQL has no such variable, and no such line.
+        expect(erChecks())->not->toHaveKey('database_sort_length');
+
+        return;
+    }
+
+    // A session variable, set on a second connection only: no server setting is touched.
+    $connection = erMisconfigured([]);
+    DB::connection($connection)->statement('SET SESSION max_sort_length = 512');
+
+    try {
+        $checks = erChecks($connection);
+    } finally {
+        DB::purge($connection);
+    }
+
+    expect($checks['database_sort_length']->state)->toBe(RequirementCheck::FAIL)
+        ->and($checks['database_sort_length']->detail)->toContain('512');
+});
 
 test('the MySQL-family connections carry the contract defaults', function (): void {
     foreach (['mysql' => 'utf8mb4_0900_bin', 'mariadb' => 'utf8mb4_nopad_bin'] as $connection => $collation) {
@@ -214,12 +236,12 @@ test('records with list-shaped top-level data are counted, never changed', funct
     $app = App::factory()->create();
     $collection = Collection::factory()->create(['app_id' => $app->id]);
     $record = Record::factory()->create(['app_id' => $app->id, 'collection_id' => $collection->id]);
-    DB::table('records')->where('id', $record->id)->update(['data' => '["a","b"]']);
+    DB::table('records')->where('id', $record->id)->update(['data' => '["a"]']);
 
     $check = erChecks()['record_shapes'];
 
     expect($check->state)->toBe(RequirementCheck::WARN)
         ->and($check->detail)->toStartWith('1 record(s)')
         ->and($check->detail)->toContain('mozia:records:canonicalize-shapes')
-        ->and(json_decode((string) DB::table('records')->where('id', $record->id)->value('data'), true))->toBe(['a', 'b']);
+        ->and(json_decode((string) DB::table('records')->where('id', $record->id)->value('data'), true))->toBe(['a']);
 });
