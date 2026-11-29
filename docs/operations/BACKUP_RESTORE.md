@@ -235,7 +235,13 @@ it, is read in full and refused if:
 - a line does not read, as MySQL would read it, as complete statements. Outside single-quoted
   strings and backtick identifiers, a `"`, a `#` or a backslash is refused, and so is any
   comment other than a complete executable comment (`/*!…*/` or `/*M!…*/`) on one line. A
-  string, identifier or comment left open at the end of a line is refused. The accepted line
+  string, identifier or comment left open at the end of a line is refused. Inside executable
+  comments, the same characters, `-- ` and a nested `/*` are refused outside strings, and a
+  `-- ` comment is refused in the middle of a line;
+- it contains a statement or a `SET` that the official clients do not write. Only the exact
+  `SET` lines that `mysqldump` 8.4 and `mariadb-dump` 10.11 / 11.4 write are accepted (for
+  example `NAMES utf8mb4`, `TIME_ZONE='+00:00'`, `SQL_MODE='NO_AUTO_VALUE_ON_ZERO'`); a
+  `SET SQL_MODE` with `NO_BACKSLASH_ESCAPES`, or another character set, is refused. The accepted line
   forms were built from the documented output of the official clients and are confirmed by
   the first qualification runs; a line Core does not recognise is refused, never accepted.
   A hand-edited dump is therefore usually refused.
@@ -320,8 +326,12 @@ options are required, not suggestions:
 line.
 
 ```sh
-# 0. One-time setup: a client option file readable only by you
-#    (mozia-client.cnf: [client] host=mysql user=mozia password="...").
+# 0. One-time setup: a client option file, chmod 600, mounted read-only into the sidecar:
+#      [client]
+#      host=<db service>
+#      user=<db user>
+#      password="<password>"
+#    The password must not contain " or \ (an option file cannot hold them verbatim).
 
 # 1. Stop writes. Mozia records the window and its token. Run it once, after migrating,
 #    and wait a few seconds for in-flight requests before step 2.
@@ -343,10 +353,12 @@ docker compose exec app php artisan mozia:backup /backups --database-dump=/backu
 docker compose exec app php artisan up
 docker compose exec app php artisan mozia:backup-verify /backups/mozia-backup-<timestamp>
 
-# Restore: an EMPTY database, then the official client, then Core for the checks and the files
+# Restore: create an EMPTY target database, then the official client with the same settings
+# Core's own restore uses, then Core for the checks and the files
 docker run --rm -i --network mozia_default -v "$PWD/mozia-client.cnf:/etc/mozia-client.cnf:ro" \
-  mysql:8.4 mysql --defaults-extra-file=/etc/mozia-client.cnf --default-character-set=utf8mb4 mozia \
-  < /path/to/mozia-backup-<timestamp>/database.dump
+  mysql:8.4 mysql --defaults-extra-file=/etc/mozia-client.cnf --default-character-set=utf8mb4 \
+    "--init-command=SET SESSION sql_mode='ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'" \
+    mozia < /path/to/mozia-backup-<timestamp>/database.dump
 docker compose exec app php artisan mozia:restore /backups/mozia-backup-<timestamp> --yes --database-restored-externally
 ```
 
@@ -355,9 +367,12 @@ docker compose exec app php artisan mozia:restore /backups/mozia-backup-<timesta
   of UTC by more than 5 minutes, or behind the window's start). The official images run in
   UTC; run any other dump client with `TZ=UTC`. Whether a dump began inside the window is
   proved by the token, not by the time.
-- **Passwords** containing `"` or `\` are refused by `scripts/backup-restore.sh` and the
-  qualification gate scripts, which write them into option files; use another password for
-  the database account if you use those scripts.
+- **Passwords** for this procedure must not contain `"` or `\`: an option file cannot hold
+  them verbatim. `scripts/backup-restore.sh` and the qualification gate scripts refuse such
+  passwords too.
+- **The restore's `--init-command` is required.** It pins the session's `sql_mode`, so a
+  server default of `NO_BACKSLASH_ESCAPES` cannot make MySQL read the dump's strings
+  differently from how Core inspected them. Core's own restore uses the same setting.
 - Keep the window quiet until step 3 has finished: no queue worker run with `--force` and no
   scheduled task with `evenInMaintenanceMode`, or stop them.
 - The restore target must be empty before the official client runs. As with any MySQL-family

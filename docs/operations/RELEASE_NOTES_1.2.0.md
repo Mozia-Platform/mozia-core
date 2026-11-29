@@ -119,7 +119,11 @@ inside the image refuses on MySQL 8.4 and names two routes:
   - **UTC is required** for the dump client (`TZ=UTC` if it is not the official image):
     secondary checks refuse a completion time before the window or more than 5 minutes
     ahead of now (UTC), with a message to use `TZ=UTC`.
-  - Restore into an empty database.
+  - Restore into an empty database with the official client, using
+    `--default-character-set=utf8mb4` and the `--init-command` that pins `sql_mode`, as
+    Core's own restore does; this keeps a server default of `NO_BACKSLASH_ESCAPES` from
+    changing how the dump's strings are read. The option file's password must not contain
+    `"` or `\`.
 
 The database user needs `ALL` on the Mozia database; no `PROCESS` privilege.
 
@@ -144,7 +148,8 @@ Details: [BACKUP_RESTORE.md](BACKUP_RESTORE.md#mysql-and-mariadb-core-120-not-qu
   differ from a consistent snapshot taken with the dump. Every line must read, as MySQL would
   read it, as complete statements: a `"`, `#` or backslash outside a string, or any comment
   other than a complete one-line `/*!…*/` executable comment, is refused, so hand-edited
-  dumps are refused. The accepted line forms come from the official clients' documented
+  dumps are refused. Only the exact `SET` lines the official clients write are accepted; a
+  `SET` such as `SQL_MODE='NO_BACKSLASH_ESCAPES'` or another character set is refused. The accepted line forms come from the official clients' documented
   output and are confirmed by the first qualification runs; an unrecognised line is refused,
   never accepted. Core's own dump uses `--skip-add-drop-table` and never `--databases`.
 - **Row counts are checked on restore.** The manifest records each table's row count, and
