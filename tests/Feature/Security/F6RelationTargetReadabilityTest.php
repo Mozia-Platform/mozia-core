@@ -16,9 +16,9 @@ use Modules\Records\app\Models\Record;
  * got 201 for a relation to an existing record they cannot read and 422 for a missing one
  * (SEC-ORACLE-02) -- and could attach records to parents they cannot see (F3). For app
  * users the unreadable target is now refused with the very response a missing one gets:
- * same status, same keys in the same order, same message. Keys, dashboard users and
- * relations to app_users are unchanged; `mozia.records.relation_require_readable = false`
- * restores the old contract.
+ * same status, same keys in the same order, same message. Keys and dashboard users are
+ * unchanged; `mozia.records.relation_require_readable = false` restores the old contract.
+ * Relations to app_users follow the R4 rule (AppUserIdentityPrivacyTest).
  */
 function f6rSession(App $app, AppUser $appUser): array
 {
@@ -320,18 +320,19 @@ test('server keys and the dashboard owner still reference any existing record', 
     'rest api key' => [AppKeyType::RestApiKey->value],
 ]);
 
-test('relations to app users keep the existence check (residual, documented)', function (): void {
+test('a relation to an app user the caller may not name answers like a missing one (R4)', function (): void {
     $f = f6rFixture();
     $missingUser = (int) AppUser::query()->max('id') + 1000;
 
-    // There is no "readable app user": refusing Alice would break valid relations, and
-    // accepting the missing id would store a dangling one. The difference stays visible;
-    // docs/operations/IDENTIFIER_DISCLOSURE.md describes it and the options.
-    $this->postJson(f6rUrl($f['app'], $f['probes']), ['data' => ['user_ref' => $f['alice']->id]], $f['headers'])
-        ->assertCreated();
-    $this->postJson(f6rUrl($f['app'], $f['probes']), ['data' => ['user_ref' => $missingUser]], $f['headers'])
-        ->assertStatus(422)
+    // This used to be the documented residual (201 for Alice, 422 for a missing id).
+    // Carol's probe grants nobody but Carol, so Alice is refused exactly like a missing
+    // id. Who may be named: AppUserIdentityPrivacyTest.
+    $existing = $this->postJson(f6rUrl($f['app'], $f['probes']), ['data' => ['user_ref' => $f['alice']->id]], $f['headers']);
+    $missing = $this->postJson(f6rUrl($f['app'], $f['probes']), ['data' => ['user_ref' => $missingUser]], $f['headers']);
+
+    $missing->assertStatus(422)
         ->assertJsonPath('errors', ['data.user_ref' => ['The user_ref relation references missing app users.']]);
+    expect($existing->getContent())->toBe($missing->getContent());
 });
 
 /*

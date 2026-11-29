@@ -208,13 +208,16 @@ class RecordController extends Controller
         $input = $request->validated();
 
         // F6: a relation to a record this app user cannot read is refused as missing.
-        $this->relationGuard->guardCreate($input['data'], $app, $collection, $appUser);
+        // R4: so is a relation to an app user they may not name, existing or not.
+        $nameable = $this->relationGuard->nameableAppUserIds($app, $collection, $appUser, $input['acl'] ?? null);
+        $this->relationGuard->guardCreate($input['data'], $app, $collection, $appUser, $nameable);
 
         $record = $this->recordService->create(
             $app,
             $collection,
             $input,
             principal: $appUser,
+            nameableAppUserIds: $nameable,
         );
 
         return $this->createdResponse(new RecordResource($record));
@@ -275,8 +278,18 @@ class RecordController extends Controller
         }
 
         // F6: a relation to a record this app user cannot read is refused as missing.
+        // R4: so is a relation to an app user they may not name, existing or not. The ACL
+        // that counts is the one the record will carry after this write.
+        $nameable = $this->relationGuard->nameableAppUserIds(
+            $app,
+            $collection,
+            $appUser,
+            array_key_exists('acl', $input) ? $input['acl'] : $record->acl,
+            $record,
+        );
+
         if (isset($input['data']) && is_array($input['data'])) {
-            $this->relationGuard->guardUpdate($input['data'], $app, $collection, $appUser);
+            $this->relationGuard->guardUpdate($input['data'], $app, $collection, $appUser, $nameable);
         }
 
         $record = $this->recordService->update(
@@ -286,6 +299,7 @@ class RecordController extends Controller
             $app,
             $collection,
             principal: $appUser,
+            nameableAppUserIds: $nameable,
         );
 
         return $this->resourceResponse(new RecordResource($record));

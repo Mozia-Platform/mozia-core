@@ -71,9 +71,11 @@ app-user owner, so only keys and the Dashboard can change its ACL afterwards.
 | Non-master secret key | yes | all fields returned |
 | Master key | yes | all fields returned |
 
-Keys are not bound by `field_access.readonly_fields`. App-user display names through
-`?include=` on an `app_users` relation go to every principal; email addresses only to
-secret and master keys (and to Dashboard members granted `app_users.read`).
+Keys are not bound by `field_access.readonly_fields`. Through `?include=` on an
+`app_users` relation, secret and master keys get the app user's display name and email
+address (Dashboard members get the name, and the address with `app_users.read`). Since
+1.1.2 a public key gets only the id (`data` empty, timestamps `null`), whether or not the
+app user exists ([IDENTIFIER_DISCLOSURE.md](operations/IDENTIFIER_DISCLOSURE.md), R4).
 
 ## The master key
 

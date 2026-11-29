@@ -299,7 +299,7 @@ function data01PostsWithAuthor(App $app): Collection
     ]);
 }
 
-test('an app user resolving a relation sees a name but not contact details', function (): void {
+test('an app user resolving a relation to another app user sees neither name nor contact details', function (): void {
     [$app, , $appUser, $headers] = data01Fixture();
     $posts = data01PostsWithAuthor($app);
     $other = AppUser::factory()->create(['app_id' => $app->id, 'name' => 'Bob', 'email' => 'bob@data01.test']);
@@ -310,12 +310,16 @@ test('an app user resolving a relation sees a name but not contact details', fun
         'acl' => ['read' => ['app_users' => [$appUser->id]]],
     ]);
 
-    $body = $this->getJson(
+    // R4 (1.1.2): DATA-01 kept the name; another app user now gets the id only.
+    $response = $this->getJson(
         "/api/apps/{$app->id}/collections/{$posts->id}/records/{$post->id}?include=author",
         $headers,
-    )->assertOk()->getContent();
+    )->assertOk()->assertJsonPath('data.included.author', [
+        'id' => $other->id, 'app_id' => $app->id, 'data' => [], 'created_at' => null, 'updated_at' => null,
+    ]);
+    $body = $response->getContent();
 
-    expect($body)->toContain('Bob')
+    expect($body)->not->toContain('Bob')
         ->and($body)->not->toContain('bob@data01.test')
         ->and($body)->not->toContain('email_verified_at');
 });
@@ -607,10 +611,15 @@ test('a super admin may query a field hidden from ordinary members', function ()
         ->toBe([]);
 });
 
-test('a public client key does not receive app user contact details', function (): void {
-    [$app, , $appUser] = data01Fixture();
+test('a public client key does not receive app user contact details', function (\App\Enums\AppKeyType $type): void {
+    // R4 (1.1.2): DATA-01 kept the name and signup time for a public key. A public key
+    // ships inside the client, so an included app user is now the id the relation already
+    // holds and nothing else -- the same for an id with no app user behind it -- and the
+    // app user is not looked up at all. A server key still gets the whole entry.
+    [$app] = data01Fixture();
     $posts = data01PostsWithAuthor($app);
     $other = AppUser::factory()->create(['app_id' => $app->id, 'name' => 'Bob', 'email' => 'bob@data01.test']);
+    $missing = (int) AppUser::query()->max('id') + 1000;
 
     $resolver = app(\App\Support\Schema\RecordRelationResolver::class);
 
@@ -619,29 +628,73 @@ test('a public client key does not receive app user contact details', function (
         'data' => ['title' => 'P', 'author' => $other->id],
         'acl' => null,
     ]);
+    $dangling = Record::factory()->create([
+        'app_id' => $app->id, 'collection_id' => $posts->id,
+        'data' => ['title' => 'D', 'author' => $missing],
+        'acl' => null,
+    ]);
+    $records = Record::query()->whereKey([$post->id, $dangling->id])->get();
 
-    $key = \Modules\Apps\app\Models\AppKey::factory()
-        ->ofType(\App\Enums\AppKeyType::JavascriptKey)
-        ->create(['app_id' => $app->id]);
+    $key = \Modules\Apps\app\Models\AppKey::factory()->ofType($type)->create(['app_id' => $app->id]);
     $public = new PrincipalDTO(type: 'key', appId: $app->id, appKey: $key);
 
     expect($public->isPublicKey())->toBeTrue();
 
-    $resolved = $resolver->resolveForRecords(
-        $posts,
-        Record::query()->whereKey($post->id)->get(),
-        ['author'],
-        null,
-        $app,
-        $public,
-    );
+    $appUserQueries = fn (): int => collect(\Illuminate\Support\Facades\DB::getQueryLog())
+        ->filter(fn (array $query): bool => preg_match('/\bapp_users\b/', $query['query']) === 1)
+        ->count();
 
-    $authorData = $resolved[$post->id]['author']['data'] ?? [];
+    \Illuminate\Support\Facades\DB::flushQueryLog();
+    \Illuminate\Support\Facades\DB::enableQueryLog();
+    $resolved = $resolver->resolveForRecords($posts, $records, ['author'], null, $app, $public);
+    $publicLookups = $appUserQueries();
+    \Illuminate\Support\Facades\DB::disableQueryLog();
 
-    expect($authorData)->toHaveKey('name')
-        ->and($authorData)->not->toHaveKey('email')
-        ->and($authorData)->not->toHaveKey('email_verified_at');
-});
+    // The entry is exactly the withheld shape: no name, email, verification state,
+    // signup or update time, and no key beyond these five.
+    $withheld = fn (int $id): string => '{"id":'.$id.',"app_id":'.$app->id.',"data":{},"created_at":null,"updated_at":null}';
+
+    expect(json_encode($resolved[$post->id]['author']))->toBe($withheld($other->id))
+        ->and((array) $resolved[$post->id]['author']['data'])->toBe([])
+        ->and(json_encode($resolved))->not->toContain('Bob')
+        ->and(json_encode($resolved))->not->toContain('bob@data01.test')
+        ->and(json_encode($resolved))->not->toContain('email_verified_at')
+        ->and(json_encode($resolved))->not->toContain($other->created_at->toISOString());
+
+    // Nothing tells an existing app user from a missing id: same shape, and no query
+    // whose cost or result depends on the answer.
+    expect(json_encode($resolved[$dangling->id]['author']))->toBe($withheld($missing))
+        ->and($publicLookups)->toBe(0);
+
+    // Positive control: a server-side key resolves the same records to the person,
+    // contact details included, so the assertions above are about the caller and not
+    // about an empty fixture. It looks the app user up, and a missing id resolves to
+    // nothing, as before.
+    foreach ([\App\Enums\AppKeyType::MasterKey, \App\Enums\AppKeyType::RestApiKey] as $serverType) {
+        $serverKey = \Modules\Apps\app\Models\AppKey::factory()->ofType($serverType)->create(['app_id' => $app->id]);
+        $server = new PrincipalDTO(type: 'key', appId: $app->id, appKey: $serverKey, isMasterKey: $serverKey->isMasterKey());
+
+        expect($server->isPublicKey())->toBeFalse();
+
+        \Illuminate\Support\Facades\DB::flushQueryLog();
+        \Illuminate\Support\Facades\DB::enableQueryLog();
+        $full = $resolver->resolveForRecords($posts, $records, ['author'], null, $app, $server);
+        $serverLookups = $appUserQueries();
+        \Illuminate\Support\Facades\DB::disableQueryLog();
+
+        expect($full[$post->id]['author']['id'])->toBe($other->id)
+            ->and($full[$post->id]['author']['data']['name'])->toBe('Bob')
+            ->and($full[$post->id]['author']['data']['email'])->toBe('bob@data01.test')
+            ->and($full[$post->id]['author']['data']['email_verified_at'])->not->toBeNull()
+            ->and($full[$post->id]['author']['created_at'])->not->toBeNull()
+            ->and($full[$dangling->id]['author'])->toBeNull()
+            ->and($serverLookups)->toBeGreaterThan(0);
+    }
+})->with([
+    'javascript key' => \App\Enums\AppKeyType::JavascriptKey,
+    'client key' => \App\Enums\AppKeyType::ClientKey,
+    'dotnet key' => \App\Enums\AppKeyType::DotnetKey,
+]);
 
 /*
 |--------------------------------------------------------------------------

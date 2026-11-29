@@ -106,5 +106,7 @@ removed elsewhere, and that left `?include=` on a relation to `app_users` as a w
 collect addresses with nothing but `records.read`. A dashboard viewer now needs the same
 explicit grant the roster page requires.
 
-Key principals are unchanged: a secret or master key is server-side and administrative;
-a public client key still gets the display name only.
+Key principals are unchanged: a secret or master key is server-side and administrative.
+Since 1.1.2 (R4, [IDENTIFIER_DISCLOSURE.md](IDENTIFIER_DISCLOSURE.md)) app users and
+public client keys get neither the address nor the display name: only the id, except an
+app user resolving a relation to themselves.
