@@ -10,6 +10,13 @@ use App\Support\Database\Dialect\SqlFragment;
  * JSON_VALID check, verbatim. JSON_EXTRACT returns JSON (a JSON null is not SQL NULL),
  * so the scalar expressions read JSON_TYPE() and unquote.
  *
+ * C1 (contract 4.12, form B): the text JSON_TYPE() and JSON_UNQUOTE() return is utf8mb4_bin
+ * and COERCIBLE, like a literal or a parameter in the connection collation, and the server
+ * refuses the mix (1267/1270/1271). Every JSON_TYPE() is therefore read as
+ * CAST(JSON_TYPE(x) AS BINARY) before it is compared with a type name, and an unquoted value
+ * that is compared is cast to binary too. A byte comparison is exact (D4), so nothing about
+ * the answers changes; the statements simply run.
+ *
  * Record order and string comparison are byte order (D4): a binary cast, which is the
  * same on MySQL and MariaDB whatever the column and connection collations are, compares
  * the UTF-8 bytes -- code point order -- with trailing spaces significant, as COLLATE "C"
@@ -60,7 +67,10 @@ class MySqlFamilyJsonSql implements JsonSql
     {
         $json = $this->textPath($field);
 
-        return "(CASE WHEN JSON_TYPE({$json}) = 'STRING' THEN JSON_UNQUOTE({$json}) END)";
+        // The THEN text stays character text: every consumer casts it (stringEquals,
+        // stringComparisonValue, textSortKey: form B) or converts it (the $regex subject,
+        // form T) where it is used.
+        return "(CASE WHEN CAST(JSON_TYPE({$json}) AS BINARY) = 'STRING' THEN JSON_UNQUOTE({$json}) END)";
     }
 
     /**
@@ -71,7 +81,8 @@ class MySqlFamilyJsonSql implements JsonSql
     {
         $json = $this->textPath($field);
 
-        return "(CASE WHEN JSON_TYPE({$json}) = 'BOOLEAN' THEN JSON_UNQUOTE({$json}) END)";
+        // Binary THEN: typedEqualityPredicate compares it with `= ?` ('true'/'false').
+        return "(CASE WHEN CAST(JSON_TYPE({$json}) AS BINARY) = 'BOOLEAN' THEN CAST(JSON_UNQUOTE({$json}) AS BINARY) END)";
     }
 
     /**
@@ -93,13 +104,13 @@ class MySqlFamilyJsonSql implements JsonSql
     {
         $json = $this->textPath($field);
 
-        return "(CASE WHEN JSON_TYPE({$json}) IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL') "
+        return "(CASE WHEN CAST(JSON_TYPE({$json}) AS BINARY) IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL') "
             ."THEN CAST(JSON_UNQUOTE({$json}) AS DECIMAL(65,30)) END)";
     }
 
     public function isJsonNull(string $field): string
     {
-        return "(JSON_TYPE({$this->textPath($field)}) = 'NULL')";
+        return "(CAST(JSON_TYPE({$this->textPath($field)}) AS BINARY) = 'NULL')";
     }
 
     public function keyMissing(string $field): string
@@ -156,7 +167,7 @@ class MySqlFamilyJsonSql implements JsonSql
         $json = $this->textPath($field);
         $bytes = self::SORT_KEY_BYTES;
 
-        return "LEFT(CAST((CASE JSON_TYPE({$json}) WHEN 'STRING' THEN JSON_UNQUOTE({$json}) "
+        return "LEFT(CAST((CASE CAST(JSON_TYPE({$json}) AS BINARY) WHEN 'STRING' THEN JSON_UNQUOTE({$json}) "
             ."WHEN 'BOOLEAN' THEN JSON_UNQUOTE({$json}) END) AS BINARY), {$bytes})";
     }
 

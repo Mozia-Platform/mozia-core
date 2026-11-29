@@ -145,10 +145,11 @@ test('MySQL-family JSON expressions are unchanged apart from the P2 path quoting
 
     expect($json->textPath('author.name'))->toBe("json_extract(data, '\$.\"author\".\"name\"')")
         ->and($json->jsonPath('a'))->toBe($a)
-        ->and($json->stringValue('a'))->toBe("(CASE WHEN JSON_TYPE({$a}) = 'STRING' THEN JSON_UNQUOTE({$a}) END)")
-        ->and($json->booleanValue('a'))->toBe("(CASE WHEN JSON_TYPE({$a}) = 'BOOLEAN' THEN JSON_UNQUOTE({$a}) END)")
-        ->and($json->numericValue('a'))->toBe("(CASE WHEN JSON_TYPE({$a}) IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL') THEN CAST(JSON_UNQUOTE({$a}) AS DECIMAL(65,30)) END)")
-        ->and($json->isJsonNull('a'))->toBe("(JSON_TYPE({$a}) = 'NULL')")
+        // C1 (4.12, form B): every JSON_TYPE is compared as binary; see SqlDialectJsonTest.
+        ->and($json->stringValue('a'))->toBe("(CASE WHEN CAST(JSON_TYPE({$a}) AS BINARY) = 'STRING' THEN JSON_UNQUOTE({$a}) END)")
+        ->and($json->booleanValue('a'))->toBe("(CASE WHEN CAST(JSON_TYPE({$a}) AS BINARY) = 'BOOLEAN' THEN CAST(JSON_UNQUOTE({$a}) AS BINARY) END)")
+        ->and($json->numericValue('a'))->toBe("(CASE WHEN CAST(JSON_TYPE({$a}) AS BINARY) IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL') THEN CAST(JSON_UNQUOTE({$a}) AS DECIMAL(65,30)) END)")
+        ->and($json->isJsonNull('a'))->toBe("(CAST(JSON_TYPE({$a}) AS BINARY) = 'NULL')")
         ->and($json->keyMissing('a'))->toBe("({$a} IS NULL)")
         ->and($json->textIsNull('a'))->toBe("({$a} IS NULL)")
         ->and($json->textAsNumeric('a'))->toBe($a);
@@ -167,8 +168,8 @@ test('RecordQueryBuilder asks the dialect of the records connection', function (
         ->and(recordQuerySql($driver, 'typedEqualityPredicate', 'a', 'v')[1])->toBe(['v']);
 })->with([
     'PostgreSQL' => ['pgsql', "(CASE WHEN jsonb_typeof(data->'a') = 'string' THEN data->>'a' END)", "(data->'a' IS NULL)"],
-    'MySQL' => ['mysql', "(CASE WHEN JSON_TYPE(json_extract(data, '\$.\"a\"')) = 'STRING' THEN JSON_UNQUOTE(json_extract(data, '\$.\"a\"')) END)", "(json_extract(data, '\$.\"a\"') IS NULL)"],
-    'MariaDB' => ['mariadb', "(CASE WHEN JSON_TYPE(json_extract(data, '\$.\"a\"')) = 'STRING' THEN JSON_UNQUOTE(json_extract(data, '\$.\"a\"')) END)", "(json_extract(data, '\$.\"a\"') IS NULL)"],
+    'MySQL' => ['mysql', "(CASE WHEN CAST(JSON_TYPE(json_extract(data, '\$.\"a\"')) AS BINARY) = 'STRING' THEN JSON_UNQUOTE(json_extract(data, '\$.\"a\"')) END)", "(json_extract(data, '\$.\"a\"') IS NULL)"],
+    'MariaDB' => ['mariadb', "(CASE WHEN CAST(JSON_TYPE(json_extract(data, '\$.\"a\"')) AS BINARY) = 'STRING' THEN JSON_UNQUOTE(json_extract(data, '\$.\"a\"')) END)", "(json_extract(data, '\$.\"a\"') IS NULL)"],
 ]);
 
 test('PostgreSQL error codes keep their meaning', function (string $sqlState, ?QueryErrorKind $kind) {
@@ -228,9 +229,9 @@ describe('DB-4 query engine', function () {
         $a = "json_extract(data, '\$.\"a\"')";
 
         expect($json->stringComparisonValue('a'))
-            ->toBe("CAST((CASE WHEN JSON_TYPE({$a}) = 'STRING' THEN JSON_UNQUOTE({$a}) END) AS BINARY)")
+            ->toBe("CAST((CASE WHEN CAST(JSON_TYPE({$a}) AS BINARY) = 'STRING' THEN JSON_UNQUOTE({$a}) END) AS BINARY)")
             ->and($json->textSortKey('a'))
-            ->toBe("LEFT(CAST((CASE JSON_TYPE({$a}) WHEN 'STRING' THEN JSON_UNQUOTE({$a}) WHEN 'BOOLEAN' THEN JSON_UNQUOTE({$a}) END) AS BINARY), 1024)")
+            ->toBe("LEFT(CAST((CASE CAST(JSON_TYPE({$a}) AS BINARY) WHEN 'STRING' THEN JSON_UNQUOTE({$a}) WHEN 'BOOLEAN' THEN JSON_UNQUOTE({$a}) END) AS BINARY), 1024)")
             ->and($json->textSortOperand())->toBe('LEFT(CAST(? AS BINARY), 1024)')
             ->and($json->numericOperand())->toBe('CAST(? AS DECIMAL(65,30))')
             ->and(MySqlFamilyJsonSql::SORT_KEY_BYTES)->toBe(1024);

@@ -68,3 +68,46 @@ test('PostgreSQL typed string equality is byte-identical to DB-2', function () {
     expect(jsonSqlRecordQuery('pgsql', 'typedEqualityPredicate', 's', 'John'))
         ->toBe(["({$string} IS NOT NULL AND {$string} = ?)", ['John']]);
 });
+
+/*
+| C1 (contract 4.12): JSON-function text is utf8mb4_bin and COERCIBLE, so it is never
+| compared bare with a literal or a parameter on the MySQL family.
+*/
+
+test('every JSON_TYPE in MySQL-family SQL is read as binary, and every compared unquote too (C1, form B)', function () {
+    $json = new MySqlFamilyJsonSql;
+    $sql = implode("\n", [
+        $json->stringValue('a.b'), $json->booleanValue('a'), $json->numericValue('a'),
+        $json->isJsonNull('a'), $json->keyMissing('a'), $json->textIsNull('a'),
+        $json->stringComparisonValue('a'), $json->textSortKey('a'), $json->stringEquals('X', 'v')->sql,
+    ]);
+
+    // Each JSON_TYPE( directly inside CAST(.
+    expect(substr_count($sql, 'JSON_TYPE('))->toBe(substr_count($sql, 'CAST(JSON_TYPE('))
+        ->and(substr_count($sql, 'JSON_TYPE('))->toBe(6)
+        // booleanValue's THEN meets `= ?` in typedEqualityPredicate.
+        ->and($json->booleanValue('a'))->toContain("THEN CAST(JSON_UNQUOTE(json_extract(data, '\$.\"a\"')) AS BINARY) END");
+});
+
+test('a range operand that is neither a number nor a string is refused before SQL (C1 audit)', function (mixed $operand) {
+    $records = Modules\Records\app\Models\Record::query();
+
+    expect(fn () => jsonSqlRecordQuery('mariadb', 'applyJsonCondition', $records, 'v', App\Support\Query\Operators::Gt, $operand))
+        ->toThrow(Illuminate\Validation\ValidationException::class, '$gt for v requires a number or a string.');
+
+    expect($records->getQuery()->wheres)->toBe([]);
+})->with([
+    'true' => [true],
+    'false' => [false],
+    'null' => [null],
+    'list' => [[1, 2]],
+    'object' => [['a' => 1]],
+]);
+
+test('equality with an array or object is refused before SQL, for $eq, $ne, $in and $nin (C1 audit)', function (string $method, mixed ...$arguments) {
+    expect(fn () => jsonSqlRecordQuery('pgsql', $method, ...$arguments))
+        ->toThrow(Illuminate\Validation\ValidationException::class, 'Comparing v with an array or an object is not supported');
+})->with([
+    '$eq' => ['typedEqualityPredicate', 'v', ['a' => 1]],
+    '$in element' => ['inPredicate', 'v', ['x', [1, 2]]],
+]);
