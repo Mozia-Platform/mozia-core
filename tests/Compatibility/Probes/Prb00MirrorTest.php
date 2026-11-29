@@ -81,6 +81,7 @@ function prb00Cases(): array
         'acl.principalIdGrant.users' => [$pair($acl->principalIdGrant('t.acl', 'users', 12)), $pair(ProbeSql::principalIdGrant('t.acl', 'users', 12))],
         'acl.roleGrant' => [$pair($acl->roleGrant('t.acl', 'editor')), $pair(ProbeSql::roleGrant('t.acl', 'editor'))],
         'acl.aclColumn' => [$acl->aclColumn('files.acl'), ProbeSql::aclColumn('files.acl')],
+        'acl.aclColumn.pg' => [(new App\Support\Database\Dialect\Postgres\PostgresRecordAclSql)->aclColumn('files.acl'), ProbeSql::pgAclColumn('files.acl')],
         'shape.topLevelIsList' => [$shape->topLevelIsList('t.data'), ProbeSql::topLevelIsList('t.data')],
         'regex.matches' => [$regex->matches('(subject)'), ProbeSql::regexMatches('(subject)')],
         'search.carriesHiddenFields' => [$pair($mysqlSearch->carriesHiddenFields('t.acl')), $pair(ProbeSql::carriesHiddenFields('t.acl'))],

@@ -12,8 +12,12 @@ use Illuminate\Database\Query\Builder;
  * A probe must test the SQL Core actually sends, not a paraphrase of it. These methods are
  * copies of every SQL-building method of the mirrored dialect classes at
  * integration/stage2-01 `a08f9dd` (after the probe run 173 C1 fixes, contract 4.12 forms
- * B/T/J), one per source method, with only `$this`/`self` calls redirected to this class.
- * Each docblock names its source.
+ * B/T/J), one per source method, with only `$this`/`self` calls redirected to this class;
+ * MySqlFamilySearchSql::visibleTermMatch(), fieldsMatch() and stringsMatch() are re-copied
+ * from `96c9163` (probe run 175: the MariaDB escape guard on data and ACL, and MariaDB string
+ * matching without JSON_SEARCH); MySqlFamilyRelationReferenceSql::number() and truncatedId()
+ * from `d01f0ab` (PRB-17: exponent text through DOUBLE on MySQL). SOURCE is the merged state,
+ * integration `b9bdde1` plus `d01f0ab`. Each docblock names its source.
  *
  * Drift guard (ruling R-C1-ci-1): output equivalence, no pinned hashes. Where the real
  * classes are in the tree, Prb00MirrorTest builds the same calls with the real class and
@@ -25,7 +29,7 @@ use Illuminate\Database\Query\Builder;
  */
 final class ProbeSql
 {
-    public const SOURCE = '80678c3';
+    public const SOURCE = 'b9bdde1+d01f0ab';
 
     private const JSON = 'App\Support\Database\Dialect\MySql\MySqlFamilyJsonSql';
 
@@ -38,6 +42,8 @@ final class ProbeSql
     private const SEARCH = 'App\Support\Database\Dialect\MySql\MySqlFamilySearchSql';
 
     private const PG_SEARCH = 'App\Support\Database\Dialect\Postgres\PostgresSearchSql';
+
+    private const PG_ACL = 'App\Support\Database\Dialect\Postgres\PostgresRecordAclSql';
 
     private const REFS = 'App\Support\Database\Dialect\MySql\MySqlFamilyRelationReferenceSql';
 
@@ -73,19 +79,22 @@ final class ProbeSql
         self::ACL.'::roleGrant' => ['acl.roleGrant'],
         self::ACL.'::anyValue' => ['acl.principalIdGrant.app_users', 'acl.roleGrant'],
         self::ACL.'::aclColumn' => ['acl.aclColumn'],
+        self::PG_ACL.'::aclColumn' => ['acl.aclColumn.pg'],
         self::SHAPE.'::topLevelIsList' => ['shape.topLevelIsList'],
         self::REGEX.'::matches' => ['regex.matches'],
         self::SEARCH.'::carriesHiddenFields' => ['search.carriesHiddenFields', 'search.appUser'],
         self::SEARCH.'::visibleTermMatch' => ['search.open.mysql', 'search.appUser', 'search.dashboardRole', 'search.dashboardNumericRole', 'search.publicKey'],
         self::SEARCH.'::fieldsMatch' => ['search.open.mysql', 'search.open.mariadb', 'search.appUser'],
+        self::SEARCH.'::stringsMatch' => ['search.open.mysql', 'search.open.mariadb', 'search.appUser', 'search.dashboardRole', 'search.publicKey'],
         self::SEARCH.'::poisoned' => ['search.appUser', 'search.publicKey'],
         self::SEARCH.'::hiddenEntries' => ['search.appUser', 'search.dashboardRole', 'search.dashboardNumericRole', 'search.publicKey'],
         self::SEARCH.'::children' => ['search.appUser', 'search.dashboardRole'],
         self::SEARCH.'::merge' => ['search.appUser', 'search.dashboardRole'],
-        self::SEARCH.'::element' => ['search.appUser'],
+        self::SEARCH.'::element' => ['search.open.mariadb', 'search.appUser'],
         self::SEARCH.'::nameable' => ['search.appUser'],
         self::SEARCH.'::nameableInteger' => ['search.appUser'],
         self::SEARCH.'::collation' => ['search.open.mysql', 'search.open.mariadb'],
+        self::SEARCH.'::engine' => ['search.open.mysql', 'search.open.mariadb', 'search.appUser', 'search.dashboardRole', 'search.publicKey'],
         self::PG_SEARCH.'::likePattern' => ['search.open.mysql', 'search.open.mariadb'],
         self::REFS.'::referencesId' => ['refs.referencesId'],
         self::REFS.'::referencesLiveRecordIn' => ['refs.referencesLiveRecordIn'],
@@ -95,6 +104,7 @@ final class ProbeSql
         self::REFS.'::memberPath' => ['refs.referencesId', 'refs.referencesLiveRecordIn'],
         self::REFS.'::names' => ['refs.referencesId', 'refs.referencesLiveRecordIn'],
         self::REFS.'::number' => ['refs.referencesId'],
+        self::REFS.'::truncatedId' => ['refs.referencesId', 'refs.referencesLiveRecordIn'],
         self::REFS.'::compose' => ['refs.referencesId', 'refs.referencesLiveRecordIn'],
         self::LOCKS.'::lockForUpdateCount' => ['locks.lockForUpdateCount'],
     ];
@@ -304,6 +314,16 @@ final class ProbeSql
         return $column;
     }
 
+    /**
+     * PostgresRecordAclSql::aclColumn() (FileService, 80678c3): a column holding a NUL escape
+     * reads as NULL instead of failing the jsonb cast. The backslash is built with chr(92),
+     * never typed, so the escape cannot be decoded on its way to disk (QA2-CI-1).
+     */
+    public static function pgAclColumn(string $column): string
+    {
+        return "(CASE WHEN strpos(({$column})::text, '".chr(92)."u0000') > 0 THEN NULL ELSE ({$column})::jsonb END)";
+    }
+
     // ---- MySqlFamilyRecordShapeSql (DB-21d) ------------------------------------------------
 
     /** MySqlFamilyRecordShapeSql::topLevelIsList(). */
@@ -329,8 +349,8 @@ final class ProbeSql
     }
 
     /**
-     * MySqlFamilySearchSql::visibleTermMatch(). $engine is 'mysql' or 'mariadb' (the
-     * constructor's engine closure, read by collation()).
+     * MySqlFamilySearchSql::visibleTermMatch() (96c9163). $engine is 'mysql' or 'mariadb' (the
+     * constructor's engine closure, read by engine() and collation()).
      */
     public static function visibleTermMatch(string $data, string $acl, string $term, ?HiddenFieldSubject $subject, string $engine): SqlFragment
     {
@@ -346,8 +366,14 @@ final class ProbeSql
         $poisoned = self::poisoned($typed, $untyped);
         $redacted = self::fieldsMatch($data, self::merge([$typed, $untyped]), $engine);
 
+        // Probe run 175 (A, item 1): on MariaDB a row whose data or ACL holds any backslash
+        // fails closed for a subject with hidden fields.
+        $escaped = $engine === 'mariadb'
+            ? "LOCATE(X'5C', CAST({$data} AS BINARY)) = 0 AND LOCATE(X'5C', CAST({$acl} AS BINARY)) = 0 AND "
+            : '';
+
         return new SqlFragment(
-            '(CASE WHEN '.self::carriesHiddenFields($acl)->sql." THEN (NOT {$poisoned} AND {$redacted}) ELSE {$open} END)",
+            '(CASE WHEN '.self::carriesHiddenFields($acl)->sql." THEN ({$escaped}NOT {$poisoned} AND {$redacted}) ELSE {$open} END)",
             [$pattern, $pattern, $pattern, $pattern],
         );
     }
@@ -358,7 +384,7 @@ final class ProbeSql
         return self::visibleTermMatch($data, '', $term, null, $engine);
     }
 
-    /** MySqlFamilySearchSql::fieldsMatch(), with collation() inlined from $engine. */
+    /** MySqlFamilySearchSql::fieldsMatch() (96c9163), with collation() inlined from $engine. */
     public static function fieldsMatch(string $data, ?string $names, string $engine): string
     {
         $ci = self::COLLATIONS[$engine === 'mariadb' ? 'mariadb' : 'mysql'];
@@ -379,7 +405,25 @@ final class ProbeSql
 
         return "(EXISTS (SELECT 1 FROM JSON_TABLE({$keys}, '\$[*]' COLUMNS (i FOR ORDINALITY)) AS search_keys"
             ." WHERE {$visible}({$key} LIKE ? COLLATE {$ci} ESCAPE '!'"
-            ." OR JSON_SEARCH({$value}, 'one', ? COLLATE {$ci}, '!') IS NOT NULL)))";
+            .' OR '.self::stringsMatch($value, $ci, $engine).')))';
+    }
+
+    /**
+     * MySqlFamilySearchSql::stringsMatch() (96c9163): JSON_SEARCH on MySQL; on MariaDB every
+     * value at any depth, JSON strings only, unquoted, LIKE under the collation. One binding.
+     */
+    public static function stringsMatch(string $value, string $ci, string $engine): string
+    {
+        if ($engine !== 'mariadb') {
+            return "JSON_SEARCH({$value}, 'one', ? COLLATE {$ci}, '!') IS NOT NULL";
+        }
+
+        $all = "COALESCE(JSON_EXTRACT({$value}, '\$', '\$**.*', '\$**[*]'), JSON_ARRAY())";
+        $element = self::element($all, 'search_values');
+
+        return "EXISTS (SELECT 1 FROM JSON_TABLE({$all}, '\$[*]' COLUMNS (i FOR ORDINALITY)) AS search_values"
+            ." WHERE CAST(JSON_TYPE({$element}) AS BINARY) = 'STRING'"
+            ." AND JSON_UNQUOTE({$element}) LIKE ? COLLATE {$ci} ESCAPE '!')";
     }
 
     /** MySqlFamilySearchSql::poisoned(). */
@@ -550,20 +594,37 @@ final class ProbeSql
         );
     }
 
-    /** MySqlFamilyRelationReferenceSql::number() (form B on the type names, form T on the REGEXP and REGEXP_REPLACE subjects). */
+    /** MySqlFamilyRelationReferenceSql::number() (d01f0ab: form B on the type names, form T on the REGEXP and REGEXP_REPLACE subjects). */
     public static function number(SqlFragment $e): SqlFragment
     {
+        $text = self::compose('CONVERT(JSON_UNQUOTE({e}) USING utf8mb4) COLLATE utf8mb4_bin', ['e' => $e]);
+
         return self::compose(
             "CASE WHEN CAST(JSON_TYPE({e}) AS BINARY) IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL') "
-            .'THEN TRUNCATE(CAST(JSON_UNQUOTE({e}) AS DECIMAL(65,30)), 0) '
-            ."WHEN CAST(JSON_TYPE({e}) AS BINARY) = 'STRING' "
-            .'AND CONVERT(JSON_UNQUOTE({e}) USING utf8mb4) COLLATE utf8mb4_bin REGEXP {pattern} '
-            .'THEN TRUNCATE(CAST(REGEXP_REPLACE(CONVERT(JSON_UNQUOTE({e}) USING utf8mb4) COLLATE utf8mb4_bin, {trim}, \'\') AS DECIMAL(65,30)), 0) END',
+            .'THEN {numberId} '
+            ."WHEN CAST(JSON_TYPE({e}) AS BINARY) = 'STRING' AND {text} REGEXP {pattern} "
+            .'THEN {stringId} END',
             [
                 'e' => $e,
+                'numberId' => self::truncatedId($text),
+                'text' => $text,
                 'pattern' => new SqlFragment('?', [self::numericStringPattern()]),
-                'trim' => new SqlFragment('?', [self::numericStringTrimPattern()]),
+                'stringId' => self::truncatedId(self::compose("REGEXP_REPLACE({text}, {trim}, '')", [
+                    'text' => $text,
+                    'trim' => new SqlFragment('?', [self::numericStringTrimPattern()]),
+                ])),
             ],
+        );
+    }
+
+    /** MySqlFamilyRelationReferenceSql::truncatedId() (d01f0ab): DOUBLE first when the text has an exponent. */
+    public static function truncatedId(SqlFragment $text): SqlFragment
+    {
+        return self::compose(
+            "CASE WHEN CAST({t} AS BINARY) LIKE '%e%' OR CAST({t} AS BINARY) LIKE '%E%' "
+            .'THEN CAST(TRUNCATE(CAST({t} AS DOUBLE), 0) AS DECIMAL(65,30)) '
+            .'ELSE TRUNCATE(CAST({t} AS DECIMAL(65,30)), 0) END',
+            ['t' => $text],
         );
     }
 
