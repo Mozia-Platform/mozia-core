@@ -74,11 +74,18 @@ class File extends Model
      * there was no collision here. `app_users` is accepted for one consistent ACL
      * vocabulary across records and files.
      *
-     * @param  array<string, mixed>  $side
+     * $side is whatever was stored under `read` or `write`. A scalar there names nobody
+     * (a malformed grant fails closed, as on records) instead of raising a TypeError that
+     * answered 500 to every read or write of the file.
+     *
      * @return array<int, int>
      */
-    protected static function appUserIds(array $side): array
+    protected static function appUserIds(mixed $side): array
     {
+        if (! is_array($side)) {
+            return [];
+        }
+
         $ids = array_merge(
             is_array($side['users'] ?? null) ? $side['users'] : [],
             is_array($side['app_users'] ?? null) ? $side['app_users'] : [],
