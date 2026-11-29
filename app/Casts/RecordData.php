@@ -18,6 +18,16 @@ use Illuminate\Database\Eloquent\Model;
  */
 class RecordData implements CastsAttributes, ComparesCastableAttributes
 {
+    /**
+     * Non-ASCII characters and `/` are written as themselves, not as \u and \/ escapes
+     * (probe run 175). MariaDB keeps the JSON text as written and its JSON functions
+     * search and enumerate that text, so an escaped `é` was neither found by a search for
+     * `é` nor equal to a hidden field name read back decoded. PostgreSQL (jsonb) and MySQL
+     * (native JSON) parse the text and store the same value either way, and the decoded
+     * value is identical. Numbers are untouched: no JSON_PRESERVE_ZERO_FRACTION (G5).
+     */
+    public const ENCODE_FLAGS = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES;
+
     public function get(Model $model, string $key, mixed $value, array $attributes): mixed
     {
         return $value === null ? null : Json::decode($value);
@@ -31,7 +41,7 @@ class RecordData implements CastsAttributes, ComparesCastableAttributes
 
         $value = RecordJsonShape::canonical($value);
 
-        return Json::encode(is_array($value) ? (object) $value : $value);
+        return Json::encode(is_array($value) ? (object) $value : $value, self::ENCODE_FLAGS);
     }
 
     /**
