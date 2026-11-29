@@ -46,16 +46,29 @@ if [ "$MOZQ_DB_ENGINE" = pgsql ]; then
 log "pg_dump $("$PGB/pg_dump" --version | grep -Eo '[0-9]+\.[0-9]+' | head -1), pg_restore $("$PGB/pg_restore" --version | grep -Eo '[0-9]+\.[0-9]+' | head -1), server $(psqlq postgres 'show server_version')"
 LABEL="data->>'label'"
 else
-# The gate's own client, for the manual restore in B3: the engine's client, with the admin
-# account in an option file (0600), never on a command line.
+# The gate's own client, for the preflight (A0) and the manual restore in B3: the engine's
+# client, with the admin account in an option file (0600), never on a command line.
+# Restore-client hardening per engine: the client runs no client command from its input
+# (QA2-DB12-14). Must equal MySqlDumpTool::RESTORE_SAFETY and MariaDbDumpTool::RESTORE_SAFETY;
+# SqlDialectBackupToolsTest checks these two lines.
+RESTORE_SAFETY_MYSQL="--binary-mode --system-command=OFF"
+RESTORE_SAFETY_MARIADB="--binary-mode --sandbox"
 case "$MOZQ_DB_ENGINE" in
-    mysql) CLIENT="${MOZQ_MYSQL_BIN_DIR:+$MOZQ_MYSQL_BIN_DIR/}mysql" TLS="" ;;
-    mariadb) CLIENT="${MOZQ_MARIADB_BIN_DIR:+$MOZQ_MARIADB_BIN_DIR/}mariadb" TLS="skip-ssl" ;;
+    mysql) CLIENT="${MOZQ_MYSQL_BIN_DIR:+$MOZQ_MYSQL_BIN_DIR/}mysql" TLS="" SAFETY=$RESTORE_SAFETY_MYSQL ;;
+    mariadb) CLIENT="${MOZQ_MARIADB_BIN_DIR:+$MOZQ_MARIADB_BIN_DIR/}mariadb" TLS="skip-ssl" SAFETY=$RESTORE_SAFETY_MARIADB ;;
 esac
 case "$DBADMINPASS" in *[\"\\]*) echo "refusing: a MOZQ_DB_PASSWORD with \" or \\ cannot be written to an option file" >&2; exit 2 ;; esac
 ( umask 077; printf '[client]\nhost=%s\nport=%s\nuser=%s\npassword="%s"\n%s\n' "$DBHOST" "$DBPORT" "$DBADMIN" "$DBADMINPASS" "$TLS" > "$W/client.cnf" )
 log "${DB_LABEL} server $(server_version); gate client $("$CLIENT" --version 2>&1 | head -1); mozia:backup chooses its own client (recorded in the manifest)"
 LABEL="json_unquote(json_extract(data, '\$.label'))"
+# shellcheck disable=SC2086 # the flag list splits into its words
+hardened() { "$CLIENT" --defaults-extra-file="$W/client.cnf" $SAFETY --default-character-set=utf8mb4 --batch --skip-column-names "$@" $SRC; }
+section "A0. Restore client hardening (${DB_LABEL})"
+# The client mozia:restore runs, with its hardening flags, must run SQL, and must not act on a
+# client command in its input: a \u to another database is sent to the server as text
+# (refused there, and --force goes on), so the current database stays.
+expect "the restore client accepts its hardening flags (SELECT 1)" "$(printf 'SELECT 1;\n' | hardened 2>> "$W/commands.log")" "1"
+expect "a \\u in the input does not switch the database" "$(printf '\\u %s\n;\nSELECT DATABASE();\n' "$DST" | hardened --force 2>> "$W/commands.log" | tail -1)" "$SRC"
 fi
 fk_count() {
     if [ "$MOZQ_DB_ENGINE" = pgsql ]; then psqlq "$1" "select count(*) from pg_constraint where conrelid='records'::regclass and contype='f'"
@@ -256,7 +269,8 @@ newdb $MANUAL; newstorage "$T/st-manual"
 if [ "$MOZQ_DB_ENGINE" = pgsql ]; then
 "$PGB/pg_restore" --no-owner --no-privileges --single-transaction -d $MANUAL "$B/database.dump"
 else
-"$CLIENT" --defaults-extra-file="$W/client.cnf" --default-character-set=utf8mb4 $MANUAL < "$B/database.dump"
+# shellcheck disable=SC2086 # the flag list splits into its words
+"$CLIENT" --defaults-extra-file="$W/client.cnf" $SAFETY --default-character-set=utf8mb4 $MANUAL < "$B/database.dump"
 fi
 expect "manual pg_restore + wrong key: encryption state" "$(env_run $MANUAL "$T/st-manual" "$W/key-other" php artisan mozia:deployment-check --json 2>/dev/null | php -r '$c=json_decode(stream_get_contents(STDIN),true); echo array_column($c,"state","capability")["encryption"]??"?";')" "FAIL"
 expect_cmd "manual pg_restore + wrong key: deployment-check" 1 env_run $MANUAL "$T/st-manual" "$W/key-other" php artisan mozia:deployment-check

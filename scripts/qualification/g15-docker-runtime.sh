@@ -51,11 +51,18 @@ P=mozq-g15 PORT=${MOZQ_HTTP_PORT:-18780}; NET=$P-net BASE=http://127.0.0.1:$PORT
 ENGINE=${MOZQ_DB_ENGINE:-pgsql}
 case "$ENGINE" in
     pgsql) DBC=$P-pg DB_IMAGE=${MOZQ_DB_IMAGE:-postgres:16-alpine} DB_PORT=5432 LABEL=PostgreSQL ;;
-    mysql) DBC=$P-mysql DB_IMAGE=${MOZQ_DB_IMAGE:-mysql:8.4} DB_PORT=3306 LABEL=MySQL DB_CLI=mysql DB_ENV=MYSQL DB_TCP_OPTS="" ;;
+    # Pinned: the official image is also the sidecar client, and --system-command needs
+    # mysql 8.4.3 or newer (8.4.3 release notes). CI pins the same patch.
+    mysql) DBC=$P-mysql DB_IMAGE=${MOZQ_DB_IMAGE:-mysql:8.4.13} DB_PORT=3306 LABEL=MySQL DB_CLI=mysql DB_ENV=MYSQL DB_TCP_OPTS="" ;;
     # The MariaDB 11.4 client verifies TLS by default; this loopback check does not use TLS.
     mariadb) DBC=$P-mariadb DB_IMAGE=${MOZQ_DB_IMAGE:-mariadb:11.4} DB_PORT=3306 LABEL=MariaDB DB_CLI=mariadb DB_ENV=MARIADB DB_TCP_OPTS="--skip-ssl" ;;
     *) echo "refusing: MOZQ_DB_ENGINE must be pgsql, mysql or mariadb, got ${ENGINE}" >&2; exit 2 ;;
 esac
+# Restore-client hardening per engine: the client runs no client command from the dump
+# (QA2-DB12-14). Must equal MySqlDumpTool::RESTORE_SAFETY and MariaDbDumpTool::RESTORE_SAFETY;
+# SqlDialectBackupToolsTest checks these two lines.
+RESTORE_SAFETY_MYSQL="--binary-mode --system-command=OFF"
+RESTORE_SAFETY_MARIADB="--binary-mode --sandbox"
 for c in $DBC $P-redis $P-app $P-app2; do
     docker container inspect "$c" >/dev/null 2>&1 && { echo "refusing: container $c already exists" >&2; exit 2; }
 done
@@ -166,6 +173,29 @@ expect "PDO drivers" "$(app php -r 'echo implode(" ", array_values(array_interse
 expect_cmd "mariadb-dump --version" 0 app mariadb-dump --version
 expect "a MariaDB binary under the name mysqldump" "$(app sh -c 'command -v mysqldump || echo absent')" "absent"
 
+if [ "$ENGINE" != pgsql ]; then
+section "0c. Restore client hardening ($LABEL)"
+# The restore client mozia:restore (or the sidecar) uses, with its hardening flags, must run
+# SQL, and must not act on a client command in its input: a \u to another database is sent to
+# the server as text (refused there, and --force goes on), so the current database stays.
+rootsql "create database mozq_pre; grant all on mozq_pre.* to 'mozia'@'%'" >/dev/null
+if [ "$ENGINE" = mysql ]; then
+    # The sidecar: the official image, its options in a read-only option file. Named *.env
+    # so this gate's cleanup removes it.
+    ( umask 077; printf '[client]\nhost=%s\nuser=mozia\npassword="%s"\n' "$DBC" "$PW" > "$W/sidecar-client.env" )
+    sidecar() { docker run --rm -i --network "$NET" --user "$(id -u):$(id -g)" -v "$W/sidecar-client.env:/etc/mozia-client.cnf:ro" -v "$SHARE:/backups" "$DB_IMAGE" "$@"; }
+    # shellcheck disable=SC2086 # the flag list splits into its words
+    hardened() { sidecar mysql --defaults-extra-file=/etc/mozia-client.cnf $RESTORE_SAFETY_MYSQL --default-character-set=utf8mb4 --batch --skip-column-names "$@" mozq_app; }
+else
+    # The image's own client, the one mozia:restore runs on MariaDB.
+    printf '[client]\nhost=%s\nuser=mozia\npassword="%s"\nskip-ssl\n' "$DBC" "$PW" | docker exec -i $P-app sh -c 'umask 077; cat > /tmp/mozq-pre.cnf'
+    # shellcheck disable=SC2086 # the flag list splits into its words
+    hardened() { docker exec -i $P-app mariadb --defaults-extra-file=/tmp/mozq-pre.cnf $RESTORE_SAFETY_MARIADB --default-character-set=utf8mb4 --batch --skip-column-names "$@" mozq_app; }
+fi
+expect "the restore client accepts its hardening flags (SELECT 1)" "$(printf 'SELECT 1;\n' | hardened 2>> "$W/commands.log")" "1"
+expect "a \\u in the input does not switch the database" "$(printf '\\u mozq_pre\n;\nSELECT DATABASE();\n' | hardened --force 2>> "$W/commands.log" | tail -1)" "mozq_app"
+fi
+
 section "1. Processes"
 ps1=$(procs $P-app)
 expect "queue worker (default) user" "$(users_of "$ps1" 'artisan queue:work --queue=default')" "www-data"
@@ -226,10 +256,8 @@ expect "mozia:backup in the image without a MySQL client: exit / names --databas
     "$([ $? != 0 ] && echo refused) $(grep -c -- '--database-dump' "$W/refused.log") $(app sh -c 'ls -d /tmp/mozq-refused/mozia-backup-* 2>/dev/null | wc -l' | tr -d ' ')" "refused 1 0"
 app php artisan up >/dev/null 2>&1
 # The documented sidecar procedure (BACKUP_RESTORE.md): the official image, `docker run --rm`,
-# the client options in a read-only option file, the dump into a directory the app container
-# also mounts. The option file is named *.env so this gate's cleanup removes it.
-( umask 077; printf '[client]\nhost=%s\nuser=mozia\npassword="%s"\n' "$DBC" "$PW" > "$W/sidecar-client.env" )
-sidecar() { docker run --rm -i --network "$NET" --user "$(id -u):$(id -g)" -v "$W/sidecar-client.env:/etc/mozia-client.cnf:ro" -v "$SHARE:/backups" "$DB_IMAGE" "$@"; }
+# the client options in a read-only option file (sidecar(), section 0c), the dump into a
+# directory the app container also mounts.
 sidecar_dump() { sidecar mysqldump --defaults-extra-file=/etc/mozia-client.cnf --single-transaction --routines --triggers --hex-blob \
     --default-character-set=utf8mb4 --no-tablespaces --skip-add-drop-table --set-gtid-purged=OFF --result-file="/backups/$1" mozq_app; }
 # A dump made before the window began does not hold the window's token (written by `down`):
@@ -253,9 +281,10 @@ rootsql "create database mozq_restore character set utf8mb4 collate utf8mb4_0900
 # App\Support\Backup\Tools\MySqlFamilyDumpTool::RESTORE_INIT_COMMAND (built from
 # RESTORE_SQL_MODE); SqlDialectBackupToolsTest checks this line against it. These are the
 # settings the dump inspection lexed the dump under, never NO_BACKSLASH_ESCAPES (QA2-DB12-12).
-# --binary-mode --system-command=OFF (MySqlDumpTool::RESTORE_SAFETY): the client runs no
-# client command from the dump, no \u and no \! (QA2-DB12-14).
-app cat "$B/database.dump" | sidecar mysql --defaults-extra-file=/etc/mozia-client.cnf --binary-mode --system-command=OFF --default-character-set=utf8mb4 \
+# $RESTORE_SAFETY_MYSQL (MySqlDumpTool::RESTORE_SAFETY): the client runs no client command
+# from the dump, no \u and no \! (QA2-DB12-14).
+# shellcheck disable=SC2086 # the flag list splits into its words
+app cat "$B/database.dump" | sidecar mysql --defaults-extra-file=/etc/mozia-client.cnf $RESTORE_SAFETY_MYSQL --default-character-set=utf8mb4 \
     "--init-command=SET NAMES utf8mb4, SESSION sql_mode='ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'" \
     mozq_restore 2>> "$W/commands.log"
 expect "sidecar restore of database.dump" "$?" "0"
