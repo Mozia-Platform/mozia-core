@@ -5,7 +5,8 @@ starts with. [GETTING_STARTED.md](../GETTING_STARTED.md) walks the same path wit
 end to end, including a first app, key and client.
 
 **Supported:** PostgreSQL 16, on a server or container you control. MySQL, MariaDB, SQLite
-and shared hosting are **not** certified for production.
+and shared hosting are **not** certified for production. MySQL and MariaDB support is
+planned for 1.2.0 and has not been qualified.
 
 ## 1. Requirements
 

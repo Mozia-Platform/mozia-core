@@ -5,6 +5,8 @@
 enforced by regression tests on all four engines below. Everything else remains a
 proposal that no production code implements.
 **Evidence base:** verified against PostgreSQL 16.15, MySQL 8.4.13, MariaDB 10.11.19 and MariaDB 11.4.13.
+**Not a support statement:** Core 1.1.2 supports PostgreSQL 16 only. MySQL and MariaDB are
+not yet supported; support is planned for 1.2.0 and has not been qualified.
 
 ---
 

@@ -25,7 +25,7 @@ You also need, reachable from the container:
 
 | Service | Version | Why |
 | --- | --- | --- |
-| PostgreSQL | **16** | The only supported engine: the Core 1.0 target, on which Core 1.0.0 was qualified. Not MySQL or MariaDB. |
+| PostgreSQL | **16** | The only supported engine: the Core 1.0 target, on which Core 1.0.0 was qualified. MySQL and MariaDB are not yet supported; support is planned for 1.2.0. |
 | Redis | 7 | Cache. Optional — a file cache works, more slowly. |
 | S3-compatible object storage | any | Only if you set `FILESYSTEM_DISK=s3`. `local` needs nothing. |
 

@@ -55,7 +55,7 @@ Pusher-protocol server such as Laravel Reverb) and search (substring match, not 
 **Not included:** push delivery (`501 PUSH_UNAVAILABLE`), Cloud Code (`503
 CLOUD_CODE_DISABLED`), outbound webhooks, payments and billing, team membership on an app,
 app-user roles or groups, disabling or deleting app users, and MySQL, MariaDB or SQLite in
-production. App-user signup is always open. **Mozia Cloud**, a hosted service, is coming soon and is
+production (MySQL and MariaDB support is planned for 1.2.0). App-user signup is always open. **Mozia Cloud**, a hosted service, is coming soon and is
 not available. Details: [Supported features](https://mozia.zossia.com/docs/guide/features).
 
 ## Quick Start
