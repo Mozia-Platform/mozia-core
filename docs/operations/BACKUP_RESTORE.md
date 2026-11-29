@@ -262,7 +262,11 @@ trailer, so a truncated dump is refused even if its checksums were recomputed.
   `--binary-mode` plus `--system-command=OFF` (MySQL) or `--sandbox` (MariaDB, which has no
   `--system-command`), so commands such as `\!` in a dump never reach the client. It refuses,
   naming the option, a client that lacks one: MySQL needs `mysql` 8.4.3 or newer, MariaDB a
-  client from 10.11.8 or 11.4.2 or newer.
+  client from 10.11.8 or newer on the 10.11 line, or 11.4.2 or newer on the 11.4 line. Core
+  checks the client's `--help` for every required option before restoring; the refusal names
+  the missing option and the minimum version. There is no override: install a newer client.
+  The Docker image's build fails if its MariaDB client lacks these options, so this matters
+  only for a client you supply through `MOZIA_MARIADB_BIN_DIR` or `MOZIA_MYSQL_BIN_DIR`.
 - **Empty target**, as on PostgreSQL. Nothing is ever dropped.
 - **Checked against the backup.** After the database is restored, `mozia:restore` checks that
   it holds every table and the row counts recorded in the manifest.
@@ -274,7 +278,9 @@ trailer, so a truncated dump is refused even if its checksums were recomputed.
 ### MySQL 8.4 from a sidecar or another host
 
 For a Docker deployment on MySQL 8.4, the dump and the database restore run with the official
-`mysql:8.4` image as a sidecar, and Core adopts and checks the result. Core does not trust the
+`mysql:8.4.13` image as a sidecar, and Core adopts and checks the result. Any `mysql:8.4.x`
+image from 8.4.3 on also works; the example pins 8.4.13, the tag the qualification gate
+uses. Core does not trust the
 dump: it verifies it.
 
 **The maintenance window and its token.** On MySQL and MariaDB, `php artisan down` adds a
@@ -347,7 +353,7 @@ docker compose exec app php artisan down
 #    keeping the dump date (no --skip-dump-date).
 docker run --rm --network mozia_default \
   -v "$PWD/mozia-client.cnf:/etc/mozia-client.cnf:ro" -v mozia-backups:/backups \
-  mysql:8.4 mysqldump --defaults-extra-file=/etc/mozia-client.cnf \
+  mysql:8.4.13 mysqldump --defaults-extra-file=/etc/mozia-client.cnf \
     --single-transaction --routines --triggers --hex-blob --default-character-set=utf8mb4 \
     --no-tablespaces --skip-add-drop-table --set-gtid-purged=OFF \
     --result-file=/backups/mozia-db.sql mozia
@@ -361,7 +367,7 @@ docker compose exec app php artisan mozia:backup-verify /backups/mozia-backup-<t
 # Restore: create an EMPTY target database, then the official client with the same settings
 # Core's own restore uses, then Core for the checks and the files
 docker run --rm -i --network mozia_default -v "$PWD/mozia-client.cnf:/etc/mozia-client.cnf:ro" \
-  mysql:8.4 mysql --defaults-extra-file=/etc/mozia-client.cnf --binary-mode --system-command=OFF \
+  mysql:8.4.13 mysql --defaults-extra-file=/etc/mozia-client.cnf --binary-mode --system-command=OFF \
     --default-character-set=utf8mb4 \
     "--init-command=SET NAMES utf8mb4, SESSION sql_mode='ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'" \
     mozia < /path/to/mozia-backup-<timestamp>/database.dump
@@ -379,8 +385,7 @@ docker compose exec app php artisan mozia:restore /backups/mozia-backup-<timesta
 - **`--binary-mode --system-command=OFF` are required.** `--binary-mode` stops the `mysql`
   client from running its own commands found in piped input, such as `\u` (switch database)
   or `\!` (run a shell command); `--system-command=OFF` rejects `\!` as well. The client must
-  be MySQL 8.4.3 or newer, because older clients lack `--system-command`; the official
-  `mysql:8.4` image is newer.
+  be MySQL 8.4.3 or newer, because older clients lack `--system-command`; `mysql:8.4.13` is.
 - **The restore's `--init-command` is required.** Its `SET NAMES utf8mb4` makes the session
   utf8mb4 even on a server that ignores the client's character-set handshake, and its
   `sql_mode` keeps `NO_BACKSLASH_ESCAPES` off whatever the server default. Together they make

@@ -98,8 +98,9 @@ inside the image refuses on MySQL 8.4 and names two routes:
 - **Host and VM installations (glibc):** set `MOZIA_MYSQL_BIN_DIR` to the directory of the
   Oracle `mysqldump` and `mysql` clients, or put them on `PATH`, and run the usual commands.
   Core refuses a missing, older or unrunnable client, and a MariaDB client.
-- **Docker deployments:** a sidecar container from the official `mysql:8.4` image makes the
-  dump and restores the database; Core adopts the dump with
+- **Docker deployments:** a sidecar container from the official `mysql:8.4.13` image (any
+  8.4.x from 8.4.3 on also works) makes the dump and restores the database; Core adopts the
+  dump with
   `mozia:backup --database-dump=<file>` and finishes a restore with
   `mozia:restore --database-restored-externally`, checking each step
   ([BACKUP_RESTORE.md](BACKUP_RESTORE.md#mysql-84-from-a-sidecar-or-another-host)).
@@ -157,8 +158,10 @@ Details: [BACKUP_RESTORE.md](BACKUP_RESTORE.md#mysql-and-mariadb-core-120-not-qu
   never accepted. Core's own dump uses `--skip-add-drop-table` and never `--databases`.
 - **The restore client runs no client commands.** `mozia:restore` runs it with
   `--binary-mode` plus `--system-command=OFF` (MySQL) or `--sandbox` (MariaDB), and refuses,
-  naming the option, a client that lacks one: MySQL needs `mysql` 8.4.3 or newer, MariaDB a
-  client from 10.11.8 or 11.4.2 or newer.
+  naming the option and the minimum version, a client whose `--help` lacks one: MySQL needs
+  `mysql` 8.4.3 or newer, MariaDB a client from 10.11.8 (10.11 line) or 11.4.2 (11.4 line)
+  or newer. There is no override; install a newer client. The Docker image's MariaDB client
+  is checked at build time.
 - **Row counts are checked on restore.** The manifest records each table's row count, and
   `mozia:restore` refuses a restored database that does not hold them.
 - **`mozia:backup-verify`** refuses a truncated MySQL or MariaDB dump.
