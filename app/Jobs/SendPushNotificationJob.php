@@ -57,8 +57,27 @@ class SendPushNotificationJob implements ShouldQueue
             return;
         }
 
+        // Phase B §2: revalidate eligibility before sending. If this notification targeted an app
+        // user and the device has since been detached or reassigned (logout / account switch /
+        // global sign-out), do not deliver that user's notification to it. Installation / channel
+        // / all targets addressed the device directly and are unaffected.
+        $target = is_array($notification->target) ? $notification->target : [];
+        if (($target['mode'] ?? null) === 'app_user') {
+            $wanted = array_map('intval', $target['app_user_ids'] ?? []);
+            if ($installation->app_user_id === null || ! in_array((int) $installation->app_user_id, $wanted, true)) {
+                $this->finish($delivery, PushDeliveryStatus::Cancelled, 'target_changed');
+
+                return;
+            }
+        }
+
+        // Mark in-flight with a fresh claim stamp. If this worker dies mid-send, the claim goes
+        // stale and the reconciler recovers the row (a Processing row with a recent claim is left
+        // alone, so an active attempt is never double-sent).
         $delivery->status = PushDeliveryStatus::Processing->value;
         $delivery->attempts = (int) $delivery->attempts + 1;
+        $delivery->claimed_at = now();
+        $delivery->claimed_by = 'worker:'.gethostname().':'.getmypid();
         $delivery->save();
 
         $result = $push->deliver($installation, new PushPayload(

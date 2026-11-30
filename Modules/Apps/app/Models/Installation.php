@@ -15,6 +15,7 @@ class Installation extends Model
         'device_token',
         'device_type',
         'app_user_id',
+        'app_session_id',
         'app_version',
         'locale',
         'push_type',
@@ -33,5 +34,10 @@ class Installation extends Model
     public function appUser(): BelongsTo
     {
         return $this->belongsTo(AppUser::class, 'app_user_id');
+    }
+
+    public function appSession(): BelongsTo
+    {
+        return $this->belongsTo(AppSession::class, 'app_session_id');
     }
 }

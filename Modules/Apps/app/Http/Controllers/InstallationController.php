@@ -59,14 +59,18 @@ class InstallationController extends Controller
         // Push-03: the owner is the AUTHENTICATED principal, never a request-supplied app_user_id.
         // An app-user session registers its OWN device; a trusted server/dashboard principal may
         // register on behalf of a validated app user (or an anonymous device = null).
+        $appSessionId = null;
         if ($context !== null && $context->isAppUser()) {
             $ownerAppUserId = $context->appUserId();
+            // Link the device to the registering session so a per-device logout can detach it.
+            $session = $request->attributes->get('mozia_session');
+            $appSessionId = is_object($session) ? ($session->id ?? null) : null;
         } else {
             $ownerAppUserId = isset($data['app_user_id']) ? (int) $data['app_user_id'] : null;
         }
         unset($data['app_user_id']);
 
-        $installation = $this->installationService->register($app, $data, $ownerAppUserId);
+        $installation = $this->installationService->register($app, $data, $ownerAppUserId, $appSessionId);
 
         return $this->createdResponse(new InstallationResource($installation->load('appUser')));
     }

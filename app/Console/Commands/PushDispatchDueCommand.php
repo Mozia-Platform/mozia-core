@@ -63,6 +63,9 @@ class PushDispatchDueCommand extends Command
             PushDeliveryStatus::Queued->value,
             PushDeliveryStatus::RetryPending->value,
             PushDeliveryStatus::OutcomeUnknown->value,
+            // Recover abandoned in-flight attempts: a Processing row is reclaimed ONLY once its
+            // claim is stale (the claimed_at guard below), so an active worker is never disturbed.
+            PushDeliveryStatus::Processing->value,
         ];
         $staleBefore = now()->subSeconds($staleSeconds);
 

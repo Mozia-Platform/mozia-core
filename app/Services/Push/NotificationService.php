@@ -80,7 +80,51 @@ class NotificationService
 
         $isScheduled = $scheduledAt !== null && $scheduledAt->isFuture();
 
-        $notification = DB::transaction(function () use ($app, $payload, $target, $idempotencyKey, $scheduledAt, $isScheduled, $deliverable, $createdByType, $createdById): Notification {
+        try {
+            $notification = $this->persist($app, $payload, $target, $idempotencyKey, $scheduledAt, $isScheduled, $deliverable, $createdByType, $createdById);
+        } catch (\Illuminate\Database\QueryException $e) {
+            // Idempotency race: a concurrent request with the same key inserted first and tripped
+            // the unique (app_id, idempotency_key). Return that winning notification; it already
+            // owns the dispatch.
+            if ($idempotencyKey !== null) {
+                $existing = Notification::query()->where('app_id', $app->id)->where('idempotency_key', $idempotencyKey)->first();
+                if ($existing !== null) {
+                    return $existing;
+                }
+            }
+            throw $e;
+        }
+
+        // Durable dispatch: only after commit, so a job never references an uncommitted row. If the
+        // process dies between commit and dispatch the rows remain in 'queued'/'scheduled' with a
+        // due next_attempt_at, and the reconcile command re-dispatches them (Push-05).
+        if (! $isScheduled) {
+            DB::afterCommit(function () use ($notification): void {
+                $notification->deliveries()->pluck('id')->each(
+                    fn ($id) => SendPushNotificationJob::dispatch((int) $id)
+                );
+            });
+        }
+
+        return $notification;
+    }
+
+    /**
+     * @param  array{mode: string, installation_ids?: array<int>, app_user_ids?: array<int>, channels?: array<string>}  $target
+     * @param  \Illuminate\Support\Collection<int, Installation>  $deliverable
+     */
+    private function persist(
+        App $app,
+        PushPayload $payload,
+        array $target,
+        ?string $idempotencyKey,
+        ?Carbon $scheduledAt,
+        bool $isScheduled,
+        \Illuminate\Support\Collection $deliverable,
+        ?string $createdByType,
+        ?string $createdById,
+    ): Notification {
+        return DB::transaction(function () use ($app, $payload, $target, $idempotencyKey, $scheduledAt, $isScheduled, $deliverable, $createdByType, $createdById): Notification {
             $notification = Notification::query()->create([
                 'app_id' => $app->id,
                 'created_by_type' => $createdByType,
@@ -108,19 +152,6 @@ class NotificationService
 
             return $notification;
         });
-
-        // Durable dispatch: only after commit, so a job never references an uncommitted row. If the
-        // process dies between commit and dispatch the rows remain in 'queued'/'scheduled' with a
-        // due next_attempt_at, and the reconcile command re-dispatches them (Push-05).
-        if (! $isScheduled) {
-            DB::afterCommit(function () use ($notification): void {
-                $notification->deliveries()->pluck('id')->each(
-                    fn ($id) => SendPushNotificationJob::dispatch((int) $id)
-                );
-            });
-        }
-
-        return $notification;
     }
 
     /**

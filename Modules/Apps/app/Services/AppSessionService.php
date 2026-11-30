@@ -14,6 +14,7 @@ class AppSessionService
 {
     public function __construct(
         protected RealtimeSubscriptionManager $subscriptionManager,
+        protected InstallationService $installationService,
     ) {}
 
     /**
@@ -71,6 +72,13 @@ class AppSessionService
     public function revoke(AppSession $session): bool
     {
         $sessionId = $session->id;
+        $appId = (int) $session->app_id;
+
+        // Phase B §2: a single-session revoke (current-device logout) detaches ONLY the device(s)
+        // that session registered — the user's other devices keep receiving their notifications.
+        // Done before the session row is deleted so the link is still present.
+        $this->installationService->detachSessionDevices($appId, (int) $sessionId);
+
         $revoked = $session->delete();
 
         if ($revoked) {
@@ -93,6 +101,11 @@ class AppSessionService
             ->pluck('id');
 
         $revoked = AppSession::query()->whereKey($sessionIds)->delete();
+
+        // Phase B §2: "sign out everywhere" detaches ALL of the user's devices (global). This is
+        // the correct place for detachAppUserDevices — the whole-account sign-out, not a single
+        // session revoke.
+        $this->installationService->detachAppUserDevices($app, (int) $appUser->id);
 
         foreach ($sessionIds as $sessionId) {
             $this->subscriptionManager->removeByCredential(

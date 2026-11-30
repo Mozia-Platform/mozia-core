@@ -42,7 +42,7 @@ class InstallationService
      *
      * @param  array{device_token: string, device_type: string, app_version?: string, locale?: string, push_type?: string}  $data
      */
-    public function register(App $app, array $data, ?int $ownerAppUserId): Installation
+    public function register(App $app, array $data, ?int $ownerAppUserId, ?int $appSessionId = null): Installation
     {
         return Installation::query()->updateOrCreate(
             [
@@ -52,11 +52,26 @@ class InstallationService
             [
                 'device_type' => $data['device_type'],
                 'app_user_id' => $ownerAppUserId, // from the authenticated principal, not the body
+                'app_session_id' => $appSessionId, // the session that registered it (for per-device logout)
                 'app_version' => $data['app_version'] ?? null,
                 'locale' => $data['locale'] ?? null,
                 'push_type' => $data['push_type'] ?? null,
             ],
         );
+    }
+
+    /**
+     * Detach the device(s) a single session registered (current-device logout / one session
+     * revoked): clear the user and session links so that device stops receiving that user's
+     * notifications, WITHOUT touching the user's other devices. The device row remains and may
+     * re-register. Returns the number detached.
+     */
+    public function detachSessionDevices(int $appId, int $appSessionId): int
+    {
+        return Installation::query()
+            ->where('app_id', $appId)
+            ->where('app_session_id', $appSessionId)
+            ->update(['app_user_id' => null, 'app_session_id' => null]);
     }
 
     /**
@@ -77,7 +92,7 @@ class InstallationService
         return Installation::query()
             ->where('app_id', $app->id)
             ->where('app_user_id', $appUserId)
-            ->update(['app_user_id' => null]);
+            ->update(['app_user_id' => null, 'app_session_id' => null]);
     }
 
     /**
