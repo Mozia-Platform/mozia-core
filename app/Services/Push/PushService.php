@@ -3,7 +3,6 @@
 namespace App\Services\Push;
 
 use App\Exceptions\Push\PushUnavailableException;
-use App\Jobs\SendPushNotificationJob;
 use Illuminate\Support\Facades\Log;
 use Modules\Apps\app\Models\App;
 use Modules\Apps\app\Models\Installation;
@@ -37,64 +36,10 @@ class PushService
         $this->providers[$provider->supports()] = $provider;
     }
 
-    /**
-     * Queue push notifications to specific app users.
-     *
-     * @param  array<int>  $appUserIds
-     * @param  array<string>  $channels  Optional channel/topic filter
-     *
-     * @throws PushUnavailableException
-     */
-    public function sendToUsers(App $app, PushPayload $payload, array $appUserIds, array $channels = []): int
-    {
-        if (! $this->isAvailable()) {
-            throw new PushUnavailableException;
-        }
-
-        $query = Installation::query()
-            ->where('app_id', $app->id)
-            ->whereIn('app_user_id', $appUserIds);
-
-        if (! empty($channels)) {
-            $query->whereIn('device_type', $channels);
-        }
-
-        $count = 0;
-        $query->chunk(100, function ($installations) use ($payload, &$count): void {
-            foreach ($installations as $installation) {
-                SendPushNotificationJob::dispatch($installation->id, $payload->toArray());
-                $count++;
-            }
-        });
-
-        return $count;
-    }
-
-    /**
-     * Queue push notification to all installations for an app.
-     *
-     * @throws PushUnavailableException
-     */
-    public function sendToAll(App $app, PushPayload $payload): int
-    {
-        if (! $this->isAvailable()) {
-            throw new PushUnavailableException;
-        }
-
-        $count = 0;
-
-        Installation::query()
-            ->where('app_id', $app->id)
-            ->whereNotNull('device_token')
-            ->chunk(100, function ($installations) use ($payload, &$count): void {
-                foreach ($installations as $installation) {
-                    SendPushNotificationJob::dispatch($installation->id, $payload->toArray());
-                    $count++;
-                }
-            });
-
-        return $count;
-    }
+    // Fan-out (targeting specific users / channels / all) moved to NotificationService in Push-04,
+    // which persists a notification request + per-installation delivery rows and dispatches after
+    // commit. PushService now owns only single-installation delivery (the worker path) and provider
+    // registration; it never queues provider calls itself.
 
     /**
      * Deliver one push to one installation using the app's resolved, per-provider credentials.
