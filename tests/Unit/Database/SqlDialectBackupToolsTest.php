@@ -475,6 +475,16 @@ function btLines(string $dir, string $body): string
     return $file;
 }
 
+/**
+ * Mirrors MySqlDumpInspection::redactLiterals: a refused line is shown with its quoted string
+ * literals collapsed to a marker, so the expected display of a refused line is built the same
+ * way. A literal-free line is returned unchanged.
+ */
+function btRedact(string $line): string
+{
+    return preg_replace(["/'(?:[^']|'')*'/", '/"(?:[^"]|"")*"/'], ["'…'", '"…"'], $line) ?? $line;
+}
+
 test('the line kinds the clients write are accepted', function (): void {
     $dir = btDir();
     $mysql = MySqlDumpInspection::of(btLines($dir, "INSERT INTO `apps` VALUES (1,'x;y'),(2,0x3B);\n"));
@@ -564,7 +574,7 @@ test('a tuple line of a multi-line INSERT holds tuples only, and the INSERT must
     $inspection = MySqlDumpInspection::of(btLines(btDir(), $body));
 
     expect($inspection->unexpected)->not->toBeNull()
-        ->and($inspection->unexpected)->toContain($shown);
+        ->and($inspection->unexpected)->toContain(btRedact($shown));
 })->with([
     'a statement after the last tuple' => ["INSERT INTO `apps` VALUES\n(1,'a');DROP DATABASE mozia_prod;\n", "(1,'a');DROP DATABASE"],
     'a statement instead of a tuple' => ["INSERT INTO `apps` VALUES\nDROP DATABASE mozia_prod;\n", 'DROP DATABASE'],
@@ -682,14 +692,14 @@ test('a SET that changes how strings lex smuggles nothing past the inspection', 
     // inspection, which honours \', would read one harmless string. The SET is refused.
     $inspection = MySqlDumpInspection::of(btLines(btDir(), "/*!40101 SET SQL_MODE='NO_BACKSLASH_ESCAPES' */;\nINSERT INTO `apps` VALUES (1,'x\\');USE `production`;DROP TABLE `records`;-- ');\n"));
 
-    expect($inspection->unexpected)->toContain("SET SQL_MODE='NO_BACKSLASH_ESCAPES'");
+    expect($inspection->unexpected)->toContain("SET SQL_MODE='…'");
 });
 
 test('any other SET refuses the dump', function (string $set): void {
     $inspection = MySqlDumpInspection::of(btLines(btDir(), $set."\n"));
 
-    // The refusal quotes the line cut to 80 characters.
-    expect($inspection->unexpected)->toBe(mb_strimwidth($set, 0, 80, '...'));
+    // The refusal quotes the line cut to 80 characters, with string literals redacted.
+    expect($inspection->unexpected)->toBe(mb_strimwidth(btRedact($set), 0, 80, '...'));
 })->with([
     'SQL_MODE NO_BACKSLASH_ESCAPES' => ["/*!40101 SET SQL_MODE='NO_BACKSLASH_ESCAPES' */;"],
     'SQL_MODE saved, then another mode' => ["/*!40101 SET @OLD_SQL_MODE=@@SQL_MODE, SQL_MODE='ANSI_QUOTES' */;"],
@@ -706,7 +716,7 @@ test('any other SET refuses the dump', function (string $set): void {
 test('an executable comment body or a line with a quote, #, backslash, -- or nested comment refuses the dump', function (string $line): void {
     $inspection = MySqlDumpInspection::of(btLines(btDir(), $line."\n"));
 
-    expect($inspection->unexpected)->toBe($line);
+    expect($inspection->unexpected)->toBe(btRedact($line));
 })->with([
     'a double quote in a comment body' => ['/*!40101 SET NAMES "utf8mb4" */;'],
     'a # in a comment body' => ['/*!40101 SET NAMES utf8mb4 # */;'],
@@ -724,7 +734,7 @@ test('"--" is a whole-line comment only where the server and the client agree', 
     foreach (["\x01", "\x0B", "\x1F", "\x7F", "\t"] as $control) {
         $line = "INSERT INTO `apps` VALUES (1,'a');--{$control}');DROP TABLE `records`;";
 
-        expect(MySqlDumpInspection::of(btLines($dir, $line."\n"))->unexpected)->toBe(mb_strimwidth(trim($line), 0, 80, '...'));
+        expect(MySqlDumpInspection::of(btLines($dir, $line."\n"))->unexpected)->toBe(mb_strimwidth(btRedact(trim($line)), 0, 80, '...'));
     }
 
     // At the start of a line: a comment only after a space, tab, vertical tab, form feed or
