@@ -5,7 +5,6 @@ namespace App\Providers;
 use App\Contracts\QuotaServiceInterface;
 use App\Contracts\QuotaUsageTrackerInterface;
 use App\Events\CollectionCreated;
-use App\Events\MoziaEvent;
 use App\Events\RecordCreated;
 use App\Events\RecordDeleted;
 use App\Events\RecordUpdated;
@@ -323,9 +322,33 @@ class AppServiceProvider extends ServiceProvider
         return $value >= 1 ? $value : $default;
     }
 
+    /**
+     * Every concrete MoziaEvent the analytics listener must observe.
+     *
+     * Laravel dispatches listeners registered for an event's own class (and its
+     * interfaces), never for a parent class, so registering TrackEventAnalytics on the
+     * abstract MoziaEvent fired for nothing (PL-F2-1). Each concrete event is listed.
+     *
+     * @var list<class-string>
+     */
+    private const MOZIA_EVENTS = [
+        \App\Events\AppCreated::class,
+        \App\Events\AppUserLoggedIn::class,
+        \App\Events\AppUserRegistered::class,
+        \App\Events\CollectionCreated::class,
+        \App\Events\CollectionDeleted::class,
+        \App\Events\FileDeleted::class,
+        \App\Events\FileUploaded::class,
+        \App\Events\RecordCreated::class,
+        \App\Events\RecordDeleted::class,
+        \App\Events\RecordUpdated::class,
+    ];
+
     protected function configureEvents(): void
     {
-        Event::listen(MoziaEvent::class, TrackEventAnalytics::class);
+        foreach (self::MOZIA_EVENTS as $moziaEvent) {
+            Event::listen($moziaEvent, TrackEventAnalytics::class);
+        }
         Event::listen(CollectionCreated::class, CreateCollectionPartition::class);
         Event::listen(RecordCreated::class, InvalidateRecordCache::class);
         Event::listen(RecordUpdated::class, InvalidateRecordCache::class);
