@@ -810,6 +810,35 @@ test('a hidden field and an absent field read the same to the term', function ()
     expect(a1Ids(a1Search($app, 'q=JUNK', a1Session($app, $bob))->assertOk()))->toBe([$hidden->id]);
 });
 
+test('a non-ASCII term matching only a hidden field never leaks, on every engine', function (string $hiddenValue, string $term): void {
+    // DB-7 x A1: the Unicode match path -- engine-specific case folding, where F1 landed on
+    // the MySQL/MariaDB family -- must still obey the hidden-field re-check. A term that
+    // reaches a record only through a field hidden from the caller matches nothing for them;
+    // a caller who may see the field still finds it by the same case-folded term. Runs in the
+    // db-differential matrix, so it is asserted on PostgreSQL, MySQL and MariaDB alike.
+    [$app, $collection] = a1Fixture();
+    $ann = AppUser::factory()->create(['app_id' => $app->id]);
+    $bob = AppUser::factory()->create(['app_id' => $app->id]);
+
+    // Readable by both; `secret` holds a non-ASCII value hidden from Ann only. Nothing Ann
+    // may see carries the term.
+    $record = a1Record($app, $collection, ['label' => 'plain', 'secret' => $hiddenValue],
+        a1Public(a1HiddenFrom('app_users', $ann->id, ['secret'])), 1, $bob);
+
+    // Ann: the term lives only in her hidden field, so she finds nothing and counts nothing.
+    $forAnn = a1Search($app, 'q='.urlencode($term), a1Session($app, $ann))->assertOk();
+    expect(a1Ids($forAnn))->toBe([], "hidden [{$term}]")
+        ->and($forAnn->json('meta.total'))->toBe(0, "hidden [{$term}]");
+
+    // Bob sees `secret`; the same non-ASCII term, case-folded, finds the record for him.
+    expect(a1Ids(a1Search($app, 'q='.urlencode($term), a1Session($app, $bob))->assertOk()))
+        ->toBe([$record->id], "visible [{$term}]");
+})->with([
+    'Cyrillic case pair' => ['МОСКВА ЁЖ', 'москва'],
+    'accented Latin' => ['ÉCOLE ÀÇÑ', 'école'],
+    'CJK literal' => ['東京タワー', '京タ'],
+])->group('db-differential');
+
 test('a dotted hidden name keeps its whole top-level key out of that caller\'s search', function (): void {
     [$app, $collection] = a1Fixture();
     $ann = AppUser::factory()->create(['app_id' => $app->id]);
