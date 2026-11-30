@@ -821,3 +821,18 @@ test('the scripts harden the restore client exactly as mozia:restore does, per e
     expect($staging)->toContain("restore_safety=\"{$mysql}\"")
         ->and($staging)->toContain("restore_safety=\"{$mariadb}\"");
 });
+
+test('an unexpected dump line redacts string literals before it is shown (backup diagnostic disclosure)', function (): void {
+    $dir = sys_get_temp_dir().'/mozia-bt-'.bin2hex(random_bytes(4));
+    mkdir($dir, 0700, true);
+    $secret = 'TOPSECRET-abc123@example.com';
+
+    $inspection = MySqlDumpInspection::of(
+        btLines($dir, "DELETE FROM `apps` WHERE token = '{$secret}';\n"),
+    );
+
+    expect($inspection->unexpected)->not->toBeNull()
+        ->and($inspection->unexpected)->not->toContain($secret)
+        ->and($inspection->unexpected)->toContain('…')
+        ->and(implode('', $inspection->unexpectedLines))->not->toContain($secret);
+});

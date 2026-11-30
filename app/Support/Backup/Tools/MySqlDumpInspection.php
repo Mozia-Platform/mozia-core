@@ -166,7 +166,7 @@ RE;
                 };
 
                 if (! $kind) {
-                    $shown = mb_strimwidth(trim($line), 0, 80, '...');
+                    $shown = mb_strimwidth(self::redactLiterals(trim($line)), 0, 80, '...');
                     $unexpected ??= $shown;
 
                     if (count($unexpectedLines) < 10 && ! in_array($shown, $unexpectedLines, true)) {
@@ -187,6 +187,22 @@ RE;
         }
 
         return new self($head, $tables, $dataTables, $rows, $unexpected, $partial, $trailer, array_values(array_unique($tokens)), $unexpectedLines);
+    }
+
+    /**
+     * Replace the content of quoted string literals before an unrecognised dump line is
+     * shown to the operator. A data line the lexer did not recognise could otherwise echo
+     * record values to the console; SQL structure (keywords, backtick identifiers) is kept
+     * for diagnostics. Single- and double-quoted literals, with doubled-quote escapes, are
+     * collapsed to a marker.
+     */
+    private static function redactLiterals(string $line): string
+    {
+        return preg_replace(
+            ["/'(?:[^']|'')*'/", '/"(?:[^"]|"")*"/'],
+            ["'…'", '"…"'],
+            $line,
+        ) ?? $line;
     }
 
     /**
