@@ -8,6 +8,7 @@ use App\Models\Notification;
 use App\Models\NotificationDelivery;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\RateLimiter;
 use Modules\Apps\app\Models\App;
 use Modules\Apps\app\Models\Installation;
 
@@ -38,6 +39,14 @@ class NotificationService
         ?string $createdByType = null,
         ?string $createdById = null,
     ): Notification {
+        // Per-app send rate limit (Push-05): bound how many notification requests an app may create
+        // per minute. Operator-configurable; abuse-resistant and tenant-isolated (keyed per app).
+        $perMinute = (int) config('mozia.push.send_rate_per_minute', 120);
+        if (RateLimiter::tooManyAttempts("push-send:{$app->id}", $perMinute)) {
+            abort(429, 'Push send rate limit exceeded for this app.');
+        }
+        RateLimiter::hit("push-send:{$app->id}", 60);
+
         // App-scoped idempotency: a repeat request with the same key returns the existing one.
         if ($idempotencyKey !== null) {
             $existing = Notification::query()
@@ -112,6 +121,52 @@ class NotificationService
         }
 
         return $notification;
+    }
+
+    /**
+     * Cancel a notification: mark every non-terminal delivery (and the request) Cancelled. An
+     * already-accepted provider message cannot be recalled, so terminal deliveries are left as-is.
+     */
+    public function cancel(Notification $notification): int
+    {
+        $cancelled = $notification->deliveries()
+            ->whereIn('status', [
+                PushDeliveryStatus::Scheduled->value,
+                PushDeliveryStatus::Queued->value,
+                PushDeliveryStatus::RetryPending->value,
+                PushDeliveryStatus::OutcomeUnknown->value,
+            ])
+            ->update(['status' => PushDeliveryStatus::Cancelled->value, 'next_attempt_at' => null]);
+
+        $notification->update(['status' => PushDeliveryStatus::Cancelled->value]);
+
+        return $cancelled;
+    }
+
+    /**
+     * Authorized manual retry: requeue the failed/ambiguous deliveries of a notification. Does not
+     * reset the attempt counter (retries stay bounded); re-dispatches after commit.
+     */
+    public function retry(Notification $notification): int
+    {
+        $deliveries = $notification->deliveries()
+            ->whereIn('status', [PushDeliveryStatus::Failed->value, PushDeliveryStatus::OutcomeUnknown->value])
+            ->get();
+
+        foreach ($deliveries as $delivery) {
+            $delivery->update([
+                'status' => PushDeliveryStatus::Queued->value,
+                'next_attempt_at' => now(),
+                'claimed_at' => null,
+                'claimed_by' => null,
+            ]);
+        }
+
+        DB::afterCommit(function () use ($deliveries): void {
+            $deliveries->each(fn (NotificationDelivery $d) => SendPushNotificationJob::dispatch((int) $d->id));
+        });
+
+        return $deliveries->count();
     }
 
     private function anyProviderConfigured(App $app): bool

@@ -28,16 +28,25 @@ return [
      * provider; `mozia:deployment-check` says so when they are set.
      */
     'push' => [
+        // Since Core 1.3.0 (Push-02) provider CREDENTIALS are per-app and encrypted in
+        // push_provider_configs — the providers no longer read any global key, so these legacy
+        // env values are NOT a sending fallback. They remain only for the deployment-check probe
+        // and are ignored by FcmProvider/ApnsProvider.
         'fcm' => [
-            'server_key' => env('MOZIA_FCM_SERVER_KEY'),
+            'server_key' => env('MOZIA_FCM_SERVER_KEY'), // legacy; unused for sending
         ],
 
         'apns' => [
-            'team_id' => env('MOZIA_APNS_TEAM_ID'),
-            'key_id' => env('MOZIA_APNS_KEY_ID'),
+            'team_id' => env('MOZIA_APNS_TEAM_ID'),   // legacy; unused for sending
+            'key_id' => env('MOZIA_APNS_KEY_ID'),     // legacy; unused for sending
             'bundle_id' => env('MOZIA_APNS_BUNDLE_ID'),
             'sandbox' => env('MOZIA_APNS_SANDBOX', true),
         ],
+
+        // Operational settings (Push-04/05).
+        'send_rate_per_minute' => (int) env('MOZIA_PUSH_SEND_RATE_PER_MINUTE', 120), // per-app
+        'history_retention_days' => (int) env('MOZIA_PUSH_HISTORY_RETENTION_DAYS', 30),
+        'dispatch_schedule' => (bool) env('MOZIA_PUSH_DISPATCH_SCHEDULE', true), // run the minutely reconciler
     ],
 
     'cloud_code' => [

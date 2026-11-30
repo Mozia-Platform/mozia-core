@@ -32,3 +32,23 @@ if (config('mozia.retention.schedule')) {
             ->dailyAt('03:40')->onOneServer();
     }
 }
+
+/*
+ * Push-05 delivery scheduler + reconciler. Runs the due-delivery dispatch every minute (the
+ * recovery path for a lost after-commit dispatch, and the drain on shared hosting via cron). A
+ * no-op when nothing is due. Operators can disable it with MOZIA_PUSH_DISPATCH_SCHEDULE=false if
+ * they drive it another way; history pruning runs with the retention schedule.
+ */
+if (config('mozia.push.dispatch_schedule', true)) {
+    Schedule::command('mozia:push-dispatch')
+        ->everyMinute()
+        ->withoutOverlapping()
+        ->onOneServer();
+}
+
+if (config('mozia.retention.schedule')) {
+    Schedule::command('mozia:push-prune')
+        ->dailyAt('03:40')
+        ->withoutOverlapping()
+        ->onOneServer();
+}

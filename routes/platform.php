@@ -35,6 +35,15 @@ Route::middleware(['mozia.throttle-unauthenticated', 'mozia.api-key', 'mozia.thr
     // Push notifications
     Route::post('/push/send', [PushController::class, 'send'])
         ->name('api.push.send');
+    // Push-05: history, cancellation, authorized manual retry.
+    Route::get('/push/notifications', [\App\Http\Controllers\Api\NotificationController::class, 'index'])
+        ->name('api.push.notifications.index');
+    Route::get('/push/notifications/{notification}', [\App\Http\Controllers\Api\NotificationController::class, 'show'])
+        ->name('api.push.notifications.show');
+    Route::delete('/push/notifications/{notification}', [\App\Http\Controllers\Api\NotificationController::class, 'cancel'])
+        ->name('api.push.notifications.cancel');
+    Route::post('/push/notifications/{notification}/retry', [\App\Http\Controllers\Api\NotificationController::class, 'retry'])
+        ->name('api.push.notifications.retry');
 
     // Cloud functions
     Route::get('/functions', [CloudFunctionController::class, 'index'])
