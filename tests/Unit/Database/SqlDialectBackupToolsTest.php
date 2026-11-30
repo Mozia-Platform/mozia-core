@@ -550,7 +550,7 @@ test('the image\'s mariadb-dump 11.8 autocommit save and restore SETs are accept
 test('any other plain SET or COMMIT refuses the dump', function (string $set): void {
     $inspection = MySqlDumpInspection::of(btLines(btDir(), $set."\n"));
 
-    expect($inspection->unexpected)->toBe(mb_strimwidth($set, 0, 80, '...'));
+    expect($inspection->unexpected)->toBe(mb_strimwidth(btRedact($set), 0, 80, '...'));
 })->with([
     'NAMES sjis' => ['SET NAMES sjis;'],
     'a backslash-free SQL mode' => ["SET SQL_MODE='NO_BACKSLASH_ESCAPES';"],
