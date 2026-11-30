@@ -7,6 +7,7 @@ use Modules\Apps\app\Http\Controllers\AppKeyController;
 use Modules\Apps\app\Http\Controllers\AppRoleController;
 use Modules\Apps\app\Http\Controllers\AppSessionController;
 use Modules\Apps\app\Http\Controllers\InstallationController;
+use Modules\Apps\app\Http\Controllers\PushProviderConfigController;
 
 /*
 |--------------------------------------------------------------------------
@@ -92,6 +93,14 @@ Route::middleware(['mozia.api-key', 'mozia.scope'])->prefix('apps')->group(funct
     Route::get('/{app}/installations', [InstallationController::class, 'index'])->name('api.installations.index');
     Route::post('/{app}/installations', [InstallationController::class, 'store'])->name('api.installations.store');
     Route::delete('/{app}/installations/{installation}', [InstallationController::class, 'destroy'])->name('api.installations.destroy');
+
+    // Push provider configuration (Push-02) — write-only secrets; manage requires app-update
+    // authority (dashboard) or the push.manage capability (keys).
+    Route::get('/{app}/push/providers', [PushProviderConfigController::class, 'index'])->name('api.push.providers.index');
+    Route::post('/{app}/push/providers', [PushProviderConfigController::class, 'store'])->name('api.push.providers.store');
+    Route::put('/{app}/push/providers/{config}', [PushProviderConfigController::class, 'setEnabled'])->name('api.push.providers.update');
+    Route::post('/{app}/push/providers/{config}/validate', [PushProviderConfigController::class, 'validateConfig'])->name('api.push.providers.validate');
+    Route::delete('/{app}/push/providers/{config}', [PushProviderConfigController::class, 'destroy'])->name('api.push.providers.destroy');
 
     // Plugins (marketplace)
     Route::get('/{app}/plugins', [\App\Http\Controllers\Api\PluginController::class, 'indexForApp'])->middleware('mozia.log-request')->name('api.plugins.index-for-app');
