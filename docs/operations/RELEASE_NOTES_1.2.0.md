@@ -217,7 +217,15 @@ New writes also **store** top-level `data` as an object, so keys `"0"` … `"n-1
 that search and field filters see (`where: {"0": …}` matches them).
 
 Clients that call the REST API directly and test `data` for an array must accept an object.
-The official SDKs need no change: they already turn a list-shaped `data` into an object.
+
+For the official SDKs, use the versions released alongside Core 1.2.0: `@mozia/js` **0.4.0**,
+`@mozia/react-native` **0.3.0**, `mozia_flutter` **1.1.0**, the Android SDK **1.1.0** and the
+iOS SDK **1.1.0** (`mozia-cli` 0.2.0 remains compatible). These versions handle the 1.2.0
+record contract, including protected-write **receipts** (a receipt carries no `data`) and an
+`acl` that may be `null` or `[]`. Earlier published versions (`@mozia/js` 0.3.0,
+`@mozia/react-native` 0.2.0, `mozia_flutter` 1.0.0, Android 1.0.0, iOS 1.0.0) do **not** handle
+those shapes safely — for example, Android 1.0.0 throws on a receipt and Flutter 1.0.0 can
+throw on `acl: []` — so upgrade the SDK when you adopt Core 1.2.0.
 
 #### Nested `0`…`n-1` maps are canonicalised on write (PGC-9)
 
