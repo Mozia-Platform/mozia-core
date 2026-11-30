@@ -90,30 +90,59 @@ test('analytics is unavailable when the module is not installed', function () {
     expect(app(AnalyticsService::class)->isAvailable())->toBeFalse();
 });
 
-test('the listener records nothing when analytics is unavailable (disabled or not installed)', function () {
+test('the listener records nothing when analytics is unavailable', function () {
     $app = App::factory()->create();
-    // isAvailable() is false for both a disabled module and one that is not installed.
-    $service = Mockery::mock(AnalyticsService::class);
-    $service->shouldReceive('isAvailable')->once()->andReturnFalse();
-    $service->shouldReceive('track')->never();
+    // A real subclass (AnalyticsService is not final) reports itself unavailable — the state
+    // for both a disabled and a not-installed module — so the listener must never call track().
+    $service = new class extends AnalyticsService
+    {
+        public bool $tracked = false;
+
+        public function isAvailable(): bool
+        {
+            return false;
+        }
+
+        public function track(App $app, array $data): Analytic
+        {
+            $this->tracked = true;
+
+            return new Analytic;
+        }
+    };
 
     (new TrackEventAnalytics($service))->handle(new AppCreated($app));
+
+    expect($service->tracked)->toBeFalse();
 })->throwsNoExceptions();
 
-test('an analytics failure is isolated from the write and logged without record data', function () {
+test('an analytics failure never breaks the write and is logged without record data', function () {
     $app = App::factory()->create();
-    $service = Mockery::mock(AnalyticsService::class);
-    $service->shouldReceive('isAvailable')->once()->andReturnTrue();
-    $service->shouldReceive('track')->once()->andThrow(
-        new RuntimeException('SQLSTATE[HY000]: no such table: analytics'),
-    );
-    Log::shouldReceive('warning')->once()->withArgs(function (string $message, array $context): bool {
-        // Identifiers and codes only — never a message/query that could carry record data.
-        return ! array_key_exists('payload', $context)
-            && ($context['event'] ?? null) === 'platform.AppCreated'
-            && ! str_contains(json_encode($context), 'no such table');
-    });
+    // Available, but its write fails as it would when the table is absent. The thrown message
+    // carries a would-be record value to prove it is not leaked into the log.
+    $service = new class extends AnalyticsService
+    {
+        public function isAvailable(): bool
+        {
+            return true;
+        }
+
+        public function track(App $app, array $data): Analytic
+        {
+            throw new RuntimeException('no such table: analytics; title=secret-value');
+        }
+    };
+    Log::spy();
 
     // The failure is swallowed: the dispatch does not throw, so the triggering write is safe.
     (new TrackEventAnalytics($service))->handle(new AppCreated($app));
+
+    Log::shouldHaveReceived('warning')->withArgs(function (string $message, array $context): bool {
+        $json = (string) json_encode($context);
+
+        return ($context['event'] ?? null) === 'platform.AppCreated'
+            && ! array_key_exists('payload', $context)
+            && ! str_contains($json, 'secret-value')
+            && ! str_contains($json, 'no such table');
+    })->once();
 })->throwsNoExceptions();

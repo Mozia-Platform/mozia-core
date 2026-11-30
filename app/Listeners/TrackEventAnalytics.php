@@ -4,12 +4,20 @@ namespace App\Listeners;
 
 use App\Events\MoziaEvent;
 use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Modules\Analytics\app\Services\AnalyticsService;
 use Throwable;
 
 class TrackEventAnalytics implements ShouldQueue
 {
+    /**
+     * A delete event carries a model that is already gone by the time this queued listener
+     * restores it. Skip the job instead of failing (which, on the sync queue, would otherwise
+     * surface as a ModelNotFoundException out of the write that dispatched the event).
+     */
+    public bool $deleteWhenMissingModels = true;
+
     public function __construct(
         protected AnalyticsService $analyticsService,
     ) {}
@@ -25,10 +33,13 @@ class TrackEventAnalytics implements ShouldQueue
         $eventName = class_basename($event);
 
         try {
-            $this->analyticsService->track($event->app, [
+            // Isolate the analytics write in its own savepoint when a transaction is open, so a
+            // failure rolls back only this write and never aborts the caller's transaction
+            // (notably on PostgreSQL, where a failed statement poisons the whole transaction).
+            DB::transaction(fn () => $this->analyticsService->track($event->app, [
                 'event' => "platform.{$eventName}",
                 'payload' => $this->extractPayload($event),
-            ]);
+            ]));
         } catch (Throwable $e) {
             // Analytics is best-effort and must never break the write that dispatched the
             // event, nor its transaction. Log the failure with identifiers and codes only —
