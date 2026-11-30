@@ -13,8 +13,11 @@ class PushService
     /** @var array<string, PushProviderInterface> */
     protected array $providers = [];
 
-    public function __construct(FcmProvider $fcm, ApnsProvider $apns)
-    {
+    public function __construct(
+        FcmProvider $fcm,
+        ApnsProvider $apns,
+        protected PushProviderConfigResolverInterface $configResolver,
+    ) {
         $this->registerProvider($fcm);
         $this->registerProvider($apns);
     }
@@ -94,26 +97,31 @@ class PushService
     }
 
     /**
-     * Send a push notification directly (synchronous, used by the job).
+     * Deliver one push to one installation using the app's resolved, per-provider credentials.
+     * Returns a structured {@see PushResult} (never a bool) so the caller can classify the outcome
+     * and decide on retry / invalid-token cleanup. Credentials are resolved here, at execution
+     * time, from the encrypted store — never carried in a job payload.
      */
-    public function deliver(Installation $installation, PushPayload $payload): bool
+    public function deliver(Installation $installation, PushPayload $payload): PushResult
     {
-        // A job queued before the upgrade must not reach the obsolete endpoints either.
-        if (! $this->isAvailable()) {
-            Log::warning('Push delivery skipped: push is not available in Mozia Core 1.0.', [
-                'installation_id' => $installation->id,
-            ]);
-
-            return false;
-        }
-
         $pushType = $installation->push_type;
-
         if (! $pushType || ! isset($this->providers[$pushType])) {
-            return false;
+            return PushResult::permanent(null, 'no_provider_for_installation');
         }
 
-        return $this->providers[$pushType]->send($installation, $payload);
+        $app = $installation->app;
+        if ($app === null) {
+            return PushResult::permanent(null, 'installation_without_app');
+        }
+
+        $credentials = $this->configResolver->resolve($app, $pushType);
+        if ($credentials === null) {
+            // Fail closed: the app has not configured (or has disabled) this provider. Never fall
+            // back to global or another app's credentials.
+            return PushResult::permanent(null, 'provider_not_configured');
+        }
+
+        return $this->providers[$pushType]->send($installation, $payload, $credentials);
     }
 
     public function getProvider(string $type): ?PushProviderInterface

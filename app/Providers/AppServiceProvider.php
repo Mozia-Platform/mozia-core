@@ -18,6 +18,9 @@ use App\Realtime\RealtimeEventBroadcaster;
 use App\Rules\NoNulCharacter;
 use App\Services\NullQuotaService;
 use App\Services\NullQuotaUsageTracker;
+use App\Services\Push\NullPushProviderConfigResolver;
+use App\Services\Push\PushProviderConfigResolverInterface;
+
 use App\Support\Database\Dialect\DialectResolver;
 use App\Support\Database\MySql\MoziaMariaDbConnection;
 use App\Support\Database\MySql\MoziaMySqlConnection;
@@ -66,6 +69,15 @@ class AppServiceProvider extends ServiceProvider
         }
         if (! $this->app->bound(QuotaUsageTrackerInterface::class)) {
             $this->app->singleton(QuotaUsageTrackerInterface::class, NullQuotaUsageTracker::class);
+        }
+
+        // Push provider-credential resolver. The open-source default is bound in Push-02 (a
+        // database-backed resolver over the encrypted push_provider_configs store). Until then,
+        // and whenever mozia-cloud has not bound its own, the fail-closed null resolver keeps Push
+        // disabled by default — no app resolves to any credentials. This is also the extension
+        // seam for a future secret-provider backend, with no Cloud dependency in the default path.
+        if (! $this->app->bound(PushProviderConfigResolverInterface::class)) {
+            $this->app->singleton(PushProviderConfigResolverInterface::class, NullPushProviderConfigResolver::class);
         }
 
         $this->configureRouteParameterPatterns();

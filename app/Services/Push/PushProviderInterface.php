@@ -7,14 +7,17 @@ use Modules\Apps\app\Models\Installation;
 interface PushProviderInterface
 {
     /**
-     * Send a push notification to a single installation.
+     * Send one push to one installation using the app's resolved credentials.
      *
-     * @return bool Whether the send was successful.
+     * Implementations must never throw for an ordinary provider/transport error: they classify
+     * every outcome into a {@see PushResult}, including {@see PushProviderOutcome::Unknown} when
+     * acceptance cannot be determined. They must not log token/credential material.
      */
-    public function send(Installation $installation, PushPayload $payload): bool;
+    public function send(Installation $installation, PushPayload $payload, PushProviderCredentials $credentials): PushResult;
 
     /**
-     * The push type this provider handles (e.g. 'fcm', 'apns').
+     * The push type this provider handles ('fcm' or 'apns'), matched against the installation's
+     * push_type and the configured providers.
      */
     public function supports(): string;
 }
