@@ -3,21 +3,22 @@
 namespace App\Listeners;
 
 use App\Events\MoziaEvent;
-use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Modules\Analytics\app\Services\AnalyticsService;
 use Throwable;
 
-class TrackEventAnalytics implements ShouldQueue
+/**
+ * Records a `platform.*` analytics event for each write.
+ *
+ * It runs synchronously (not queued): a queued listener serialises the event and restores its
+ * model when the job runs, which fails for a delete event whose model is already gone
+ * (ModelNotFoundException) and, on the sync queue, surfaced out of the write that dispatched it.
+ * Running inline uses the in-memory model, so deletes record correctly, and the handler below
+ * isolates every analytics failure from the write and its transaction.
+ */
+class TrackEventAnalytics
 {
-    /**
-     * A delete event carries a model that is already gone by the time this queued listener
-     * restores it. Skip the job instead of failing (which, on the sync queue, would otherwise
-     * surface as a ModelNotFoundException out of the write that dispatched the event).
-     */
-    public bool $deleteWhenMissingModels = true;
-
     public function __construct(
         protected AnalyticsService $analyticsService,
     ) {}

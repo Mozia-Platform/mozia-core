@@ -7,6 +7,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Modules\Analytics\app\Models\Analytic;
+use Modules\Analytics\app\Services\AnalyticsService;
 use Modules\Apps\app\Models\App;
 
 uses(RefreshDatabase::class);
