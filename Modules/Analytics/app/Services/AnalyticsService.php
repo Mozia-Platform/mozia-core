@@ -58,6 +58,26 @@ class AnalyticsService
     }
 
     /**
+     * Whether analytics can be recorded: the Analytics module is installed and enabled.
+     *
+     * This reads the in-memory module registry (modules_statuses.json), never the database,
+     * so it adds no query to the write path. It intentionally does not probe for the table:
+     * a present-but-unmigrated table is handled by the caller isolating the failure, so a
+     * misconfiguration is logged rather than silently masked on every write.
+     */
+    public function isAvailable(): bool
+    {
+        try {
+            $module = app('modules')->find('Analytics');
+
+            return $module !== null && $module->isEnabled();
+        } catch (\Throwable) {
+            // No module registry available (e.g. a minimal context): treat as unavailable.
+            return false;
+        }
+    }
+
+    /**
      * Track an analytics event for an app.
      *
      * @param  array{event: string, payload?: array<string, mixed>}  $data

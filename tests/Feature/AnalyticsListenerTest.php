@@ -2,8 +2,10 @@
 
 use App\Events\AppCreated;
 use App\Events\MoziaEvent;
+use App\Listeners\TrackEventAnalytics;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Log;
 use Modules\Analytics\app\Models\Analytic;
 use Modules\Apps\app\Models\App;
 
@@ -50,3 +52,68 @@ test('dispatching a concrete MoziaEvent records a platform.* analytics event', f
     expect($analytic)->not->toBeNull()
         ->and($analytic->payload['event_class'])->toBe(AppCreated::class);
 });
+
+/*
+ * PL-F2-1 follow-up: the listener now fires on every write, so it must respect the module
+ * lifecycle and never let an analytics failure break the operation that dispatched it.
+ * Coverage: installed+enabled, disabled, not installed, and a failing analytics backend.
+ */
+
+test('analytics is available when the module is installed and enabled', function () {
+    // The default test environment has Analytics enabled; the happy-path record above proves
+    // tracking then works end to end.
+    expect(app(AnalyticsService::class)->isAvailable())->toBeTrue();
+});
+
+test('analytics is unavailable and tracking is skipped when the module is disabled', function () {
+    $app = App::factory()->create();
+
+    // A module registry reporting Analytics present but disabled, without mutating the shared
+    // module status on disk (which would risk leaking into other tests).
+    $module = Mockery::mock();
+    $module->shouldReceive('isEnabled')->andReturnFalse();
+    $registry = Mockery::mock();
+    $registry->shouldReceive('find')->with('Analytics')->andReturn($module);
+    app()->instance('modules', $registry);
+
+    expect(app(AnalyticsService::class)->isAvailable())->toBeFalse();
+    AppCreated::dispatch($app);
+    expect(Analytic::query()->where('app_id', $app->id)->exists())->toBeFalse();
+});
+
+test('analytics is unavailable when the module is not installed', function () {
+    // A registry that does not know Analytics stands in for an install without the module.
+    $registry = Mockery::mock();
+    $registry->shouldReceive('find')->with('Analytics')->andReturnNull();
+    app()->instance('modules', $registry);
+
+    expect(app(AnalyticsService::class)->isAvailable())->toBeFalse();
+});
+
+test('the listener records nothing when analytics is unavailable (disabled or not installed)', function () {
+    $app = App::factory()->create();
+    // isAvailable() is false for both a disabled module and one that is not installed.
+    $service = Mockery::mock(AnalyticsService::class);
+    $service->shouldReceive('isAvailable')->once()->andReturnFalse();
+    $service->shouldReceive('track')->never();
+
+    (new TrackEventAnalytics($service))->handle(new AppCreated($app));
+})->throwsNoExceptions();
+
+test('an analytics failure is isolated from the write and logged without record data', function () {
+    $app = App::factory()->create();
+    $service = Mockery::mock(AnalyticsService::class);
+    $service->shouldReceive('isAvailable')->once()->andReturnTrue();
+    $service->shouldReceive('track')->once()->andThrow(
+        new RuntimeException('SQLSTATE[HY000]: no such table: analytics'),
+    );
+    Log::shouldReceive('warning')->once()->withArgs(function (string $message, array $context): bool {
+        // Identifiers and codes only — never a message/query that could carry record data.
+        return ! array_key_exists('payload', $context)
+            && ($context['event'] ?? null) === 'platform.AppCreated'
+            && ! str_contains(json_encode($context), 'no such table');
+    });
+
+    // The failure is swallowed: the dispatch does not throw, so the triggering write is safe.
+    (new TrackEventAnalytics($service))->handle(new AppCreated($app));
+})->throwsNoExceptions();

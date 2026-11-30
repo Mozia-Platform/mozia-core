@@ -1,7 +1,6 @@
 <?php
 
 use App\Events\CollectionCreated;
-use App\Events\MoziaEvent;
 use App\Events\RecordCreated;
 use App\Events\RecordDeleted;
 use App\Events\RecordUpdated;
@@ -43,7 +42,9 @@ it('registers each app listener exactly once for its event', function (string $e
     'version history on update' => [RecordUpdated::class, RecordVersionHistory::class],
     'version history on delete' => [RecordDeleted::class, RecordVersionHistory::class],
     'cache invalidation on create' => [RecordCreated::class, InvalidateRecordCache::class],
-    'analytics' => [MoziaEvent::class, TrackEventAnalytics::class],
+    // Analytics binds each concrete MoziaEvent since PL-F2-1 (never the abstract parent,
+    // which Laravel does not dispatch); assert it is registered exactly once on a concrete one.
+    'analytics on create' => [RecordCreated::class, TrackEventAnalytics::class],
     'collection partition' => [CollectionCreated::class, CreateCollectionPartition::class],
 ]);
 
