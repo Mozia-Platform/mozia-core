@@ -19,7 +19,10 @@ class InstallationResource extends JsonResource
         return [
             'id' => $this->id,
             'app_id' => $this->app_id,
-            'device_token' => $this->device_token,
+            // Push-03: the raw device token is a sensitive, send-capable identifier and is never
+            // returned through a listing. Only a short, non-reversible suffix is shown, enough to
+            // recognise a device in the Dashboard without exposing the token.
+            'device_token_suffix' => $this->device_token ? mb_substr((string) $this->device_token, -6) : null,
             'device_type' => $this->device_type,
             'app_user_id' => $this->app_user_id,
             'app_user' => $this->whenLoaded('appUser', function () use ($request): array {

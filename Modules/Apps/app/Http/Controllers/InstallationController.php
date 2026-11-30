@@ -53,7 +53,20 @@ class InstallationController extends Controller
     {
         $this->authorize('view', $app);
 
-        $installation = $this->installationService->upsert($app, $request->validated());
+        $context = \App\Support\AppContext::fromRequest($request);
+        $data = $request->validated();
+
+        // Push-03: the owner is the AUTHENTICATED principal, never a request-supplied app_user_id.
+        // An app-user session registers its OWN device; a trusted server/dashboard principal may
+        // register on behalf of a validated app user (or an anonymous device = null).
+        if ($context !== null && $context->isAppUser()) {
+            $ownerAppUserId = $context->appUserId();
+        } else {
+            $ownerAppUserId = isset($data['app_user_id']) ? (int) $data['app_user_id'] : null;
+        }
+        unset($data['app_user_id']);
+
+        $installation = $this->installationService->register($app, $data, $ownerAppUserId);
 
         return $this->createdResponse(new InstallationResource($installation->load('appUser')));
     }
@@ -65,10 +78,23 @@ class InstallationController extends Controller
      */
     public function destroy(App $app, Installation $installation): JsonResponse
     {
-        $this->authorize('manageInstallations', $app);
-
-        if ($installation->app_id !== $app->id) {
+        // Cross-app isolation first: an installation id from another app is simply not found.
+        if ((int) $installation->app_id !== (int) $app->id) {
             return $this->notFoundResponse('Installation not found for this app.');
+        }
+
+        $context = \App\Support\AppContext::fromRequest(request());
+
+        // Push-03: an app user may remove ONLY their own installation (ownership, not just id). A
+        // mismatched id is reported as not found, never 403, so IDs cannot be probed. Trusted
+        // server/dashboard principals need the manageInstallations authority to remove any device.
+        if ($context !== null && $context->isAppUser()) {
+            $appUserId = $context->appUserId();
+            if ($appUserId === null || ! $this->installationService->isOwnedByAppUser($installation, $appUserId)) {
+                return $this->notFoundResponse('Installation not found for this app.');
+            }
+        } else {
+            $this->authorize('manageInstallations', $app);
         }
 
         $this->installationService->delete($installation);

@@ -30,11 +30,19 @@ class InstallationService
     }
 
     /**
-     * Register or update an installation.
+     * Register or update an installation, binding it to a caller-proven owner (Push-03).
      *
-     * @param  array{device_token: string, device_type: string, app_user_id?: int, app_version?: string, locale?: string, push_type?: string}  $data
+     * The owner (`$ownerAppUserId`) is supplied by the controller from the AUTHENTICATED principal
+     * — never from request input — so a caller cannot bind a device to an arbitrary app user.
+     * Keyed on (app_id, device_token): presenting the device token proves possession of that
+     * device, so re-registering the same token under a new session legitimately reassigns the
+     * device (the logout→login case). This is possession-based reassignment, not the silent,
+     * id-based ownership transfer the previous `updateOrCreate` allowed. Device tokens are unique
+     * per app, so this never reaches across apps.
+     *
+     * @param  array{device_token: string, device_type: string, app_version?: string, locale?: string, push_type?: string}  $data
      */
-    public function upsert(App $app, array $data): Installation
+    public function register(App $app, array $data, ?int $ownerAppUserId): Installation
     {
         return Installation::query()->updateOrCreate(
             [
@@ -43,12 +51,33 @@ class InstallationService
             ],
             [
                 'device_type' => $data['device_type'],
-                'app_user_id' => $data['app_user_id'] ?? null,
+                'app_user_id' => $ownerAppUserId, // from the authenticated principal, not the body
                 'app_version' => $data['app_version'] ?? null,
                 'locale' => $data['locale'] ?? null,
                 'push_type' => $data['push_type'] ?? null,
             ],
         );
+    }
+
+    /**
+     * Whether the given app user owns this installation.
+     */
+    public function isOwnedByAppUser(Installation $installation, int $appUserId): bool
+    {
+        return (int) $installation->app_user_id === $appUserId;
+    }
+
+    /**
+     * Detach every installation of an app user (logout / session revocation): the device rows
+     * remain, but stop being associated with the user, so the user no longer receives their
+     * notifications on that device. Returns the number detached.
+     */
+    public function detachAppUserDevices(App $app, int $appUserId): int
+    {
+        return Installation::query()
+            ->where('app_id', $app->id)
+            ->where('app_user_id', $appUserId)
+            ->update(['app_user_id' => null]);
     }
 
     /**
