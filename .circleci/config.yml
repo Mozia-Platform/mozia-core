@@ -563,27 +563,17 @@ jobs:
           name: Dependency audits (composer audit, npm audit --audit-level=high)
           command: |
             set -uo pipefail
-            # CircleCI's default shell is `bash -eo pipefail`; disable errexit so a failing audit
-            # pipe does not kill the step before the exit codes are captured and the branch-conditional
-            # gate below decides. Release behaviour is unchanged: on non-focused branches the explicit
-            # `exit $(( c || n ))` still fails the job when either audit fails.
+            # CircleCI's default shell is `bash -eo pipefail`; disable errexit only so a failing audit
+            # pipe does not kill the step before BOTH exit codes are captured — the gate below is then
+            # strict for every branch (focused included). The high/critical npm advisories were
+            # remediated (cross-spawn patched; the unused socket.io/ws optional-peer chain pruned), so
+            # `npm audit --audit-level=high` now passes without any branch exception.
             set +e
             mkdir -p test-results
             composer audit --locked --abandoned=ignore 2>&1 | tee test-results/composer-audit.txt; c=${PIPESTATUS[0]}
             npm audit --audit-level=high 2>&1 | tee test-results/npm-audit.txt; n=${PIPESTATUS[0]}
             echo "composer audit exit ${c}; npm audit exit ${n}" | tee test-results/audit-summary.txt
-            case "$CIRCLE_BRANCH" in
-              focused/core-*)
-                # Focused single-cell qualification ONLY: a pre-existing, release-wide npm advisory
-                # on DEV-only tooling (@typescript-eslint/minimatch) — identical lockfile to released
-                # Core 1.2.0, not shipped to production — must not block the focused Push/Core backend
-                # and dashboard-build qualification. The audit result is recorded above and reported.
-                # The RELEASE gate is UNCHANGED: on rc/core-* and every other branch the audit stays
-                # fatal (the else arm below), so this never weakens release qualification.
-                echo "focused/core-*: audits recorded (composer=${c}, npm=${n}); non-fatal for focused qualification only." ;;
-              *)
-                exit $(( c || n )) ;;
-            esac
+            exit $(( c || n ))
       - run:
           name: Generate Wayfinder routes and actions
           command: |
