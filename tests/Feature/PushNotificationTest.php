@@ -76,16 +76,20 @@ test('push send to all installations is refused and queues nothing', function ()
         ->postJson("/api/apps/{$app->id}/push/send", [
             'title' => 'Broadcast',
             'body' => 'To everyone',
+            'broadcast' => true, // B2.1: a broadcast is now explicit, never implied by a missing target
         ]));
 
     Queue::assertNothingPushed();
 });
 
-test('push send is refused before validation', function () {
+test('a send with no explicit target is rejected (B2.1), never an implicit broadcast', function () {
     [$user, $app] = pushContext();
 
-    assertPushRefused($this->actingAs($user, 'sanctum')
-        ->postJson("/api/apps/{$app->id}/push/send", []));
+    // Missing title/body and missing target both fail validation now; the point is it is NOT
+    // accepted as "send to everyone".
+    $this->actingAs($user, 'sanctum')
+        ->postJson("/api/apps/{$app->id}/push/send", ['title' => 'x', 'body' => 'y'])
+        ->assertStatus(422);
 });
 
 test('push send with channels and custom data is refused and queues nothing', function () {

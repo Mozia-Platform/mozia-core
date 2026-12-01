@@ -96,6 +96,49 @@ class InstallationService
     }
 
     /**
+     * The installation a given session currently owns ("this device"). Self-management operations
+     * resolve the caller's own installation this way — bound to the authenticated session, never by
+     * a client-supplied id or by a bare device token — so a caller can only act on its own device.
+     */
+    public function currentForSession(App $app, int $appSessionId): ?Installation
+    {
+        return Installation::query()
+            ->where('app_id', $app->id)
+            ->where('app_session_id', $appSessionId)
+            ->first();
+    }
+
+    /**
+     * Rotate the device token of the caller's own installation, in place. The token is NOT upserted
+     * by value (that would let a known token be stolen): the row is the caller's session-bound
+     * installation, and only its token changes. A collision with another device's token in the same
+     * app surfaces as a conflict rather than reassigning that other device.
+     *
+     * @throws \Illuminate\Database\QueryException on a (app_id, device_token) unique collision
+     */
+    public function rotateToken(Installation $installation, string $newDeviceToken): Installation
+    {
+        $installation->update(['device_token' => $newDeviceToken]);
+
+        return $installation;
+    }
+
+    /**
+     * Update the permitted, non-identifying metadata of the caller's own installation. Ownership,
+     * the session link and the device token are never changed here.
+     *
+     * @param  array{device_type?: string, app_version?: string|null, locale?: string|null, push_type?: string|null}  $data
+     */
+    public function updateMetadata(Installation $installation, array $data): Installation
+    {
+        $installation->fill(array_intersect_key($data, array_flip([
+            'device_type', 'app_version', 'locale', 'push_type',
+        ])))->save();
+
+        return $installation;
+    }
+
+    /**
      * Remove an installation.
      */
     public function delete(Installation $installation): bool

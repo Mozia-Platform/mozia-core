@@ -36,11 +36,14 @@ export type PushPayload = {
     title: string;
     body: string;
     data?: Record<string, unknown>;
-    // Targeting: choose exactly one. `user_ids` is the legacy alias for `app_user_ids`.
+    // Targeting is explicit: choose exactly one of these, or set `broadcast`. `user_ids` is the
+    // legacy alias for `app_user_ids`.
     installation_ids?: number[];
     app_user_ids?: number[];
     user_ids?: number[];
     channels?: string[];
+    /** Send to every device in the app. Required for a broadcast; cannot be combined with a target. */
+    broadcast?: boolean;
     // Scheduling + duplicate-submit protection.
     scheduled_at?: string | null;
     idempotency_key?: string;

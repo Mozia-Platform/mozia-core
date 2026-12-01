@@ -86,7 +86,7 @@ test('push send answers 501 PUSH_UNAVAILABLE and queues no delivery job', functi
     ]);
 
     $response = $this->actingAs($owner, 'sanctum')
-        ->postJson("/api/apps/{$app->id}/push/send", ['title' => 'Sale', 'body' => 'Now on']);
+        ->postJson("/api/apps/{$app->id}/push/send", ['title' => 'Sale', 'body' => 'Now on', 'broadcast' => true]);
 
     $response->assertStatus(501)
         ->assertJsonPath('code', 'PUSH_UNAVAILABLE')
@@ -101,7 +101,7 @@ test('push refusal is JSON even for a client that did not ask for JSON', functio
     [$owner, $app] = ufs();
 
     $this->actingAs($owner, 'sanctum')
-        ->post("/api/apps/{$app->id}/push/send", ['title' => 'Sale', 'body' => 'Now on'])
+        ->post("/api/apps/{$app->id}/push/send", ['title' => 'Sale', 'body' => 'Now on', 'broadcast' => true])
         ->assertStatus(501)
         ->assertJsonPath('code', 'PUSH_UNAVAILABLE');
     Queue::assertNothingPushed();

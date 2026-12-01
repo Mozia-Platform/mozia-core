@@ -100,6 +100,9 @@ export function ComposeTab({ appId, onSent }: Props) {
             if (channels.length === 0)
                 errs.push('Enter at least one channel.');
             payload.channels = channels;
+        } else if (mode === 'all') {
+            // Explicit broadcast (B2.1): the server no longer treats missing targeting as "everyone".
+            payload.broadcast = true;
         }
 
         if (scheduleEnabled) {

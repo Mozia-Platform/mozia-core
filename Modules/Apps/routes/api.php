@@ -122,4 +122,12 @@ Route::middleware(['mozia.api-key', 'mozia.scope'])->prefix('apps')->group(funct
 */
 Route::middleware(['mozia.throttle-unauthenticated', 'mozia.app-auth', 'mozia.scope', 'mozia.limit-size', 'mozia.throttle-sdk'])->prefix('apps/{app}')->group(function (): void {
     // SDK endpoints for collections, records, files, etc. will go here.
+
+    // B2.1: self-service device installation for the authenticated app user (session-bound). No
+    // server key, and no broad installations.* capability — the controller requires an app-user
+    // session and scopes every action to it. The server/dashboard installation routes (under
+    // mozia.api-key) are unchanged.
+    Route::post('/me/installation', [\Modules\Apps\app\Http\Controllers\SelfInstallationController::class, 'store'])->name('api.me.installation.store');
+    Route::patch('/me/installation', [\Modules\Apps\app\Http\Controllers\SelfInstallationController::class, 'update'])->name('api.me.installation.update');
+    Route::delete('/me/installation', [\Modules\Apps\app\Http\Controllers\SelfInstallationController::class, 'destroy'])->name('api.me.installation.destroy');
 });

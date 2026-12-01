@@ -241,14 +241,16 @@ class AppAuthService
 
         $installation = null;
         if ($deviceInfo) {
-            $installation = $this->installationService->upsert($app, [
+            // Push-03 `register` (not the removed `upsert`): the owner is the AUTHENTICATED app user,
+            // passed explicitly, never read from the body — and the installation is linked to THIS
+            // session so a per-device logout and the app-user self-management routes can find it.
+            $installation = $this->installationService->register($app, [
                 'device_token' => $deviceInfo['device_name'] ?? ('appuser:'.$appUser->id.':'.Str::random(16)),
                 'device_type' => $this->detectDeviceType($deviceInfo),
-                'app_user_id' => $appUser->id,
                 'app_version' => $deviceInfo['app_version'] ?? null,
                 'locale' => $deviceInfo['locale'] ?? null,
                 'push_type' => $deviceInfo['push_type'] ?? null,
-            ]);
+            ], $appUser->id, $session->id);
         }
 
         return [

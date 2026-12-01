@@ -126,7 +126,7 @@ it('returns 501 when the targeted app has no enabled provider', function () {
     ]);
 
     $this->actingAs($owner, 'sanctum')
-        ->postJson("/api/apps/{$app->id}/push/send", ['title' => 'Hi', 'body' => 'There'])
+        ->postJson("/api/apps/{$app->id}/push/send", ['title' => 'Hi', 'body' => 'There', 'broadcast' => true])
         ->assertStatus(501)
         ->assertJsonPath('code', 'PUSH_UNAVAILABLE');
 });

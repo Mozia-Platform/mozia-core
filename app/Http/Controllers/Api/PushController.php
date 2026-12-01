@@ -46,14 +46,17 @@ class PushController extends Controller
             'title' => 'required|string|max:255',
             'body' => 'required|string|max:4096',
             'data' => 'nullable|array',
-            // Targeting (choose one). Legacy `user_ids` is still accepted as app_user targeting.
-            'installation_ids' => 'nullable|array',
+            // Targeting is EXPLICIT (B2.1). Choose exactly one of installation_ids / app_user_ids /
+            // channels, or set broadcast=true. An empty array is rejected (min:1) rather than
+            // silently meaning "everyone". Legacy `user_ids` is still accepted as app_user targeting.
+            'broadcast' => 'nullable|boolean',
+            'installation_ids' => 'nullable|array|min:1',
             'installation_ids.*' => 'integer',
-            'app_user_ids' => 'nullable|array',
+            'app_user_ids' => 'nullable|array|min:1',
             'app_user_ids.*' => 'integer',
-            'user_ids' => 'nullable|array',
+            'user_ids' => 'nullable|array|min:1',
             'user_ids.*' => 'integer',
-            'channels' => 'nullable|array',
+            'channels' => 'nullable|array|min:1',
             'channels.*' => 'string',
             'scheduled_at' => 'nullable|date',
             'idempotency_key' => 'nullable|string|max:255',
@@ -89,22 +92,50 @@ class PushController extends Controller
     }
 
     /**
+     * Resolve EXACTLY ONE explicit target, or an explicitly-requested broadcast. There is no
+     * implicit "send to everyone": a request with no target and no broadcast is rejected, as is a
+     * broadcast combined with any other mode, or more than one targeting mode at once (B2.1). The
+     * empty-array case was already rejected by validation (min:1).
+     *
      * @param  array<string, mixed>  $validated
      * @return array{mode: string, installation_ids?: array<int>, app_user_ids?: array<int>, channels?: array<string>}
      */
     private function resolveTarget(array $validated): array
     {
+        $broadcast = (bool) ($validated['broadcast'] ?? false);
+        $appUserIds = $validated['app_user_ids'] ?? $validated['user_ids'] ?? [];
+
+        $modes = [];
+        if (! empty($validated['installation_ids'])) {
+            $modes[] = 'installation';
+        }
+        if (! empty($appUserIds)) {
+            $modes[] = 'app_user';
+        }
+        if (! empty($validated['channels'])) {
+            $modes[] = 'channel';
+        }
+
+        if ($broadcast && $modes !== []) {
+            abort(422, 'broadcast cannot be combined with installation, app-user or channel targeting.');
+        }
+        if (! $broadcast && $modes === []) {
+            abort(422, 'A target is required: set installation_ids, app_user_ids, channels, or broadcast=true.');
+        }
+        if (count($modes) > 1) {
+            abort(422, 'Choose exactly one targeting mode (installation_ids, app_user_ids or channels).');
+        }
+
+        if ($broadcast) {
+            return ['mode' => 'all'];
+        }
         if (! empty($validated['installation_ids'])) {
             return ['mode' => 'installation', 'installation_ids' => $validated['installation_ids']];
         }
-        $appUserIds = $validated['app_user_ids'] ?? $validated['user_ids'] ?? [];
         if (! empty($appUserIds)) {
             return ['mode' => 'app_user', 'app_user_ids' => $appUserIds];
         }
-        if (! empty($validated['channels'])) {
-            return ['mode' => 'channel', 'channels' => $validated['channels']];
-        }
 
-        return ['mode' => 'all'];
+        return ['mode' => 'channel', 'channels' => $validated['channels']];
     }
 }
