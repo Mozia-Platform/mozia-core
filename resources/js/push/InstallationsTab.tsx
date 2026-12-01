@@ -97,9 +97,7 @@ export function InstallationsTab({ appId, installations, canManage }: Props) {
                                 )}
                             </td>
                             <td className="px-4 py-3 text-xs text-muted-foreground">
-                                {new Date(
-                                    inst.created_at,
-                                ).toLocaleDateString()}
+                                {new Date(inst.created_at).toLocaleDateString()}
                             </td>
                             {canManage && (
                                 <td className="px-4 py-3 text-right">

@@ -95,8 +95,14 @@ function ConfiguredList({
     async function toggle(config: PushProviderConfig) {
         setBusyId(config.id);
         try {
-            await pushProvidersApi.setEnabled(appId, config.id, !config.enabled);
-            toast.success(config.enabled ? 'Provider disabled' : 'Provider enabled');
+            await pushProvidersApi.setEnabled(
+                appId,
+                config.id,
+                !config.enabled,
+            );
+            toast.success(
+                config.enabled ? 'Provider disabled' : 'Provider enabled',
+            );
             refresh();
         } catch (err) {
             toast.error(errorList(err)[0]);
@@ -112,7 +118,9 @@ function ConfiguredList({
             if (res.data.validated) {
                 toast.success('Credentials look valid.');
             } else {
-                toast.error('Validation failed — check the stored credentials.');
+                toast.error(
+                    'Validation failed — check the stored credentials.',
+                );
             }
             refresh();
         } catch (err) {
@@ -265,7 +273,9 @@ function FcmForm({ appId }: { appId: number }) {
     return (
         <Card>
             <CardHeader>
-                <CardTitle className="text-base">Firebase (FCM HTTP v1)</CardTitle>
+                <CardTitle className="text-base">
+                    Firebase (FCM HTTP v1)
+                </CardTitle>
                 <CardDescription>
                     Paste the service-account fields from your Firebase project.
                 </CardDescription>
@@ -406,7 +416,9 @@ function ApnsForm({ appId }: { appId: number }) {
                         </div>
                     </div>
                     <div className="space-y-2">
-                        <Label htmlFor="apns-bundle">Application topic (bundle ID)</Label>
+                        <Label htmlFor="apns-bundle">
+                            Application topic (bundle ID)
+                        </Label>
                         <Input
                             id="apns-bundle"
                             value={bundleId}

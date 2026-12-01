@@ -97,8 +97,7 @@ export function ComposeTab({ appId, onSent }: Props) {
                 .split(',')
                 .map((s) => s.trim())
                 .filter(Boolean);
-            if (channels.length === 0)
-                errs.push('Enter at least one channel.');
+            if (channels.length === 0) errs.push('Enter at least one channel.');
             payload.channels = channels;
         } else if (mode === 'all') {
             // Explicit broadcast (B2.1): the server no longer treats missing targeting as "everyone".
@@ -201,7 +200,9 @@ export function ComposeTab({ appId, onSent }: Props) {
     return (
         <Card>
             <CardHeader>
-                <CardTitle className="text-base">Compose a notification</CardTitle>
+                <CardTitle className="text-base">
+                    Compose a notification
+                </CardTitle>
                 <CardDescription>
                     Provider acceptance is not device delivery. A send is queued
                     and delivered by your worker; status appears in History.

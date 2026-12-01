@@ -8,7 +8,11 @@ import {
     CardHeader,
     CardTitle,
 } from '@/ui/card';
-import { DELIVERY_STATUS_ORDER, statusLabel, statusVariant } from './pushStatus';
+import {
+    DELIVERY_STATUS_ORDER,
+    statusLabel,
+    statusVariant,
+} from './pushStatus';
 
 type Props = {
     stats: PushStats;
@@ -24,7 +28,9 @@ function Stat({ label, value }: { label: string; value: string | number }) {
             <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
                 {label}
             </p>
-            <p className="mt-1 text-2xl font-bold tracking-[-0.02em]">{value}</p>
+            <p className="mt-1 text-2xl font-bold tracking-[-0.02em]">
+                {value}
+            </p>
         </div>
     );
 }
@@ -87,10 +93,7 @@ export function OverviewTab({
             )}
 
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                <Stat
-                    label="Installations"
-                    value={stats.installations_total}
-                />
+                <Stat label="Installations" value={stats.installations_total} />
                 <Stat
                     label="iOS / APNs"
                     value={stats.installations_by_push_type.apns ?? 0}
@@ -201,8 +204,7 @@ export function OverviewTab({
                                                 key={s}
                                                 variant={statusVariant(s)}
                                             >
-                                                {statusLabel(s)}:{' '}
-                                                {counts[s]}
+                                                {statusLabel(s)}: {counts[s]}
                                             </Badge>
                                         ))}
                                     </div>
