@@ -563,6 +563,11 @@ jobs:
           name: Dependency audits (composer audit, npm audit --audit-level=high)
           command: |
             set -uo pipefail
+            # CircleCI's default shell is `bash -eo pipefail`; disable errexit so a failing audit
+            # pipe does not kill the step before the exit codes are captured and the branch-conditional
+            # gate below decides. Release behaviour is unchanged: on non-focused branches the explicit
+            # `exit $(( c || n ))` still fails the job when either audit fails.
+            set +e
             mkdir -p test-results
             composer audit --locked --abandoned=ignore 2>&1 | tee test-results/composer-audit.txt; c=${PIPESTATUS[0]}
             npm audit --audit-level=high 2>&1 | tee test-results/npm-audit.txt; n=${PIPESTATUS[0]}
