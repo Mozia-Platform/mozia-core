@@ -5,7 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Traits\ApiResponse;
 use App\Services\Push\NotificationService;
 use App\Services\Push\PushPayload;
-use App\Support\AppContext;
+use App\Support\PrincipalDTO;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -37,8 +37,13 @@ class PushController extends Controller
         // push.send capability in AuthenticateWithMoziaKey (capability registry) before reaching
         // this method. Without this check a bare app member could send from the Dashboard session
         // even with no push permission (the key path already enforced it, the session path did not).
-        $context = AppContext::fromRequest($request);
-        if ($context?->isDashboardUser()) {
+        //
+        // The principal is read from the request attribute AuthenticateWithMoziaKey sets; these
+        // routes do not run ResolveAppContext, so AppContext::fromRequest() would be null here and
+        // the dashboard gate would silently never fire.
+        $principal = $request->attributes->get('principal');
+        $principal = $principal instanceof PrincipalDTO ? $principal : null;
+        if ($principal?->isDashboardUser()) {
             $this->authorize('sendPush', $app);
         }
 
@@ -79,8 +84,8 @@ class PushController extends Controller
             target: $target,
             idempotencyKey: $idempotencyKey ?: null,
             scheduledAt: $scheduledAt,
-            createdByType: $context?->isKey() ? 'key' : ($context?->isDashboardUser() ? 'dashboard' : null),
-            createdById: ((string) ($context?->appKey?->id ?? '')) ?: null,
+            createdByType: $principal?->isKey() ? 'key' : ($principal?->isDashboardUser() ? 'dashboard' : null),
+            createdById: ((string) ($principal?->appKey?->id ?? '')) ?: null,
         );
 
         return $this->successResponse([

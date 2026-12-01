@@ -9,6 +9,7 @@
  */
 
 use App\Enums\Permission;
+use App\Models\Notification;
 use App\Models\PushProviderConfig;
 use App\Models\User;
 use App\Services\Push\PushProviderConfigService;
@@ -80,6 +81,26 @@ it('forbids a dashboard member without push.read from viewing history', function
         ->assertForbidden();
 });
 
+it('forbids a dashboard member without push.read from viewing one notification', function () {
+    [, $app] = ownedApp();
+    $member = pushMember($app, [Permission::PushSend]); // can send, not read
+    $n = Notification::query()->create(['app_id' => $app->id, 'title' => 'T', 'body' => 'B', 'target' => ['mode' => 'all'], 'status' => 'queued']);
+
+    $this->actingAs($member, 'sanctum')
+        ->getJson("/api/apps/{$app->id}/push/notifications/{$n->id}")
+        ->assertForbidden();
+});
+
+it('forbids a dashboard member without push.send from cancelling a notification', function () {
+    [, $app] = ownedApp();
+    $member = pushMember($app, [Permission::PushRead]); // can read history, not mutate
+    $n = Notification::query()->create(['app_id' => $app->id, 'title' => 'T', 'body' => 'B', 'target' => ['mode' => 'all'], 'status' => 'queued']);
+
+    $this->actingAs($member, 'sanctum')
+        ->deleteJson("/api/apps/{$app->id}/push/notifications/{$n->id}")
+        ->assertForbidden();
+});
+
 it('forbids a dashboard member without app.update from managing providers', function () {
     [, $app] = ownedApp();
     $member = pushMember($app, [Permission::PushSend, Permission::PushRead]);
@@ -99,11 +120,14 @@ it('never returns provider credentials, only presence + metadata', function () {
 
     expect(str_contains($res->getContent(), 'SECRETP8'))->toBeFalse()
         ->and(str_contains($res->getContent(), 'p8_key'))->toBeFalse();
-    $res->assertJson(fn (AssertableJson $json) => $json->has('data.0', fn (AssertableJson $row) => $row
-        ->where('provider', 'apns')
-        ->where('configured', true)
-        ->hasAll(['enabled', 'metadata', 'environment', 'version', 'validated_at', 'id'])
-        ->etc()));
+    $res->assertJson(fn (AssertableJson $json) => $json
+        ->where('success', true)
+        ->has('data.0', fn (AssertableJson $row) => $row
+            ->where('provider', 'apns')
+            ->where('configured', true)
+            ->hasAll(['enabled', 'metadata', 'environment', 'version', 'validated_at', 'id'])
+            ->etc())
+        ->etc());
 });
 
 it('treats another app\'s provider config id as not found (cross-app isolation)', function () {

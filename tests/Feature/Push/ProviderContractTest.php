@@ -14,6 +14,7 @@ use App\Services\Push\PushPayload;
 use App\Services\Push\PushProviderCredentials;
 use App\Services\Push\PushProviderOutcome;
 use App\Services\Push\Support\Jwt;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Modules\Apps\app\Models\Installation;
@@ -71,38 +72,48 @@ it('FCM: a 200 is Accepted and carries the provider message name', function () {
 
 it('FCM: UNREGISTERED is InvalidToken; 503 is Retryable; 401 is PermanentFailure', function () {
     Cache::flush();
-    Http::fake(['*oauth2*' => Http::response(['access_token' => 'tok', 'expires_in' => 3600])]);
+    // Repeated Http::fake() calls with the same URL pattern APPEND stubs and the FIRST match wins,
+    // so a single sequence (one response per request, in order) is the correct way to vary the
+    // messages:send reply across three sends.
+    Http::fake([
+        '*oauth2*' => Http::response(['access_token' => 'tok', 'expires_in' => 3600]),
+        '*messages:send' => Http::sequence()
+            ->push(['error' => ['status' => 'NOT_FOUND', 'details' => [['errorCode' => 'UNREGISTERED']]]], 404)
+            ->push(['error' => ['status' => 'UNAVAILABLE']], 503)
+            ->push(['error' => ['status' => 'UNAUTHENTICATED']], 401),
+    ]);
 
-    Http::fake(['*messages:send' => Http::response(['error' => ['status' => 'NOT_FOUND', 'details' => [['errorCode' => 'UNREGISTERED']]]], 404)]);
     expect((new FcmProvider)->send(fakeInstallation('d', 'fcm'), new PushPayload('t', 'b'), fcmCreds())->outcome)->toBe(PushProviderOutcome::InvalidToken);
-
-    Http::fake(['*messages:send' => Http::response(['error' => ['status' => 'UNAVAILABLE']], 503)]);
     expect((new FcmProvider)->send(fakeInstallation('d', 'fcm'), new PushPayload('t', 'b'), fcmCreds())->outcome)->toBe(PushProviderOutcome::Retryable);
-
-    Http::fake(['*messages:send' => Http::response(['error' => ['status' => 'UNAUTHENTICATED']], 401)]);
     expect((new FcmProvider)->send(fakeInstallation('d', 'fcm'), new PushPayload('t', 'b'), fcmCreds())->outcome)->toBe(PushProviderOutcome::PermanentFailure);
 })->with([1]);
 
 it('APNs: 200 Accepted; 410 InvalidToken; 429 Retryable; 403 PermanentFailure; 413 PermanentFailure', function () {
     Cache::flush();
-    Http::fake(['*push.apple.com*' => Http::response('', 200, ['apns-id' => 'xyz'])]);
+    // One response per request, in order (see the FCM note: repeated same-pattern fakes do not vary).
+    Http::fake([
+        '*push.apple.com*' => Http::sequence()
+            ->push('', 200, ['apns-id' => 'xyz'])
+            ->push(['reason' => 'Unregistered'], 410)
+            ->push(['reason' => 'TooManyRequests'], 429)
+            ->push(['reason' => 'ExpiredProviderToken'], 403)
+            ->push(['reason' => 'PayloadTooLarge'], 413),
+    ]);
+
     expect((new ApnsProvider)->send(fakeInstallation('d', 'apns'), new PushPayload('t', 'b'), apnsCreds())->outcome)->toBe(PushProviderOutcome::Accepted);
-
-    Http::fake(['*push.apple.com*' => Http::response(['reason' => 'Unregistered'], 410)]);
     expect((new ApnsProvider)->send(fakeInstallation('d', 'apns'), new PushPayload('t', 'b'), apnsCreds())->outcome)->toBe(PushProviderOutcome::InvalidToken);
-
-    Http::fake(['*push.apple.com*' => Http::response(['reason' => 'TooManyRequests'], 429)]);
     expect((new ApnsProvider)->send(fakeInstallation('d', 'apns'), new PushPayload('t', 'b'), apnsCreds())->outcome)->toBe(PushProviderOutcome::Retryable);
-
-    Http::fake(['*push.apple.com*' => Http::response(['reason' => 'ExpiredProviderToken'], 403)]);
     expect((new ApnsProvider)->send(fakeInstallation('d', 'apns'), new PushPayload('t', 'b'), apnsCreds())->outcome)->toBe(PushProviderOutcome::PermanentFailure);
-
-    Http::fake(['*push.apple.com*' => Http::response(['reason' => 'PayloadTooLarge'], 413)]);
     expect((new ApnsProvider)->send(fakeInstallation('d', 'apns'), new PushPayload('t', 'b'), apnsCreds())->outcome)->toBe(PushProviderOutcome::PermanentFailure);
 })->with([1]);
 
 it('a transport exception is Unknown, never a confirmed failure', function () {
     Cache::flush();
-    Http::fake(['*oauth2*' => Http::response(['access_token' => 'tok', 'expires_in' => 3600]), '*messages:send' => fn () => throw new ConnectionException('timeout')]);
+    Http::fake([
+        '*oauth2*' => Http::response(['access_token' => 'tok', 'expires_in' => 3600]),
+        '*messages:send' => fn () => throw new ConnectionException('timeout'),
+    ]);
+    // The provider swallows the transport error and reports Unknown (ambiguous), never a confirmed
+    // failure — so the delivery is retried within bounds rather than marked failed.
     expect((new FcmProvider)->send(fakeInstallation('d', 'fcm'), new PushPayload('t', 'b'), fcmCreds())->outcome)->toBe(PushProviderOutcome::Unknown);
-})->throws(Throwable::class)->skip('Illustrative: ConnectionException wiring depends on the HTTP fake; outcome asserted in integration.');
+});

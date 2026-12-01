@@ -160,7 +160,7 @@ test('an installation whose app user was deleted keeps its row without any ident
 test('the push page installations carry app_user, the key its device table reads', function () {
     [$app, $owner] = sesstabFixture();
 
-    $row = sesstabProps($this->actingAs($owner)->get("/apps/{$app->id}/push")->assertOk())['installations'][0];
+    $row = sesstabProps($this->actingAs($owner)->get("/apps/{$app->id}/push")->assertOk())['installations']['data'][0];
 
     // resources/js/push/InstallationTable.tsx shows app_user.name in its User column.
     expect($row['app_user']['name'])->toBe('Sasha Sessiontab')

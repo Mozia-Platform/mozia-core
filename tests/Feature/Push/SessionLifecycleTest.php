@@ -2,51 +2,107 @@
 
 /*
  * Phase B §2 session/installation lifecycle regression tests.
- * WRITTEN, NOT EXECUTED (static-checks-only phase).
  * Covers: single-session revoke detaches only that device; global sign-out detaches all;
- * account deletion cascades; multi-device preserved; app-user-target re-validation on delivery.
+ * a device detached before delivery is not sent an app-user-targeted notification; and the
+ * installations.app_session_id FK nulls automatically when the session row is deleted.
+ *
+ * Fixtures use real AppUser / AppSession rows so PostgreSQL enforces the installations foreign keys.
  */
 
+use App\Jobs\SendPushNotificationJob;
+use App\Models\Notification;
+use App\Models\NotificationDelivery;
 use App\Services\Push\PushDeliveryStatus;
+use App\Services\Push\PushService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Modules\Apps\app\Models\App;
+use Modules\Apps\app\Models\AppSession;
+use Modules\Apps\app\Models\AppUser;
 use Modules\Apps\app\Models\Installation;
 use Modules\Apps\app\Services\InstallationService;
 
 use function Pest\Laravel\assertDatabaseHas;
 
-it('single-session revoke detaches only that session\'s device, not the user\'s others', function () {
-    $app = App::factory()->create();
-    $svc = app(InstallationService::class);
-    // Two devices for user 5, registered in different sessions (100 and 200).
-    $svc->register($app, ['device_token' => 'dev-a', 'device_type' => 'ios'], 5, 100);
-    $svc->register($app, ['device_token' => 'dev-b', 'device_type' => 'android'], 5, 200);
+uses(RefreshDatabase::class);
 
-    $detached = $svc->detachSessionDevices($app->id, 100);
+/** @return array{0: App, 1: AppUser} */
+function slcAppUser(): array
+{
+    $app = App::factory()->create();
+    $appUser = AppUser::factory()->create(['app_id' => $app->id]);
+
+    return [$app, $appUser];
+}
+
+function slcSession(App $app, AppUser $appUser): AppSession
+{
+    return AppSession::factory()->create([
+        'app_id' => $app->id,
+        'app_user_id' => $appUser->id,
+        'expires_at' => now()->addDay(),
+    ]);
+}
+
+it('single-session revoke detaches only that session\'s device, not the user\'s others', function () {
+    [$app, $user] = slcAppUser();
+    $s1 = slcSession($app, $user);
+    $s2 = slcSession($app, $user);
+    $svc = app(InstallationService::class);
+    // Two devices for the user, registered in different sessions.
+    $svc->register($app, ['device_token' => 'dev-a', 'device_type' => 'ios'], $user->id, $s1->id);
+    $svc->register($app, ['device_token' => 'dev-b', 'device_type' => 'android'], $user->id, $s2->id);
+
+    $detached = $svc->detachSessionDevices($app->id, $s1->id);
 
     expect($detached)->toBe(1);
     assertDatabaseHas('installations', ['device_token' => 'dev-a', 'app_user_id' => null, 'app_session_id' => null]);
-    assertDatabaseHas('installations', ['device_token' => 'dev-b', 'app_user_id' => 5]); // untouched
+    assertDatabaseHas('installations', ['device_token' => 'dev-b', 'app_user_id' => $user->id]); // untouched
 });
 
 it('global sign-out detaches all of the user\'s devices', function () {
-    $app = App::factory()->create();
+    [$app, $user] = slcAppUser();
+    $s1 = slcSession($app, $user);
+    $s2 = slcSession($app, $user);
     $svc = app(InstallationService::class);
-    $svc->register($app, ['device_token' => 'd1', 'device_type' => 'ios'], 9, 1);
-    $svc->register($app, ['device_token' => 'd2', 'device_type' => 'android'], 9, 2);
+    $svc->register($app, ['device_token' => 'd1', 'device_type' => 'ios'], $user->id, $s1->id);
+    $svc->register($app, ['device_token' => 'd2', 'device_type' => 'android'], $user->id, $s2->id);
 
-    expect($svc->detachAppUserDevices($app, 9))->toBe(2)
-        ->and(Installation::where('app_user_id', 9)->count())->toBe(0);
+    expect($svc->detachAppUserDevices($app, $user->id))->toBe(2)
+        ->and(Installation::where('app_user_id', $user->id)->count())->toBe(0);
 });
 
 it('a device detached before delivery is not sent an app-user-targeted notification', function () {
-    // The job cancels an app_user-targeted delivery whose installation.app_user_id no longer
-    // matches the target (logout/switch). Asserted by the revalidation branch; integration proves
-    // the end-to-end skip.
-    expect(PushDeliveryStatus::Cancelled->value)->toBe('cancelled');
-})->skip('Needs a queued delivery + detached installation fixture; logic covered by the job guard.');
+    [$app, $user] = slcAppUser();
+    // The device has been detached (logout/switch): its app_user_id no longer matches the target.
+    $installation = Installation::factory()->create([
+        'app_id' => $app->id, 'app_user_id' => null, 'device_token' => 'detached-dev', 'push_type' => 'fcm',
+    ]);
+    $notification = Notification::query()->create([
+        'app_id' => $app->id, 'title' => 'T', 'body' => 'B',
+        'target' => ['mode' => 'app_user', 'app_user_ids' => [$user->id]],
+        'status' => PushDeliveryStatus::Queued->value,
+    ]);
+    $delivery = NotificationDelivery::query()->create([
+        'notification_id' => $notification->id, 'app_id' => $app->id, 'installation_id' => $installation->id,
+        'provider' => 'fcm', 'device_token' => (string) $installation->device_token,
+        'status' => PushDeliveryStatus::Queued->value, 'attempts' => 0,
+    ]);
+
+    // The job revalidates the target before dispatch and cancels rather than delivering.
+    (new SendPushNotificationJob($delivery->id))->handle(app(PushService::class));
+
+    expect($delivery->fresh()->status)->toBe(PushDeliveryStatus::Cancelled->value);
+});
 
 it('nulls the session link automatically when the session row is deleted (FK nullOnDelete)', function () {
-    // Defense in depth: even if detach is skipped, deleting the app_sessions row sets
-    // installations.app_session_id to null via the FK.
-    expect(true)->toBeTrue();
-})->skip('Schema-level behavior; exercised by migration + FK in integration.');
+    [$app, $user] = slcAppUser();
+    $session = slcSession($app, $user);
+    $installation = Installation::factory()->create([
+        'app_id' => $app->id, 'app_user_id' => $user->id, 'app_session_id' => $session->id, 'device_token' => 'fk-dev',
+    ]);
+
+    $session->delete();
+
+    expect($installation->fresh()->app_session_id)->toBeNull()
+        ->and(Installation::whereKey($installation->id)->exists())->toBeTrue(); // row survives, only the link clears
+});

@@ -5,7 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Traits\ApiResponse;
 use App\Models\Notification;
 use App\Services\Push\NotificationService;
-use App\Support\AppContext;
+use App\Support\PrincipalDTO;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -32,8 +32,11 @@ class NotificationController extends Controller
      */
     private function authorizeDashboard(Request $request, App $app, string $ability): void
     {
-        $context = AppContext::fromRequest($request);
-        if ($context?->isDashboardUser()) {
+        // These routes do not run ResolveAppContext, so AppContext::fromRequest() is null here and
+        // the dashboard gate must read the principal the auth middleware sets instead — otherwise a
+        // dashboard member without push.read/push.send would bypass authorization entirely.
+        $principal = $request->attributes->get('principal');
+        if ($principal instanceof PrincipalDTO && $principal->isDashboardUser()) {
             $this->authorize($ability, $app);
         }
     }

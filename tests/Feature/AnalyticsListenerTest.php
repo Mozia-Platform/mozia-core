@@ -115,7 +115,7 @@ test('the listener records nothing when analytics is unavailable', function () {
     (new TrackEventAnalytics($service))->handle(new AppCreated($app));
 
     expect($service->tracked)->toBeFalse();
-})->throwsNoExceptions();
+});
 
 test('an analytics failure never breaks the write and is logged without record data', function () {
     $app = App::factory()->create();
@@ -136,7 +136,13 @@ test('an analytics failure never breaks the write and is logged without record d
     Log::spy();
 
     // The failure is swallowed: the dispatch does not throw, so the triggering write is safe.
-    (new TrackEventAnalytics($service))->handle(new AppCreated($app));
+    $threw = false;
+    try {
+        (new TrackEventAnalytics($service))->handle(new AppCreated($app));
+    } catch (Throwable) {
+        $threw = true;
+    }
+    expect($threw)->toBeFalse();
 
     Log::shouldHaveReceived('warning')->withArgs(function (string $message, array $context): bool {
         $json = (string) json_encode($context);
@@ -146,4 +152,4 @@ test('an analytics failure never breaks the write and is logged without record d
             && ! str_contains($json, 'secret-value')
             && ! str_contains($json, 'no such table');
     })->once();
-})->throwsNoExceptions();
+});

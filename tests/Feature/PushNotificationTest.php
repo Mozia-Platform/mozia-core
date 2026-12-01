@@ -1,11 +1,14 @@
 <?php
 
-use App\Exceptions\Push\PushUnavailableException;
 use App\Jobs\SendPushNotificationJob;
+use App\Models\Notification;
+use App\Models\NotificationDelivery;
 use App\Models\User;
 use App\Services\Push\ApnsProvider;
 use App\Services\Push\FcmProvider;
+use App\Services\Push\PushDeliveryStatus;
 use App\Services\Push\PushPayload;
+use App\Services\Push\PushResult;
 use App\Services\Push\PushService;
 use Illuminate\Support\Facades\Queue;
 use Modules\Apps\app\Models\App;
@@ -92,7 +95,7 @@ test('a send with no explicit target is rejected (B2.1), never an implicit broad
         ->assertStatus(422);
 });
 
-test('push send with channels and custom data is refused and queues nothing', function () {
+test('push send with custom data is refused when no provider is configured and queues nothing', function () {
     Queue::fake();
 
     [$user, $app] = pushContext();
@@ -106,13 +109,14 @@ test('push send with channels and custom data is refused and queues nothing', fu
         'push_type' => 'apns',
     ]);
 
+    // A single explicit target with a custom data payload (combining targeting modes is a 422 and is
+    // covered by ExplicitBroadcastTest; here the app has no enabled provider, so it fails closed).
     assertPushRefused($this->actingAs($user, 'sanctum')
         ->postJson("/api/apps/{$app->id}/push/send", [
             'title' => 'iOS only',
             'body' => 'Test',
             'data' => ['action' => 'open_chat', 'chat_id' => 42],
             'user_ids' => [$appUser->id],
-            'channels' => ['ios'],
         ]));
 
     Queue::assertNothingPushed();
@@ -128,31 +132,35 @@ test('push job calls deliver on PushService', function () {
         'device_token' => 'token_job',
         'push_type' => 'fcm',
     ]);
+    // The job carries ONLY the delivery id and resolves everything from the row at run time.
+    $notification = Notification::query()->create([
+        'app_id' => $app->id, 'title' => 'Job Test', 'body' => 'From job', 'target' => ['mode' => 'all'],
+        'status' => PushDeliveryStatus::Queued->value,
+    ]);
+    $delivery = NotificationDelivery::query()->create([
+        'notification_id' => $notification->id, 'app_id' => $app->id, 'installation_id' => $installation->id,
+        'provider' => 'fcm', 'device_token' => (string) $installation->device_token,
+        'status' => PushDeliveryStatus::Queued->value, 'attempts' => 0,
+    ]);
 
     $pushService = Mockery::mock(PushService::class);
     $pushService->shouldReceive('deliver')
         ->once()
-        ->andReturn(true);
+        ->andReturn(PushResult::accepted('provider-msg-id'));
 
-    $job = new SendPushNotificationJob($installation->id, [
-        'title' => 'Job Test',
-        'body' => 'From job',
-        'data' => [],
-    ]);
+    (new SendPushNotificationJob($delivery->id))->handle($pushService);
 
-    $job->handle($pushService);
+    expect($delivery->fresh()->status)->toBe(PushDeliveryStatus::ProviderAccepted->value);
 });
 
-test('push job handles missing installation gracefully', function () {
+test('push job handles a missing delivery gracefully', function () {
     $pushService = Mockery::mock(PushService::class);
     $pushService->shouldNotReceive('deliver');
 
-    $job = new SendPushNotificationJob(99999, [
-        'title' => 'Missing',
-        'body' => 'Installation',
-    ]);
+    // An unknown delivery id resolves to nothing; the job returns without delivering.
+    (new SendPushNotificationJob(99999))->handle($pushService);
 
-    $job->handle($pushService);
+    expect(true)->toBeTrue();
 });
 
 // --- PushService Unit Tests ---
@@ -178,26 +186,6 @@ test('push payload serializes correctly', function () {
     expect($arr['data']['key'])->toBe('value');
 });
 
-test('push service refuses to queue for users or for all installations', function () {
-    Queue::fake();
-
-    [$user, $app] = pushContext();
-    $appUser = AppUser::factory()->create(['app_id' => $app->id]);
-
-    Installation::factory()->create([
-        'app_id' => $app->id,
-        'app_user_id' => $appUser->id,
-        'device_token' => 'multi_1',
-        'push_type' => 'fcm',
-    ]);
-
-    $payload = new PushPayload(title: 'Multi', body: 'Test');
-    $service = app(PushService::class);
-
-    expect(fn () => $service->sendToUsers($app, $payload, [$appUser->id]))
-        ->toThrow(PushUnavailableException::class)
-        ->and(fn () => $service->sendToAll($app, $payload))
-        ->toThrow(PushUnavailableException::class);
-
-    Queue::assertNothingPushed();
-});
+// Sending to app-users / all installations is the controller + NotificationService path; when no
+// provider is enabled it fails closed (asserted in tests/Feature/Push/NotificationDeliveryTest and
+// the endpoint tests above). PushService itself only routes and delivers to a single installation.
