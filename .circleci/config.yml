@@ -1468,6 +1468,33 @@ workflows:
             - approve-f1-mysql-family
           filters: *rc-only
 
+  # Focused single-cell qualification (Batch C): quality/frontend + exactly ONE PHP 8.4 /
+  # PostgreSQL 16 backend cell, on `focused/core-*` branches only. It reuses the same
+  # quality-and-frontend and backend jobs (same full Pest suite, migrations and skip policy) as
+  # `qualify`, so the cell is a complete PostgreSQL cell — just this one engine/PHP, not the whole
+  # matrix. It does NOT replace or weaken `qualify`: that workflow is unchanged and still runs the
+  # full matrix (both PHP versions on PostgreSQL automatically, the MySQL family behind approval) on
+  # rc/core-* only. `focused/core-*` matches no rc/core-* filter, so `qualify` schedules no jobs for
+  # it, and matches no GitHub Actions branch filter, so no GitHub workflow runs either.
+  focused-qualify:
+    when:
+      and:
+        - not: << pipeline.parameters.run_extended >>
+        - not: << pipeline.parameters.db_probes >>
+        - equal: [none, << pipeline.parameters.db_dev_engine >>]
+    jobs:
+      - quality-and-frontend:
+          filters: &focused-only
+            branches:
+              only: /^focused\/core-.*/
+      - backend:
+          name: backend-php8.4-pg16-focused
+          php: '8.4'
+          runtime: php84-pg16
+          requires:
+            - quality-and-frontend
+          filters: *focused-only
+
   # Manual only: trigger a pipeline with run_extended=true, then approve the hold.
   extended:
     when: << pipeline.parameters.run_extended >>
