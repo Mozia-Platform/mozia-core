@@ -106,21 +106,67 @@ it('does not let a session touch another user\'s device (knowing a token is not 
     expect($row)->not->toBeNull()->and((int) $row->app_user_id)->toBe($a->id);
 });
 
-it('reassigns the device to the new user on account switch (shared device)', function () {
+it('refuses to transfer a live user\'s device by token possession (409, never silently steals)', function () {
     $app = App::factory()->create();
     $a = AppUser::factory()->create(['app_id' => $app->id]);
     $b = AppUser::factory()->create(['app_id' => $app->id]);
-    [, $headersA] = selfSession($app, $a);
+    [$sessionA, $headersA] = selfSession($app, $a);
+    [, $headersB] = selfSession($app, $b);
+
+    postJson("/api/apps/{$app->id}/me/installation", ['device_token' => 'shared', 'device_type' => 'ios'], $headersA)->assertCreated();
+
+    // B presents A's token while A is still logged in. Possession is NOT ownership: 409, no steal.
+    postJson("/api/apps/{$app->id}/me/installation", ['device_token' => 'shared', 'device_type' => 'ios'], $headersB)
+        ->assertStatus(409)
+        ->assertJsonPath('code', 'INSTALLATION_OWNERSHIP_CONFLICT');
+
+    $row = Installation::where('app_id', $app->id)->where('device_token', 'shared')->first();
+    expect(Installation::where('app_id', $app->id)->count())->toBe(1)
+        ->and((int) $row->app_user_id)->toBe($a->id)
+        ->and((int) $row->app_session_id)->toBe((int) $sessionA->id);
+});
+
+it('allows account switch after the prior user logs out (device detached, then re-claimed)', function () {
+    $app = App::factory()->create();
+    $a = AppUser::factory()->create(['app_id' => $app->id]);
+    $b = AppUser::factory()->create(['app_id' => $app->id]);
+    [$sessionA, $headersA] = selfSession($app, $a);
     [$sessionB, $headersB] = selfSession($app, $b);
 
     postJson("/api/apps/{$app->id}/me/installation", ['device_token' => 'shared', 'device_type' => 'ios'], $headersA)->assertCreated();
-    // Same real token, new authenticated session: possession-based reassignment, one row.
+
+    // A logs out: the self-removal detaches/removes A's device (here A removes it explicitly).
+    deleteJson("/api/apps/{$app->id}/me/installation", [], $headersA)->assertOk();
+
+    // Now B registers the same real token — no live owner — and legitimately claims it.
     postJson("/api/apps/{$app->id}/me/installation", ['device_token' => 'shared', 'device_type' => 'ios'], $headersB)->assertCreated();
 
     $row = Installation::where('app_id', $app->id)->where('device_token', 'shared')->first();
     expect(Installation::where('app_id', $app->id)->count())->toBe(1)
         ->and((int) $row->app_user_id)->toBe($b->id)
         ->and((int) $row->app_session_id)->toBe((int) $sessionB->id);
+});
+
+it('re-claims an unowned (detached-after-logout) token for the new user', function () {
+    $app = App::factory()->create();
+    $a = AppUser::factory()->create(['app_id' => $app->id]);
+    $b = AppUser::factory()->create(['app_id' => $app->id]);
+
+    // A's device was detached (logout without delete): row remains, owner cleared.
+    Installation::factory()->create([
+        'app_id' => $app->id,
+        'device_token' => 'detached',
+        'device_type' => 'ios',
+        'app_user_id' => null,
+        'app_session_id' => null,
+    ]);
+    [$sessionB, $headersB] = selfSession($app, $b);
+
+    postJson("/api/apps/{$app->id}/me/installation", ['device_token' => 'detached', 'device_type' => 'ios'], $headersB)->assertCreated();
+
+    $row = Installation::where('app_id', $app->id)->where('device_token', 'detached')->first();
+    expect(Installation::where('app_id', $app->id)->count())->toBe(1)
+        ->and((int) $row->app_user_id)->toBe($b->id);
 });
 
 it('isolates across apps (a session for one app cannot register in another)', function () {

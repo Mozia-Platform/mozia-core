@@ -7,6 +7,7 @@ use App\Support\PrincipalDTO;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use Modules\Apps\app\Exceptions\InstallationOwnershipConflictException;
 use Modules\Apps\app\Http\Requests\StoreSelfInstallationRequest;
 use Modules\Apps\app\Http\Requests\UpdateSelfInstallationRequest;
 use Modules\Apps\app\Models\App;
@@ -45,15 +46,20 @@ class SelfInstallationController extends Controller
         $session = $this->requireSession($request);
 
         // Owner and session come from the authenticated session; the body only carries the token
-        // and non-identifying metadata. Keyed on (app_id, device_token): re-registering the same
-        // token under this session reassigns the device to the authenticated caller (account
-        // switch on a shared device), which is possession-based and safe.
-        $installation = $this->installationService->register(
-            $app,
-            $request->validated(),
-            (int) $session->app_user_id,
-            (int) $session->id,
-        );
+        // and non-identifying metadata. A token already owned by a DIFFERENT app user is never
+        // transferred by possession — registration throws, and we answer 409 instead of silently
+        // stealing that device. Account switching on a shared device works through the prior user's
+        // logout (which detaches/removes the installation) followed by this registration.
+        try {
+            $installation = $this->installationService->register(
+                $app,
+                $request->validated(),
+                (int) $session->app_user_id,
+                (int) $session->id,
+            );
+        } catch (InstallationOwnershipConflictException $e) {
+            return $this->errorResponse($e->getMessage(), [], 409, InstallationOwnershipConflictException::ERROR_CODE);
+        }
 
         return $this->createdResponse(new InstallationResource($installation));
     }

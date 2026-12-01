@@ -7,6 +7,7 @@ use App\Events\AppUserRegistered;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Laravel\Socialite\Facades\Socialite;
+use Modules\Apps\app\Exceptions\InstallationOwnershipConflictException;
 use Modules\Apps\app\Models\App;
 use Modules\Apps\app\Models\AppSession;
 use Modules\Apps\app\Models\AppUser;
@@ -244,13 +245,23 @@ class AppAuthService
             // Push-03 `register` (not the removed `upsert`): the owner is the AUTHENTICATED app user,
             // passed explicitly, never read from the body — and the installation is linked to THIS
             // session so a per-device logout and the app-user self-management routes can find it.
-            $installation = $this->installationService->register($app, [
-                'device_token' => $deviceInfo['device_name'] ?? ('appuser:'.$appUser->id.':'.Str::random(16)),
-                'device_type' => $this->detectDeviceType($deviceInfo),
-                'app_version' => $deviceInfo['app_version'] ?? null,
-                'locale' => $deviceInfo['locale'] ?? null,
-                'push_type' => $deviceInfo['push_type'] ?? null,
-            ], $appUser->id, $session->id);
+            //
+            // Device conflicts must not break authentication or steal a device. If this device's
+            // token still belongs to a DIFFERENT user who has not logged out, registration throws:
+            // the login/signup itself succeeds and a session is issued, but no installation is bound
+            // (installation stays null) — the device simply won't receive this user's notifications
+            // until the prior owner logs out. Authentication is never left partially committed.
+            try {
+                $installation = $this->installationService->register($app, [
+                    'device_token' => $deviceInfo['device_name'] ?? ('appuser:'.$appUser->id.':'.Str::random(16)),
+                    'device_type' => $this->detectDeviceType($deviceInfo),
+                    'app_version' => $deviceInfo['app_version'] ?? null,
+                    'locale' => $deviceInfo['locale'] ?? null,
+                    'push_type' => $deviceInfo['push_type'] ?? null,
+                ], $appUser->id, $session->id);
+            } catch (InstallationOwnershipConflictException) {
+                $installation = null;
+            }
         }
 
         return [

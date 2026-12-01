@@ -60,7 +60,8 @@ class InstallationController extends Controller
         // An app-user session registers its OWN device; a trusted server/dashboard principal may
         // register on behalf of a validated app user (or an anonymous device = null).
         $appSessionId = null;
-        if ($context !== null && $context->isAppUser()) {
+        $isAppUser = $context !== null && $context->isAppUser();
+        if ($isAppUser) {
             $ownerAppUserId = $context->appUserId();
             // Link the device to the registering session so a per-device logout can detach it.
             $session = $request->attributes->get('mozia_session');
@@ -70,7 +71,20 @@ class InstallationController extends Controller
         }
         unset($data['app_user_id']);
 
-        $installation = $this->installationService->register($app, $data, $ownerAppUserId, $appSessionId);
+        // An app-user session registers only its OWN device and may never rebind a token owned by
+        // another user (possession is not ownership). A trusted, capability-gated server/dashboard
+        // principal may deliberately reassign a device as an explicit admin action.
+        try {
+            $installation = $this->installationService->register(
+                $app,
+                $data,
+                $ownerAppUserId,
+                $appSessionId,
+                allowOwnerReassignment: ! $isAppUser,
+            );
+        } catch (\Modules\Apps\app\Exceptions\InstallationOwnershipConflictException $e) {
+            return $this->errorResponse($e->getMessage(), [], 409, \Modules\Apps\app\Exceptions\InstallationOwnershipConflictException::ERROR_CODE);
+        }
 
         return $this->createdResponse(new InstallationResource($installation->load('appUser')));
     }
