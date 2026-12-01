@@ -20,8 +20,6 @@ use Modules\Apps\app\Models\Installation;
 use Modules\Apps\app\Services\AppAuthService;
 use Modules\Apps\app\Services\InstallationService;
 
-use function Pest\Laravel\getJson;
-
 uses(RefreshDatabase::class);
 
 /** A real app-user session bound to $app/$appUser (satisfies the installations.app_session_id FK). */
