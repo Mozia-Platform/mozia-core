@@ -6,7 +6,12 @@ use App\Http\Controllers\Api\DevtoolsController;
 use App\Models\ApiRequestLog;
 use App\Models\CloudFunction;
 use App\Models\CloudHook;
+use App\Models\Notification;
+use App\Models\NotificationDelivery;
+use App\Models\PushProviderConfig;
 use App\Services\MonitoringService;
+use App\Services\Push\PushDeliveryStatus;
+use App\Services\Push\PushService;
 use App\Services\RealtimeMetricsService;
 use App\Support\Security\AppUserVisibility;
 use App\Support\Security\SensitiveDataRedactor;
@@ -19,6 +24,8 @@ use Modules\Apps\app\Models\App;
 use Modules\Apps\app\Models\AppUser;
 use Modules\Apps\app\Models\Installation;
 use Modules\Apps\app\Transformers\AppResource;
+use Modules\Apps\app\Transformers\InstallationResource;
+use Modules\Apps\app\Transformers\PushProviderConfigResource;
 use Modules\Collections\app\Models\Collection;
 
 class PlatformPageController extends Controller
@@ -90,18 +97,128 @@ class PlatformPageController extends Controller
         // customer's address book on the way in.
         $this->authorize('viewInstallations', $app);
 
-        $mayReadAppUsers = AppUserVisibility::mayRead(request()->user(), $app);
+        $user = request()->user();
 
-        $installations = Installation::where('app_id', $app->id)
-            ->with($mayReadAppUsers ? 'appUser:id,name,email' : 'appUser:id,name')
-            ->orderByDesc('created_at')
-            ->limit(100)
-            ->get();
+        // Every block carries its own gate, so the page cannot offer more than the API grants under
+        // the same ability (DATA-02). Provider management is the administrative `update` ability;
+        // sending and history are the dedicated push permissions.
+        $can = [
+            'manageProviders' => $user?->can('update', $app) ?? false,
+            'viewInstallations' => $user?->can('viewInstallations', $app) ?? false,
+            'manageInstallations' => $user?->can('manageInstallations', $app) ?? false,
+            'sendPush' => $user?->can('sendPush', $app) ?? false,
+            'viewPush' => $user?->can('viewPush', $app) ?? false,
+        ];
+
+        $mayReadAppUsers = AppUserVisibility::mayRead($user, $app);
+
+        // Installations are always visible here (the page gate is viewInstallations), and the
+        // resource masks the device token to a short suffix -- the raw, send-capable token is never
+        // sent to the browser.
+        $installations = InstallationResource::collection(
+            Installation::where('app_id', $app->id)
+                ->with($mayReadAppUsers ? 'appUser:id,name,email' : 'appUser:id,name')
+                ->orderByDesc('created_at')
+                ->limit(100)
+                ->get()
+        );
+
+        // Provider configuration (presence + non-secret metadata only) is gated on the same ability
+        // the API requires to manage it; a user who cannot manage providers never receives their
+        // metadata, and the encrypted credentials are never serialized by any path.
+        $providers = $can['manageProviders']
+            ? PushProviderConfigResource::collection(
+                PushProviderConfig::where('app_id', $app->id)
+                    ->orderBy('provider')->orderBy('environment')->get()
+            )
+            : PushProviderConfigResource::collection(collect());
+
+        $notifications = $can['viewPush'] ? $this->recentPushNotifications($app) : [];
 
         return Inertia::render('apps/push/index', [
             'app' => new AppResource($app),
             'installations' => $installations,
+            'providers' => $providers,
+            'notifications' => $notifications,
+            'stats' => $this->pushStats($app, $can['viewPush']),
+            'pushAvailable' => app(PushService::class)->isAvailable(),
+            'can' => $can,
         ]);
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    private function recentPushNotifications(App $app): array
+    {
+        return Notification::where('app_id', $app->id)
+            ->latest()
+            ->limit(25)
+            ->get()
+            ->map(fn (Notification $n): array => [
+                'id' => $n->id,
+                'title' => $n->title,
+                'status' => $n->status,
+                'scheduled_at' => $n->scheduled_at?->toIso8601String(),
+                'created_at' => $n->created_at?->toIso8601String(),
+            ])
+            ->all();
+    }
+
+    /**
+     * Non-secret operational summary for the Overview. Provider availability is presence-only
+     * (configured / enabled booleans) -- the same signal delivery uses to decide availability, with
+     * no metadata or credentials -- so it is safe for anyone who can view the page. Delivery status
+     * counts are gated on push-read.
+     *
+     * @return array<string, mixed>
+     */
+    private function pushStats(App $app, bool $viewPush): array
+    {
+        $byPushType = Installation::where('app_id', $app->id)
+            ->selectRaw('push_type, count(*) as c')
+            ->groupBy('push_type')
+            ->pluck('c', 'push_type');
+
+        $providerRows = PushProviderConfig::where('app_id', $app->id)
+            ->get(['provider', 'enabled', 'credentials']);
+
+        $availability = [];
+        foreach (['fcm', 'apns'] as $provider) {
+            $rows = $providerRows->where('provider', $provider);
+            $availability[$provider] = [
+                'configured' => $rows->contains(fn (PushProviderConfig $c): bool => $c->credentials !== [] && $c->credentials !== null),
+                'enabled' => $rows->contains(fn (PushProviderConfig $c): bool => (bool) $c->enabled),
+            ];
+        }
+
+        $stats = [
+            'installations_total' => Installation::where('app_id', $app->id)->count(),
+            'installations_by_push_type' => $byPushType,
+            'provider_availability' => $availability,
+            'dispatch_schedule_enabled' => (bool) config('mozia.push.dispatch_schedule', true),
+        ];
+
+        if ($viewPush) {
+            $stats['delivery_status_counts'] = NotificationDelivery::where('app_id', $app->id)
+                ->selectRaw('status, count(*) as c')
+                ->groupBy('status')
+                ->pluck('c', 'status');
+
+            // Worker-health proxy: the oldest delivery still waiting to be sent. A growing age here
+            // means the queue worker / cron reconciler is not draining -- shown without claiming any
+            // real-time worker heartbeat.
+            $oldest = NotificationDelivery::where('app_id', $app->id)
+                ->whereIn('status', [
+                    PushDeliveryStatus::Queued->value,
+                    PushDeliveryStatus::Processing->value,
+                    PushDeliveryStatus::RetryPending->value,
+                ])
+                ->min('created_at');
+            $stats['oldest_pending_at'] = $oldest ? \Illuminate\Support\Carbon::parse($oldest)->toIso8601String() : null;
+        }
+
+        return $stats;
     }
 
     public function cloudFunctions(App $app): InertiaResponse

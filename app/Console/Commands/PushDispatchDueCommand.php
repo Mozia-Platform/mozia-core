@@ -7,7 +7,6 @@ use App\Models\Notification;
 use App\Models\NotificationDelivery;
 use App\Services\Push\PushDeliveryStatus;
 use Illuminate\Console\Command;
-use Illuminate\Support\Str;
 
 /**
  * Push-05: the scheduler + durable reconciler. Run it every minute by the Laravel scheduler (on a
@@ -16,27 +15,30 @@ use Illuminate\Support\Str;
  *
  *  1. Promote scheduled notifications whose time has come (Scheduled -> Queued) and queue their
  *     delivery jobs.
- *  2. Re-dispatch "due" delivery rows that are queued, retry-pending or outcome-unknown with a
- *     past next_attempt_at — the persistent recovery path for notifications whose after-commit
- *     dispatch was lost (process died between commit and enqueue) or that are driven entirely by
- *     cron on shared hosting.
+ *  2. Re-dispatch "due" delivery rows — queued / retry-pending / outcome-unknown with a past
+ *     next_attempt_at, plus Processing rows whose in-flight claim has gone stale (a dead worker).
+ *     This is the persistent recovery path for notifications whose after-commit dispatch was lost
+ *     (process died between commit and enqueue) or that are driven entirely by cron on shared
+ *     hosting.
  *
- * Claiming is engine-portable: a run stamps a unique token on the rows it is taking (an UPDATE
- * guarded on an unclaimed / stale claim), then selects back only its own token to enqueue — so two
- * concurrent runs never dispatch the same delivery, on PostgreSQL, MySQL or MariaDB, without
- * relying on SKIP LOCKED or UPDATE ... LIMIT.
+ * The reconciler does NOT lease the rows it dispatches. Mutual exclusion lives entirely in
+ * {@see SendPushNotificationJob}, which claims each row atomically with a fenced token before
+ * sending. So two concurrent reconciler runs (or a reconciler racing the after-commit dispatch)
+ * may enqueue the same delivery twice, but only one job's atomic claim wins and the other is a
+ * no-op — correct on PostgreSQL, MySQL or MariaDB without SKIP LOCKED or UPDATE ... LIMIT, and
+ * without a second lease lifetime that could block the worker's own claim.
  */
 class PushDispatchDueCommand extends Command
 {
-    protected $signature = 'mozia:push-dispatch {--limit=500 : Max deliveries to claim per run} {--stale=300 : Seconds after which a claim is considered abandoned}';
+    protected $signature = 'mozia:push-dispatch {--limit=500 : Max deliveries to dispatch per run} {--stale=300 : Seconds after which an in-flight claim is considered abandoned}';
 
     protected $description = 'Dispatch scheduled and due push deliveries (scheduler + reconciler).';
 
     public function handle(): int
     {
         $this->promoteScheduled();
-        $claimed = $this->claimAndDispatchDue((int) $this->option('limit'), (int) $this->option('stale'));
-        $this->info("Dispatched {$claimed} due push deliveries.");
+        $dispatched = $this->dispatchDue((int) $this->option('limit'), (int) $this->option('stale'));
+        $this->info("Dispatched {$dispatched} due push deliveries.");
 
         return self::SUCCESS;
     }
@@ -56,38 +58,34 @@ class PushDispatchDueCommand extends Command
             });
     }
 
-    private function claimAndDispatchDue(int $limit, int $staleSeconds): int
+    private function dispatchDue(int $limit, int $staleSeconds): int
     {
-        $token = (string) Str::uuid();
-        $dueStatuses = [
-            PushDeliveryStatus::Queued->value,
-            PushDeliveryStatus::RetryPending->value,
-            PushDeliveryStatus::OutcomeUnknown->value,
-            // Recover abandoned in-flight attempts: a Processing row is reclaimed ONLY once its
-            // claim is stale (the claimed_at guard below), so an active worker is never disturbed.
-            PushDeliveryStatus::Processing->value,
-        ];
         $staleBefore = now()->subSeconds($staleSeconds);
 
-        // Portable claim: stamp this run's token on due, unclaimed-or-stale rows.
-        NotificationDelivery::query()
-            ->whereIn('status', $dueStatuses)
-            ->where(function ($q): void {
-                $q->whereNull('next_attempt_at')->orWhere('next_attempt_at', '<=', now());
-            })
+        // Select due rows WITHOUT leasing them. A row is due when it is a pending state past its
+        // next_attempt_at, OR a Processing row whose claim has gone stale (dead worker). The job's
+        // own atomic, fenced claim decides who actually sends; a duplicate dispatch is a harmless
+        // no-op there.
+        $ids = NotificationDelivery::query()
             ->where(function ($q) use ($staleBefore): void {
-                $q->whereNull('claimed_at')->orWhere('claimed_at', '<=', $staleBefore);
+                $q->where(function ($due): void {
+                    $due->whereIn('status', [
+                        PushDeliveryStatus::Queued->value,
+                        PushDeliveryStatus::RetryPending->value,
+                        PushDeliveryStatus::OutcomeUnknown->value,
+                    ])->where(function ($t): void {
+                        $t->whereNull('next_attempt_at')->orWhere('next_attempt_at', '<=', now());
+                    });
+                })->orWhere(function ($stale) use ($staleBefore): void {
+                    $stale->where('status', PushDeliveryStatus::Processing->value)
+                        ->whereNotNull('claimed_at')
+                        ->where('claimed_at', '<=', $staleBefore);
+                });
             })
-            ->whereKey(
-                NotificationDelivery::query() // bound the claim set in an engine-portable way
-                    ->whereIn('status', $dueStatuses)
-                    ->orderBy('id')
-                    ->limit($limit)
-                    ->pluck('id')
-            )
-            ->update(['claimed_at' => now(), 'claimed_by' => $token]);
+            ->orderBy('id')
+            ->limit($limit)
+            ->pluck('id');
 
-        $ids = NotificationDelivery::query()->where('claimed_by', $token)->pluck('id');
         $ids->each(fn ($id) => SendPushNotificationJob::dispatch((int) $id));
 
         return $ids->count();

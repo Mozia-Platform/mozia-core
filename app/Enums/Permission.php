@@ -59,6 +59,12 @@ enum Permission: string
     case InstallationsWrite = 'installations.write';
     case InstallationsDelete = 'installations.delete';
 
+    // Push notifications (Core 1.3.0). Separate from provider configuration (which is an
+    // administrative action gated by app.update): these govern sending and reading push history
+    // from the Dashboard, so a role can be given one without the keys to the app.
+    case PushSend = 'push.send';   // compose/send + cancel + retry own sends
+    case PushRead = 'push.read';   // view delivery history and status counts
+
     // Cloud Code definitions (execution remains disabled)
     case CloudCodeManage = 'cloud-code.manage';
 
@@ -114,6 +120,8 @@ enum Permission: string
             self::FilesUpload->value => true,
             self::FilesRead->value => true,
             self::AnalyticsRead->value => true,
+            self::PushSend->value => true,
+            self::PushRead->value => true,
         ];
     }
 
@@ -129,6 +137,7 @@ enum Permission: string
             self::RecordsRead->value => true,
             self::FilesRead->value => true,
             self::AnalyticsRead->value => true,
+            self::PushRead->value => true,
         ];
     }
 
@@ -198,6 +207,10 @@ enum Permission: string
                 self::InstallationsRead->value => 'View SDK installations',
                 self::InstallationsWrite->value => 'Register SDK installations',
                 self::InstallationsDelete->value => 'Remove installations',
+            ],
+            'Push notifications' => [
+                self::PushSend->value => 'Send, cancel, and retry push notifications',
+                self::PushRead->value => 'View push delivery history',
             ],
             'Cloud Code' => [
                 self::CloudCodeManage->value => 'Manage stored Cloud Function and hook definitions',

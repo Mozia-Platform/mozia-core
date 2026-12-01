@@ -439,7 +439,20 @@ test('the Dashboard is told which features this server cannot serve', function (
         ->get("/apps/{$app->id}/push")
         ->assertOk()
         ->assertInertia(fn (AssertableInertia $page) => $page
-            ->where('features.push', false)
+            // Push CAN be served since Core 1.3.0 (the engine ships); cloudCode and devtools
+            // remain unavailable here, so the page is still told the truth about them.
+            ->where('features.push', true)
             ->where('features.cloudCode', false)
             ->where('features.devtools', false));
+});
+
+test('push availability is a deployment kill switch', function (): void {
+    [$owner, $app] = ufs();
+
+    config(['mozia.push.available' => false]);
+    $this->withoutVite()
+        ->actingAs($owner)
+        ->get("/apps/{$app->id}/push")
+        ->assertOk()
+        ->assertInertia(fn (AssertableInertia $page) => $page->where('features.push', false));
 });

@@ -158,6 +158,16 @@ return Application::configure(basePath: dirname(__DIR__))
             }
         });
 
+        $exceptions->render(function (\App\Exceptions\Push\IdempotencyConflictException $e, Request $request) {
+            if ($request->expectsJson() || $request->is('api/*')) {
+                return response()->json([
+                    'success' => false,
+                    'message' => \App\Exceptions\Push\IdempotencyConflictException::MESSAGE,
+                    'code' => \App\Exceptions\Push\IdempotencyConflictException::ERROR_CODE,
+                ], 409);
+            }
+        });
+
         // A2 (1.1.2): a delete refused by a relation on_delete rule stored before 1.1.2, which
         // is enforced as restrict. The message is generic: no collection, field or referencing
         // record. An expected refusal, not an error to report.

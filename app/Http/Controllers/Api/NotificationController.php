@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Api;
 use App\Http\Traits\ApiResponse;
 use App\Models\Notification;
 use App\Services\Push\NotificationService;
+use App\Support\AppContext;
+use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
@@ -17,14 +19,30 @@ use Modules\Apps\app\Models\App;
 class NotificationController extends Controller
 {
     use ApiResponse;
+    use AuthorizesRequests;
 
     public function __construct(
         protected NotificationService $notifications,
     ) {}
 
+    /**
+     * Dashboard principals are gated by the App policy; key principals are gated by the
+     * push.notifications.* capabilities in AuthenticateWithMoziaKey before reaching the method.
+     * `read` covers history (index/show); `send` covers the mutating cancel/retry.
+     */
+    private function authorizeDashboard(Request $request, App $app, string $ability): void
+    {
+        $context = AppContext::fromRequest($request);
+        if ($context?->isDashboardUser()) {
+            $this->authorize($ability, $app);
+        }
+    }
+
     /** GET /api/apps/{app}/push/notifications */
     public function index(Request $request, App $app): JsonResponse
     {
+        $this->authorizeDashboard($request, $app, 'viewPush');
+
         $limit = min(100, max(1, (int) $request->query('limit', 25)));
 
         $items = Notification::query()
@@ -38,8 +56,9 @@ class NotificationController extends Controller
     }
 
     /** GET /api/apps/{app}/push/notifications/{notification} */
-    public function show(App $app, Notification $notification): JsonResponse
+    public function show(Request $request, App $app, Notification $notification): JsonResponse
     {
+        $this->authorizeDashboard($request, $app, 'viewPush');
         $this->assertBelongs($app, $notification);
 
         $counts = $notification->deliveries()
@@ -51,8 +70,9 @@ class NotificationController extends Controller
     }
 
     /** DELETE /api/apps/{app}/push/notifications/{notification} */
-    public function cancel(App $app, Notification $notification): JsonResponse
+    public function cancel(Request $request, App $app, Notification $notification): JsonResponse
     {
+        $this->authorizeDashboard($request, $app, 'sendPush');
         $this->assertBelongs($app, $notification);
         $cancelled = $this->notifications->cancel($notification);
 
@@ -60,8 +80,9 @@ class NotificationController extends Controller
     }
 
     /** POST /api/apps/{app}/push/notifications/{notification}/retry */
-    public function retry(App $app, Notification $notification): JsonResponse
+    public function retry(Request $request, App $app, Notification $notification): JsonResponse
     {
+        $this->authorizeDashboard($request, $app, 'sendPush');
         $this->assertBelongs($app, $notification);
         $requeued = $this->notifications->retry($notification);
 

@@ -10,7 +10,9 @@ import type {
     MoziaApp,
     MoziaFile,
     PaginatedResponse,
+    PushNotificationSummary,
     PushPayload,
+    PushProviderConfig,
     QueryExplainResult,
     QueryParams,
     Record as MoziaRecord,
@@ -365,14 +367,105 @@ export const realtimeApi = {
 // ---------------------------------------------------------------------------
 
 export const pushApi = {
-    /** Send a push notification. */
+    /** Send a push notification. Errors are shown inline by the compose form, not a toast. */
     send: (appId: number, payload: PushPayload) =>
-        request<{ data: { queued: number; message: string } }>(
+        request<{
+            data: {
+                notification_id: number;
+                status: string;
+                scheduled_at: string | null;
+                deliveries: number;
+            };
+        }>(
             apiUrl(appId, '/push/send'),
             {
                 method: 'POST',
                 body: JSON.stringify(payload),
             },
+            false,
+        ),
+
+    /** List recent notifications (history). */
+    listNotifications: (appId: number, limit = 25) =>
+        request<{ data: PushNotificationSummary[] }>(
+            apiUrl(appId, `/push/notifications?limit=${limit}`),
+        ),
+
+    /** Fetch one notification with its per-status delivery counts. */
+    showNotification: (appId: number, notificationId: number) =>
+        request<{ data: PushNotificationSummary }>(
+            apiUrl(appId, `/push/notifications/${notificationId}`),
+        ),
+
+    /** Cancel a scheduled or in-flight notification's pending deliveries. */
+    cancelNotification: (appId: number, notificationId: number) =>
+        request<{ data: { cancelled_deliveries: number } }>(
+            apiUrl(appId, `/push/notifications/${notificationId}`),
+            { method: 'DELETE' },
+            false,
+        ),
+
+    /** Requeue the failed / ambiguous deliveries of a notification. */
+    retryNotification: (appId: number, notificationId: number) =>
+        request<{ data: { requeued_deliveries: number } }>(
+            apiUrl(appId, `/push/notifications/${notificationId}/retry`),
+            { method: 'POST' },
+            false,
+        ),
+};
+
+// ---------------------------------------------------------------------------
+// Push provider configuration (Push-02) — write-only secrets
+// ---------------------------------------------------------------------------
+
+export const pushProvidersApi = {
+    /** List configured providers (presence + non-secret metadata only). */
+    list: (appId: number) =>
+        request<{ data: PushProviderConfig[] }>(
+            apiUrl(appId, '/push/providers'),
+        ),
+
+    /**
+     * Create or replace a provider configuration. `credentials` is write-only: it is sent here and
+     * never returned by any endpoint. Callers render validation errors inline.
+     */
+    save: (
+        appId: number,
+        payload: {
+            provider: 'fcm' | 'apns';
+            environment?: 'sandbox' | 'production';
+            metadata: Record<string, string>;
+            credentials: Record<string, string>;
+        },
+    ) =>
+        request<{ data: PushProviderConfig }>(
+            apiUrl(appId, '/push/providers'),
+            { method: 'POST', body: JSON.stringify(payload) },
+            false,
+        ),
+
+    /** Enable or disable a configured provider. */
+    setEnabled: (appId: number, configId: number, enabled: boolean) =>
+        request<{ data: PushProviderConfig }>(
+            apiUrl(appId, `/push/providers/${configId}`),
+            { method: 'PUT', body: JSON.stringify({ enabled }) },
+            false,
+        ),
+
+    /** Validate a provider's stored credentials (shape / signing only). */
+    validate: (appId: number, configId: number) =>
+        request<{ data: { validated: boolean; config: PushProviderConfig } }>(
+            apiUrl(appId, `/push/providers/${configId}/validate`),
+            { method: 'POST' },
+            false,
+        ),
+
+    /** Remove a provider configuration (and its encrypted credentials). */
+    remove: (appId: number, configId: number) =>
+        request<{ data: { deleted: boolean } }>(
+            apiUrl(appId, `/push/providers/${configId}`),
+            { method: 'DELETE' },
+            false,
         ),
 };
 

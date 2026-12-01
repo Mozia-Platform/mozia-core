@@ -22,13 +22,16 @@ class PushService
     }
 
     /**
-     * REL-06: no bundled provider can deliver (see PushUnavailableException), so Core 1.0
-     * refuses to send rather than queueing jobs that cannot arrive. The providers stay
-     * registered so stored installations and their push types keep their meaning.
+     * Whether THIS deployment can deliver push at all. Since Core 1.3.0 the bundled FCM HTTP v1 and
+     * APNs providers can deliver, so this is true by default and acts only as a deployment-wide
+     * kill switch (MOZIA_PUSH_AVAILABLE=false). It is NOT per-app availability: an app with no
+     * enabled, configured provider still gets 501 PUSH_UNAVAILABLE from NotificationService::create,
+     * which is where per-app gating belongs. The flag keeps the Dashboard and nav honest about a
+     * deployment that has deliberately turned push off.
      */
     public function isAvailable(): bool
     {
-        return false;
+        return (bool) config('mozia.push.available', true);
     }
 
     public function registerProvider(PushProviderInterface $provider): void

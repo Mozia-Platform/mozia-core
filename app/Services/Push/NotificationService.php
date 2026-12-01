@@ -2,6 +2,7 @@
 
 namespace App\Services\Push;
 
+use App\Exceptions\Push\IdempotencyConflictException;
 use App\Exceptions\Push\PushUnavailableException;
 use App\Jobs\SendPushNotificationJob;
 use App\Models\Notification;
@@ -47,14 +48,18 @@ class NotificationService
         }
         RateLimiter::hit("push-send:{$app->id}", 60);
 
-        // App-scoped idempotency: a repeat request with the same key returns the existing one.
+        // App-scoped idempotency bound to the request semantics: a repeat with the SAME key AND the
+        // SAME normalized request (payload + target + schedule) is a safe replay and returns the
+        // existing notification; the same key with a DIFFERENT request is a conflict (409), never a
+        // silent return of an unrelated notification.
+        $fingerprint = $this->fingerprint($payload, $target, $scheduledAt);
         if ($idempotencyKey !== null) {
             $existing = Notification::query()
                 ->where('app_id', $app->id)
                 ->where('idempotency_key', $idempotencyKey)
                 ->first();
             if ($existing !== null) {
-                return $existing;
+                return $this->reconcileIdempotent($existing, $fingerprint);
             }
         }
 
@@ -84,12 +89,12 @@ class NotificationService
             $notification = $this->persist($app, $payload, $target, $idempotencyKey, $scheduledAt, $isScheduled, $deliverable, $createdByType, $createdById);
         } catch (\Illuminate\Database\QueryException $e) {
             // Idempotency race: a concurrent request with the same key inserted first and tripped
-            // the unique (app_id, idempotency_key). Return that winning notification; it already
-            // owns the dispatch.
+            // the unique (app_id, idempotency_key). Return that winning notification if the request
+            // matches; a different request with the same key is still a conflict.
             if ($idempotencyKey !== null) {
                 $existing = Notification::query()->where('app_id', $app->id)->where('idempotency_key', $idempotencyKey)->first();
                 if ($existing !== null) {
-                    return $existing;
+                    return $this->reconcileIdempotent($existing, $fingerprint);
                 }
             }
             throw $e;
@@ -198,6 +203,111 @@ class NotificationService
         });
 
         return $deliveries->count();
+    }
+
+    /**
+     * A safe replay returns the existing notification; a key reused with a different request is a
+     * conflict. The comparison is on the normalized request, not the raw bytes, so cosmetic
+     * reordering of target ids or data keys still counts as the same request.
+     */
+    private function reconcileIdempotent(Notification $existing, string $fingerprint): Notification
+    {
+        if ($this->fingerprintOf($existing) !== $fingerprint) {
+            throw new IdempotencyConflictException;
+        }
+
+        return $existing;
+    }
+
+    /**
+     * @param  array{mode: string, installation_ids?: array<int>, app_user_ids?: array<int>, channels?: array<string>}  $target
+     */
+    private function fingerprint(PushPayload $payload, array $target, ?Carbon $scheduledAt): string
+    {
+        return $this->canonicalFingerprint(
+            (string) $payload->title,
+            (string) $payload->body,
+            is_array($payload->data) ? $payload->data : [],
+            $target,
+            $scheduledAt?->getTimestamp(),
+        );
+    }
+
+    private function fingerprintOf(Notification $notification): string
+    {
+        return $this->canonicalFingerprint(
+            (string) $notification->title,
+            (string) $notification->body,
+            is_array($notification->data) ? $notification->data : [],
+            is_array($notification->target) ? $notification->target : [],
+            $notification->scheduled_at?->getTimestamp(),
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @param  array<string, mixed>  $target
+     */
+    private function canonicalFingerprint(string $title, string $body, array $data, array $target, ?int $scheduledTs): string
+    {
+        $canonical = [
+            'title' => $title,
+            'body' => $body,
+            'data' => $this->normalizeValue($data),
+            'target' => $this->normalizeTarget($target),
+            'scheduled_ts' => $scheduledTs,
+        ];
+
+        return hash('sha256', (string) json_encode($canonical, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+    }
+
+    /**
+     * @param  array<string, mixed>  $target
+     * @return array<string, mixed>
+     */
+    private function normalizeTarget(array $target): array
+    {
+        $out = ['mode' => (string) ($target['mode'] ?? '')];
+
+        if (! empty($target['installation_ids'])) {
+            $ids = array_values(array_unique(array_map('intval', $target['installation_ids'])));
+            sort($ids);
+            $out['installation_ids'] = $ids;
+        }
+        if (! empty($target['app_user_ids'])) {
+            $ids = array_values(array_unique(array_map('intval', $target['app_user_ids'])));
+            sort($ids);
+            $out['app_user_ids'] = $ids;
+        }
+        if (! empty($target['channels'])) {
+            $ch = array_values(array_unique(array_map('strval', $target['channels'])));
+            sort($ch);
+            $out['channels'] = $ch;
+        }
+
+        return $out;
+    }
+
+    /**
+     * Recursively key-sort associative arrays so a reordered data payload hashes the same; lists
+     * keep their order (position is meaningful in a list).
+     */
+    private function normalizeValue(mixed $value): mixed
+    {
+        if (! is_array($value)) {
+            return $value;
+        }
+
+        $isList = array_is_list($value);
+        $out = [];
+        foreach ($value as $key => $inner) {
+            $out[$key] = $this->normalizeValue($inner);
+        }
+        if (! $isList) {
+            ksort($out);
+        }
+
+        return $out;
     }
 
     private function anyProviderConfigured(App $app): bool

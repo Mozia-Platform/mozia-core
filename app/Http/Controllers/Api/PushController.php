@@ -6,6 +6,7 @@ use App\Http\Traits\ApiResponse;
 use App\Services\Push\NotificationService;
 use App\Services\Push\PushPayload;
 use App\Support\AppContext;
+use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
@@ -23,6 +24,7 @@ use Modules\Apps\app\Models\App;
 class PushController extends Controller
 {
     use ApiResponse;
+    use AuthorizesRequests;
 
     public function __construct(
         protected NotificationService $notifications,
@@ -31,6 +33,15 @@ class PushController extends Controller
     /** POST /api/apps/{app}/push/send */
     public function send(Request $request, App $app): JsonResponse
     {
+        // Dashboard principals are gated by the App policy here; key principals are gated by the
+        // push.send capability in AuthenticateWithMoziaKey (capability registry) before reaching
+        // this method. Without this check a bare app member could send from the Dashboard session
+        // even with no push permission (the key path already enforced it, the session path did not).
+        $context = AppContext::fromRequest($request);
+        if ($context?->isDashboardUser()) {
+            $this->authorize('sendPush', $app);
+        }
+
         $validated = $request->validate([
             'title' => 'required|string|max:255',
             'body' => 'required|string|max:4096',
@@ -56,7 +67,6 @@ class PushController extends Controller
             data: $validated['data'] ?? [],
         );
 
-        $context = AppContext::fromRequest($request);
         $scheduledAt = isset($validated['scheduled_at']) ? Carbon::parse($validated['scheduled_at']) : null;
         $idempotencyKey = $validated['idempotency_key'] ?? $request->header('Idempotency-Key');
 

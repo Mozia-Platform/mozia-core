@@ -36,8 +36,72 @@ export type PushPayload = {
     title: string;
     body: string;
     data?: Record<string, unknown>;
+    // Targeting: choose exactly one. `user_ids` is the legacy alias for `app_user_ids`.
+    installation_ids?: number[];
+    app_user_ids?: number[];
     user_ids?: number[];
     channels?: string[];
+    // Scheduling + duplicate-submit protection.
+    scheduled_at?: string | null;
+    idempotency_key?: string;
+};
+
+/** Push-02 provider configuration as the API returns it: presence + non-secret metadata only. */
+export type PushProviderConfig = {
+    id: number;
+    provider: 'fcm' | 'apns';
+    environment: 'sandbox' | 'production';
+    enabled: boolean;
+    version: number;
+    configured: boolean;
+    metadata: Record<string, string>;
+    validated_at: string | null;
+};
+
+/** One device installation as the masked InstallationResource returns it (no raw token). */
+export type PushInstallation = {
+    id: number;
+    app_id: number;
+    device_token_suffix: string | null;
+    device_type: string;
+    app_user_id: number | null;
+    app_user?: { id: number; name: string; email?: string } | null;
+    app_version: string | null;
+    locale: string | null;
+    push_type: 'fcm' | 'apns' | null;
+    created_at: string;
+    updated_at: string;
+};
+
+export type PushNotificationSummary = {
+    id: number;
+    title: string;
+    status: string;
+    scheduled_at: string | null;
+    created_at: string | null;
+    delivery_status_counts?: Record<string, number>;
+};
+
+export type PushProviderAvailability = {
+    fcm: { configured: boolean; enabled: boolean };
+    apns: { configured: boolean; enabled: boolean };
+};
+
+export type PushStats = {
+    installations_total: number;
+    installations_by_push_type: Record<string, number>;
+    provider_availability: PushProviderAvailability;
+    dispatch_schedule_enabled: boolean;
+    delivery_status_counts?: Record<string, number>;
+    oldest_pending_at?: string | null;
+};
+
+export type PushCan = {
+    manageProviders: boolean;
+    viewInstallations: boolean;
+    manageInstallations: boolean;
+    sendPush: boolean;
+    viewPush: boolean;
 };
 
 export type AppOverviewStats = {

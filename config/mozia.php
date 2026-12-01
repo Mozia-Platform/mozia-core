@@ -43,6 +43,12 @@ return [
             'sandbox' => env('MOZIA_APNS_SANDBOX', true),
         ],
 
+        // Deployment-wide kill switch (REL-06). Since Core 1.3.0 push can deliver, so this is true
+        // by default; set MOZIA_PUSH_AVAILABLE=false to turn push off for the whole deployment
+        // (the Dashboard and nav then present it as unavailable and sends 501). Per-app
+        // availability is separate -- see push_provider_configs and NotificationService::create.
+        'available' => (bool) env('MOZIA_PUSH_AVAILABLE', true),
+
         // Operational settings (Push-04/05).
         'send_rate_per_minute' => (int) env('MOZIA_PUSH_SEND_RATE_PER_MINUTE', 120), // per-app
         'history_retention_days' => (int) env('MOZIA_PUSH_HISTORY_RETENTION_DAYS', 30),

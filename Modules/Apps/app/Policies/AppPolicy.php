@@ -117,6 +117,23 @@ class AppPolicy
     }
 
     /**
+     * Determine if the user can send push notifications (compose, cancel, retry). Provider
+     * configuration is separate -- that is the administrative `update` ability.
+     */
+    public function sendPush(User $user, App $app): bool
+    {
+        return $app->userHasPermission($user, Permission::PushSend);
+    }
+
+    /**
+     * Determine if the user can view push delivery history and status counts.
+     */
+    public function viewPush(User $user, App $app): bool
+    {
+        return $app->userHasPermission($user, Permission::PushRead);
+    }
+
+    /**
      * Determine if the user can manage installations (delete).
      */
     public function manageInstallations(User $user, App $app): bool
