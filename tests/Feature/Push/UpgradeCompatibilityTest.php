@@ -16,7 +16,6 @@
  *   - a pre-existing device can be forward-linked to a session without data loss.
  */
 
-use App\Services\Push\PushService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Schema;
 use Modules\Apps\app\Models\App;
@@ -53,8 +52,10 @@ it('leaves a pre-upgrade (1.2.0-shaped) installation valid and unlinked', functi
         ->and((int) $fresh->app_user_id)->toBe($appUser->id)
         ->and($fresh->device_token)->toBe('legacy-device');
 
-    // Push is not silently enabled by the upgrade.
-    expect(app(PushService::class)->isAvailable())->toBeFalse();
+    // Push is not silently enabled by the upgrade: the app has no enabled provider configuration,
+    // so a send still fails closed (PushService::isAvailable() only reflects that provider
+    // implementations are registered, which is always true, not that this app configured one).
+    expect(\App\Models\PushProviderConfig::where('app_id', $app->id)->where('enabled', true)->exists())->toBeFalse();
 });
 
 it('lets a pre-upgrade device be forward-linked to a session without losing it', function () {
