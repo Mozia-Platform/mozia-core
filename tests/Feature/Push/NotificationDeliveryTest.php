@@ -8,7 +8,6 @@
  */
 
 use App\Models\Notification;
-use App\Models\NotificationDelivery;
 use App\Services\Push\NotificationService;
 use App\Services\Push\PushDeliveryStatus;
 use App\Services\Push\PushPayload;

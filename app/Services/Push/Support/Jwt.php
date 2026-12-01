@@ -77,7 +77,7 @@ final class Jwt
         // Skip the total length (short or long form).
         $seqLen = ord($der[$offset++]);
         if ($seqLen & 0x80) {
-            $offset += ($seqLen & 0x7f);
+            $offset += ($seqLen & 0x7F);
         }
         $read = static function (string $der, int &$offset): string {
             if (($der[$offset++] ?? '') !== "\x02") {

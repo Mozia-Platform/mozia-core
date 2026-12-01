@@ -6,7 +6,6 @@
  * secrets, cross-app isolation, disabled-by-default, version bump on rotation.
  */
 
-use App\Models\PushProviderConfig;
 use App\Services\Push\DatabasePushProviderConfigResolver;
 use App\Services\Push\PushProviderConfigService;
 use Illuminate\Foundation\Testing\RefreshDatabase;

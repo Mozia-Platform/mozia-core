@@ -29,7 +29,7 @@ class NotificationService
     /**
      * @param  array{mode: string, installation_ids?: array<int>, app_user_ids?: array<int>, channels?: array<string>}  $target
      *
-     * @throws PushUnavailableException  when no targeted installation has a configured provider
+     * @throws PushUnavailableException when no targeted installation has a configured provider
      */
     public function create(
         App $app,

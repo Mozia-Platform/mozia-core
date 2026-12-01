@@ -120,7 +120,7 @@ class InstallationService
         if ($existing !== null
             && $existing->app_user_id !== null
             && (int) $existing->app_user_id !== (int) $ownerAppUserId) {
-            throw new InstallationOwnershipConflictException();
+            throw new InstallationOwnershipConflictException;
         }
     }
 

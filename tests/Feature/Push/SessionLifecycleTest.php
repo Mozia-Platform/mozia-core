@@ -7,8 +7,6 @@
  * account deletion cascades; multi-device preserved; app-user-target re-validation on delivery.
  */
 
-use App\Models\Notification;
-use App\Models\NotificationDelivery;
 use App\Services\Push\PushDeliveryStatus;
 use Modules\Apps\app\Models\App;
 use Modules\Apps\app\Models\Installation;

@@ -200,7 +200,7 @@ class SendPushNotificationJob implements ShouldQueue
 
     /**
      * @param  array<string, mixed>  $attributes
-     * @return int  rows written (0 means a newer attempt owns the row)
+     * @return int rows written (0 means a newer attempt owns the row)
      */
     private function fencedUpdate(string $token, array $attributes): int
     {

@@ -21,7 +21,7 @@ class PushProviderConfigService
      * Create or replace an app's configuration for a provider+environment. Bumps the version when
      * the secret changes (rotation), so the FCM/APNs token caches keyed on the version expire.
      *
-     * @param  array<string, mixed>  $secret    FCM: service-account fields; APNs: {p8_key}
+     * @param  array<string, mixed>  $secret  FCM: service-account fields; APNs: {p8_key}
      * @param  array<string, mixed>  $metadata  FCM: {project_id}; APNs: {team_id,key_id,bundle_id}
      */
     public function put(App $app, string $provider, string $environment, array $secret, array $metadata): PushProviderConfig

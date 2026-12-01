@@ -12,8 +12,8 @@ final class PushProviderCredentials
 {
     /**
      * @param  'sandbox'|'production'  $environment
-     * @param  array<string, mixed>  $secret   Provider-specific secret material (service-account JSON for FCM; .p8 key + key id for APNs). Never logged.
-     * @param  array<string, mixed>  $metadata Non-secret config (FCM project id; APNs team id / bundle id). Safe to log.
+     * @param  array<string, mixed>  $secret  Provider-specific secret material (service-account JSON for FCM; .p8 key + key id for APNs). Never logged.
+     * @param  array<string, mixed>  $metadata  Non-secret config (FCM project id; APNs team id / bundle id). Safe to log.
      */
     public function __construct(
         public readonly string $provider,

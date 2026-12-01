@@ -20,7 +20,6 @@ use App\Services\NullQuotaService;
 use App\Services\NullQuotaUsageTracker;
 use App\Services\Push\DatabasePushProviderConfigResolver;
 use App\Services\Push\PushProviderConfigResolverInterface;
-
 use App\Support\Database\Dialect\DialectResolver;
 use App\Support\Database\MySql\MoziaMariaDbConnection;
 use App\Support\Database\MySql\MoziaMySqlConnection;

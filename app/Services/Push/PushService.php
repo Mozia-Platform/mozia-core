@@ -2,8 +2,6 @@
 
 namespace App\Services\Push;
 
-use App\Exceptions\Push\PushUnavailableException;
-use Illuminate\Support\Facades\Log;
 use Modules\Apps\app\Models\App;
 use Modules\Apps\app\Models\Installation;
 
