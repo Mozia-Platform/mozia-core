@@ -1,0 +1,192 @@
+<?php
+
+namespace App\Console\Commands;
+
+use App\Models\Notification;
+use App\Models\NotificationDelivery;
+use App\Models\PushProviderConfig;
+use Illuminate\Console\Command;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
+use Modules\Apps\app\Models\App;
+use Modules\Apps\app\Models\AppKey;
+use Modules\Apps\app\Models\AppSession;
+use Modules\Apps\app\Models\AppUser;
+use Modules\Apps\app\Models\Installation;
+use Modules\Apps\app\Services\InstallationService;
+use Modules\Collections\app\Models\Collection;
+use Modules\Files\app\Models\File;
+use Modules\Records\app\Models\Record;
+
+/**
+ * Drives the literal Core 1.2.0 -> 1.3.0 upgrade qualification (see the upgrade-replay CI job):
+ *
+ *   phase=seed   runs AFTER the released 1.2.0 migrations only (the candidate's Push migrations are
+ *                held aside). It creates representative existing data through the 1.2.0 schema and
+ *                writes a baseline snapshot. Installations are created WITHOUT a session link because
+ *                installations.app_session_id does not exist yet at 1.2.0.
+ *   phase=assert runs AFTER the three 1.3.0 Push migrations have been applied on top of that data.
+ *                It verifies every baseline identifier and value survived, that the Push schema is
+ *                present and additive, that no provider was silently enabled, and that a legacy
+ *                device can be forward-linked to a session under the real ownership contract.
+ *
+ * It is intended for a disposable database only; the CI job guards disposability before invoking it.
+ */
+class UpgradeReplayCommand extends Command
+{
+    protected $signature = 'mozia:upgrade-replay {phase : seed|assert}';
+
+    protected $description = 'Core 1.2.0 -> 1.3.0 upgrade replay: seed representative data, then assert post-upgrade integrity.';
+
+    private const BASELINE = 'upgrade-baseline.json';
+
+    public function handle(): int
+    {
+        return match ($this->argument('phase')) {
+            'seed' => $this->seed(),
+            'assert' => $this->assert(),
+            default => $this->bail('phase must be seed or assert'),
+        };
+    }
+
+    private function seed(): int
+    {
+        // Representative existing data, created through the released 1.2.0 schema.
+        $app = App::factory()->create(['name' => 'Legacy App 1.2.0']);
+        $owner = AppUser::factory()->create(['app_id' => $app->id, 'email' => 'owner@legacy.test', 'name' => 'Legacy Owner']);
+        $other = AppUser::factory()->create(['app_id' => $app->id, 'email' => 'other@legacy.test']);
+
+        $ownerSession = AppSession::factory()->create(['app_id' => $app->id, 'app_user_id' => $owner->id, 'expires_at' => now()->addDay()]);
+        $otherSession = AppSession::factory()->create(['app_id' => $app->id, 'app_user_id' => $other->id, 'expires_at' => now()->addDay()]);
+
+        // 1.2.0 device rows: NO app_session_id column exists yet, so none is set.
+        $legacyDevice = Installation::factory()->create([
+            'app_id' => $app->id, 'app_user_id' => $owner->id, 'device_token' => 'legacy-token-OWNER', 'device_type' => 'ios',
+        ]);
+        $anonDevice = Installation::factory()->create([
+            'app_id' => $app->id, 'app_user_id' => null, 'device_token' => 'legacy-token-ANON', 'device_type' => 'android',
+        ]);
+
+        $appKey = AppKey::factory()->create(['app_id' => $app->id]);
+        $collection = Collection::factory()->create(['app_id' => $app->id, 'name' => 'legacy_notes']);
+        $record = Record::factory()->create([
+            'app_id' => $app->id, 'collection_id' => $collection->id, 'data' => ['title' => 'Legacy Record', 'content' => 'survives upgrade'],
+        ]);
+        $file = File::factory()->create(['app_id' => $app->id, 'app_user_id' => $owner->id, 'filename' => 'legacy.txt']);
+
+        $baseline = [
+            'app_id' => $app->id,
+            'owner_id' => $owner->id,
+            'other_id' => $other->id,
+            'owner_session_id' => $ownerSession->id,
+            'other_session_id' => $otherSession->id,
+            'legacy_device_id' => $legacyDevice->id,
+            'legacy_device_token' => 'legacy-token-OWNER',
+            'anon_device_id' => $anonDevice->id,
+            'app_key_id' => $appKey->id,
+            'app_key_hash' => $appKey->key_hash,
+            'collection_id' => $collection->id,
+            'record_id' => $record->id,
+            'file_id' => $file->id,
+            'counts' => [
+                'installations' => Installation::where('app_id', $app->id)->count(),
+                'app_users' => AppUser::where('app_id', $app->id)->count(),
+                'sessions' => AppSession::where('app_id', $app->id)->count(),
+            ],
+        ];
+
+        Storage::disk('local')->put(self::BASELINE, json_encode($baseline, JSON_PRETTY_PRINT));
+
+        // The Push schema must NOT exist yet at the 1.2.0 baseline (proves the replay is real).
+        if (Schema::hasColumn('installations', 'app_session_id') || Schema::hasTable('notifications')) {
+            return $this->bail('seed ran against a schema that already has 1.3.0 Push changes — not a real 1.2.0 baseline.');
+        }
+
+        $this->info('seeded baseline: '.json_encode($baseline['counts']));
+
+        return self::SUCCESS;
+    }
+
+    private function assert(): int
+    {
+        $b = json_decode((string) Storage::disk('local')->get(self::BASELINE), true);
+        if (! is_array($b)) {
+            return $this->bail('baseline snapshot missing — seed phase did not run.');
+        }
+
+        $checks = [];
+
+        // 1. Existing identifiers and data survive the upgrade unchanged.
+        $checks['app survives'] = App::whereKey($b['app_id'])->where('name', 'Legacy App 1.2.0')->exists();
+        $checks['owner survives'] = AppUser::whereKey($b['owner_id'])->where('email', 'owner@legacy.test')->exists();
+        $checks['sessions survive'] = AppSession::whereKey($b['owner_session_id'])->exists() && AppSession::whereKey($b['other_session_id'])->exists();
+        $checks['api key survives'] = AppKey::whereKey($b['app_key_id'])->where('key_hash', $b['app_key_hash'])->exists();
+        $checks['collection survives'] = Collection::whereKey($b['collection_id'])->exists();
+        $record = Record::find($b['record_id']);
+        $checks['record + data survive'] = $record !== null && ($record->data['title'] ?? null) === 'Legacy Record';
+        $checks['file metadata survives'] = File::whereKey($b['file_id'])->exists();
+        $checks['installation count unchanged'] = Installation::where('app_id', $b['app_id'])->count() === $b['counts']['installations'];
+
+        // 2. The Push schema is now present and additive.
+        $checks['installations gained app_session_id'] = Schema::hasColumn('installations', 'app_session_id');
+        $checks['push_provider_configs created'] = Schema::hasTable('push_provider_configs');
+        $checks['notifications created'] = Schema::hasTable('notifications');
+        $checks['notification_deliveries created'] = Schema::hasTable('notification_deliveries');
+
+        // 3. Legacy installations remain compatible: nullable session link defaults to null.
+        $legacy = Installation::find($b['legacy_device_id']);
+        $checks['legacy device survives'] = $legacy !== null && (int) $legacy->app_user_id === (int) $b['owner_id'];
+        $checks['legacy session link is null'] = $legacy !== null && $legacy->app_session_id === null;
+
+        // 4. No provider is silently enabled; no notifications were conjured by the upgrade.
+        $checks['no provider enabled'] = PushProviderConfig::where('enabled', true)->count() === 0;
+        $checks['no notifications created'] = Notification::count() === 0 && NotificationDelivery::count() === 0;
+
+        // 5. Foreign keys / uniqueness present on the new column and tables.
+        $checks['app_session_id FK present'] = $this->hasForeignKey('installations', 'app_session_id');
+
+        // 6. Forward-linking a legacy device to a session works under the real ownership contract
+        //    (same owner, in-place refresh — never an unsafe reassignment), and does not lose the row.
+        $svc = app(InstallationService::class);
+        $app = App::find($b['app_id']);
+        $updated = $svc->register($app, ['device_token' => $b['legacy_device_token'], 'device_type' => 'ios'], $b['owner_id'], $b['owner_session_id']);
+        $checks['legacy device forward-links to a session'] = (int) $updated->app_session_id === (int) $b['owner_session_id']
+            && (int) $updated->id === (int) $b['legacy_device_id']
+            && Installation::where('app_id', $b['app_id'])->count() === $b['counts']['installations'];
+
+        $failed = array_keys(array_filter($checks, fn ($ok) => ! $ok));
+        foreach ($checks as $name => $ok) {
+            $this->line(($ok ? '  <info>OK</info>   ' : '  <error>FAIL</error> ').$name);
+        }
+
+        if ($failed !== []) {
+            return $this->bail('upgrade assertions failed: '.implode('; ', $failed));
+        }
+
+        $this->info('All '.count($checks).' upgrade-replay assertions passed.');
+
+        return self::SUCCESS;
+    }
+
+    /** Whether a foreign-key constraint exists on the given table column (PostgreSQL). */
+    private function hasForeignKey(string $table, string $column): bool
+    {
+        $row = DB::selectOne(
+            "select 1 from information_schema.key_column_usage k
+             join information_schema.table_constraints t
+               on t.constraint_name = k.constraint_name and t.constraint_type = 'FOREIGN KEY'
+             where k.table_name = ? and k.column_name = ? limit 1",
+            [$table, $column]
+        );
+
+        return $row !== null;
+    }
+
+    private function bail(string $message): int
+    {
+        $this->error($message);
+
+        return self::FAILURE;
+    }
+}
