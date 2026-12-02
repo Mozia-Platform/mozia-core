@@ -44,10 +44,28 @@ class UpgradeReplayCommand extends Command
     public function handle(): int
     {
         return match ($this->argument('phase')) {
+            'guard' => $this->guard(),
             'seed' => $this->seed(),
             'assert' => $this->assert(),
-            default => $this->bail('phase must be seed or assert'),
+            default => $this->bail('phase must be guard, seed or assert'),
         };
+    }
+
+    /**
+     * Portable fail-closed disposability guard (engine-agnostic): refuse to run the destructive
+     * replay unless the target database is EMPTY. The CI job additionally asserts the throwaway
+     * credential sentinel before calling this.
+     */
+    private function guard(): int
+    {
+        $tables = DB::getSchemaBuilder()->getTables();
+        $count = is_countable($tables) ? count($tables) : 0;
+        if ($count !== 0) {
+            return $this->bail("GUARD: refusing — target database is not empty ({$count} tables).");
+        }
+        $this->info('guard: target database is empty ('.DB::getDriverName().').');
+
+        return self::SUCCESS;
     }
 
     private function seed(): int
@@ -169,14 +187,20 @@ class UpgradeReplayCommand extends Command
         return self::SUCCESS;
     }
 
-    /** Whether a foreign-key constraint exists on the given table column (PostgreSQL). */
+    /** Whether a foreign-key constraint exists on the given table column (PostgreSQL/MySQL/MariaDB). */
     private function hasForeignKey(string $table, string $column): bool
     {
+        // table_schema is 'public' on PostgreSQL (current_schema()) and the database name on
+        // MySQL/MariaDB (database()); scope the join to one schema so constraint-name reuse across
+        // schemas (MySQL) cannot produce a false positive.
+        $schemaExpr = DB::getDriverName() === 'pgsql' ? 'current_schema()' : 'database()';
         $row = DB::selectOne(
             "select 1 from information_schema.key_column_usage k
              join information_schema.table_constraints t
-               on t.constraint_name = k.constraint_name and t.constraint_type = 'FOREIGN KEY'
-             where k.table_name = ? and k.column_name = ? limit 1",
+               on t.constraint_name = k.constraint_name
+              and t.table_schema = k.table_schema
+              and t.constraint_type = 'FOREIGN KEY'
+             where k.table_name = ? and k.column_name = ? and k.table_schema = {$schemaExpr} limit 1",
             [$table, $column]
         );
 
