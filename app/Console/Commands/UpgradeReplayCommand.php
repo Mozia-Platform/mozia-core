@@ -5,6 +5,8 @@ namespace App\Console\Commands;
 use App\Models\Notification;
 use App\Models\NotificationDelivery;
 use App\Models\PushProviderConfig;
+use App\Support\Database\Dialect\DialectResolver;
+use App\Support\Database\Dialect\Engine;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -63,9 +65,15 @@ class UpgradeReplayCommand extends Command
         if ($count !== 0) {
             return $this->bail("GUARD: refusing — target database is not empty ({$count} tables).");
         }
-        $this->info('guard: target database is empty ('.DB::getDriverName().').');
+        $this->info('guard: target database is empty ('.$this->engine()->value.').');
 
         return self::SUCCESS;
+    }
+
+    /** The connected engine, resolved through the dialect (never an inline driver-name check). */
+    private function engine(): Engine
+    {
+        return app(DialectResolver::class)->for(DB::connection())->engine();
     }
 
     private function seed(): int
@@ -193,7 +201,7 @@ class UpgradeReplayCommand extends Command
         // table_schema is 'public' on PostgreSQL (current_schema()) and the database name on
         // MySQL/MariaDB (database()); scope the join to one schema so constraint-name reuse across
         // schemas (MySQL) cannot produce a false positive.
-        $schemaExpr = DB::getDriverName() === 'pgsql' ? 'current_schema()' : 'database()';
+        $schemaExpr = $this->engine() === Engine::Postgres ? 'current_schema()' : 'database()';
         $row = DB::selectOne(
             "select 1 from information_schema.key_column_usage k
              join information_schema.table_constraints t
