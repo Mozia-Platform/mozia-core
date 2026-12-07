@@ -4,6 +4,11 @@
 
 Push notifications (self-hosted, bring-your-own-credentials):
 
+> **Push notifications ship as BETA / experimental.** Real-device APNs/FCM delivery has not been
+> independently verified. `provider_accepted` means the provider accepted the request, not that the
+> device received the notification; duplicate delivery is possible and there is no exactly-once
+> guarantee. Push is not production-stable in this release.
+
 - FCM HTTP v1 and APNs providers; per-app encrypted, write-only BYOC credentials (redacted in responses).
 - Session-scoped installation self-management (`/api/apps/{app}/me/installation`), masked device tokens,
   and server-key send (`push.send`) gated by capability (keys) or the dashboard push policy.
