@@ -2,8 +2,10 @@
 
 namespace Modules\Records\app\Services;
 
+use App\Contracts\DomainEventOutbox;
 use App\Contracts\QuotaServiceInterface;
 use App\Contracts\QuotaUsageTrackerInterface;
+use App\Enums\WebhookEventType;
 use App\Events\RecordCreated;
 use App\Events\RecordDeleted;
 use App\Events\RecordUpdated;
@@ -52,7 +54,28 @@ class RecordService
         protected QuotaServiceInterface $quotaService,
         protected LegacyRelationDeleteRules $legacyDeleteRules,
         protected RelationWriteLocks $relationLocks,
+        protected DomainEventOutbox $outbox,
     ) {}
+
+    /**
+     * Capture a record domain event into the transactional outbox, on the SAME connection as the
+     * mutation (so it commits atomically). A dedicated ULID per write is the idempotency key; a
+     * rolled-back attempt discards its row, and the Null binding makes this a no-op when webhooks
+     * are unavailable. Payload is metadata-first (empty this release) — never the record body.
+     */
+    protected function recordToOutbox(WebhookEventType $type, App $app, Record $record): void
+    {
+        $this->outbox->record(
+            (string) \Illuminate\Support\Str::ulid(),
+            $type->value,
+            (int) $app->id,
+            'record',
+            (int) $record->id,
+            $record->collection_id !== null ? (int) $record->collection_id : null,
+            \Illuminate\Support\Carbon::now(),
+            [],
+        );
+    }
 
     /**
      * Query records for a collection using the Parse-style query engine.
@@ -290,6 +313,9 @@ class RecordService
                 $app, $collection, CloudHook::EVENT_AFTER_SAVE, $record->data ?? [], $context,
             );
 
+            // Transactional outbox: commits atomically with the record write (REL 1.4.0 webhooks).
+            $this->recordToOutbox(WebhookEventType::RecordCreated, $app, $record);
+
             return $record;
         }, self::WRITE_ATTEMPTS);
 
@@ -441,7 +467,14 @@ class RecordService
                 }
             }
 
-            return $this->repository->update($record, $updateData);
+            $updated = $this->repository->update($record, $updateData);
+
+            // Transactional outbox: atomic with the update (REL 1.4.0 webhooks).
+            if ($app) {
+                $this->recordToOutbox(WebhookEventType::RecordUpdated, $app, $updated);
+            }
+
+            return $updated;
         }, self::WRITE_ATTEMPTS);
 
         if ($app) {
@@ -504,8 +537,13 @@ class RecordService
                 );
             }
 
+            // Transactional outbox: atomic with the (soft) delete (REL 1.4.0 webhooks).
+            if ($result && $app) {
+                $this->recordToOutbox(WebhookEventType::RecordDeleted, $app, $record);
+            }
+
             return $result;
-        });
+        }, self::WRITE_ATTEMPTS);
 
         if ($result && $app) {
             event(new RecordDeleted($app, $record));

@@ -79,6 +79,21 @@ class AppServiceProvider extends ServiceProvider
             $this->app->singleton(PushProviderConfigResolverInterface::class, DatabasePushProviderConfigResolver::class);
         }
 
+        // Transactional outbox for domain events (REL 1.4.0 webhooks). Core mutation services
+        // depend only on the interface; it resolves to the database outbox when webhooks are
+        // available (and the implementation is present), otherwise to a no-op — so Core has no
+        // behavioural dependency on the Webhooks feature. mozia-cloud may bind its own first.
+        if (! $this->app->bound(\App\Contracts\DomainEventOutbox::class)) {
+            $this->app->singleton(\App\Contracts\DomainEventOutbox::class, function ($app) {
+                if ((bool) config('mozia.webhooks.available', true)
+                    && class_exists(\App\Services\Webhooks\Outbox\DatabaseWebhookOutbox::class)) {
+                    return $app->make(\App\Services\Webhooks\Outbox\DatabaseWebhookOutbox::class);
+                }
+
+                return new \App\Services\Webhooks\NullDomainEventOutbox();
+            });
+        }
+
         $this->configureRouteParameterPatterns();
     }
 
