@@ -94,6 +94,29 @@ class AppServiceProvider extends ServiceProvider
             });
         }
 
+        // SSRF-safe outbound transport for webhook deliveries (REL 1.4.0). The resolver and IP
+        // policy are singletons; the transport binds destination validation to the actual
+        // connection (CURLOPT_RESOLVE pinning). mozia-cloud may override any of these first.
+        if (! $this->app->bound(\App\Services\Webhooks\Transport\DnsResolver::class)) {
+            $this->app->singleton(
+                \App\Services\Webhooks\Transport\DnsResolver::class,
+                \App\Services\Webhooks\Transport\SystemDnsResolver::class,
+            );
+        }
+        $this->app->singleton(
+            \App\Services\Webhooks\Transport\IpAddressPolicy::class,
+            static fn () => \App\Services\Webhooks\Transport\IpAddressPolicy::fromConfig(),
+        );
+        if (! $this->app->bound(\App\Services\Webhooks\Transport\WebhookTransport::class)) {
+            $this->app->singleton(
+                \App\Services\Webhooks\Transport\WebhookTransport::class,
+                static fn ($app) => \App\Services\Webhooks\Transport\SafeCurlWebhookTransport::fromConfig(
+                    $app->make(\App\Services\Webhooks\Transport\DnsResolver::class),
+                    $app->make(\App\Services\Webhooks\Transport\IpAddressPolicy::class),
+                ),
+            );
+        }
+
         $this->configureRouteParameterPatterns();
     }
 

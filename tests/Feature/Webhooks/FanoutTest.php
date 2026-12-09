@@ -9,7 +9,7 @@ use App\Services\Webhooks\WebhookDeliveryStatus;
 use Modules\Apps\app\Models\App;
 use Modules\Collections\app\Models\Collection;
 
-uses(Tests\TestCase::class, Illuminate\Foundation\Testing\RefreshDatabase::class);
+uses(Illuminate\Foundation\Testing\RefreshDatabase::class);
 
 beforeEach(function (): void {
     // See OutboxCaptureTest: the symlinked vendor roots base_path at the 1.3.0 checkout, so apply

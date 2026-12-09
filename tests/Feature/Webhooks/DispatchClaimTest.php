@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Bus;
 use Modules\Apps\app\Models\App;
 
-uses(Tests\TestCase::class, Illuminate\Foundation\Testing\RefreshDatabase::class);
+uses(Illuminate\Foundation\Testing\RefreshDatabase::class);
 
 beforeEach(function (): void {
     // See OutboxCaptureTest: the symlinked vendor roots base_path at the 1.3.0 checkout, so apply
@@ -123,9 +123,12 @@ it('re-dispatches a due queued delivery and skips one scheduled for the future',
     $event = WebhookEvent::factory()->for($app)->dispatched()->create();
     $sub = WebhookSubscription::factory()->for($app)->create();
 
+    // Two deliveries to the same subscription for DISTINCT events (the unique
+    // (webhook_event_id, subscription_id) allows one delivery per event per subscription).
+    $event2 = WebhookEvent::factory()->for($app)->dispatched()->create();
     $due = WebhookDelivery::factory()->for($event, 'event')->for($sub, 'subscription')->for($app)
         ->status(WebhookDeliveryStatus::RetryPending)->create(['next_attempt_at' => now()->subMinute()]);
-    $future = WebhookDelivery::factory()->for($event, 'event')->for($sub, 'subscription')->for($app)
+    $future = WebhookDelivery::factory()->for($event2, 'event')->for($sub, 'subscription')->for($app)
         ->status(WebhookDeliveryStatus::RetryPending)->create(['next_attempt_at' => now()->addHour()]);
 
     Artisan::call('mozia:webhook-dispatch');
