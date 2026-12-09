@@ -45,6 +45,9 @@ final class WebhookFanoutService
                 [
                     'app_id' => $event->app_id,
                     'event_id' => $event->event_id,
+                    // Snapshot the destination under the subscription config trusted at fan-out; a
+                    // later url change cannot redirect this already-queued delivery (§18.12).
+                    'target_url' => $subscription->url,
                     'status' => WebhookDeliveryStatus::Queued->value,
                     'attempts' => 0,
                     'next_attempt_at' => now(),

@@ -139,8 +139,13 @@ class SendWebhookDeliveryJob implements ShouldQueue
             WebhookSigner::HEADER_SIGNATURE => $signer->sign($secret, $timestamp, $rawBody),
         ];
 
+        // Deliver to the url snapshotted on the delivery at fan-out, NOT the live subscription url, so
+        // an endpoint change after queueing cannot redirect this delivery (§18.12). Fall back to the
+        // subscription url only if an older row has no snapshot. The SSRF transport re-validates it.
+        $targetUrl = filled($delivery->target_url) ? (string) $delivery->target_url : (string) $subscription->url;
+
         $response = $transport->send(
-            (string) $subscription->url,
+            $targetUrl,
             $rawBody,
             $headers,
             (int) config('mozia.webhooks.connect_timeout', 5),

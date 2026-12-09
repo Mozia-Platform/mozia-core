@@ -23,6 +23,11 @@ return new class extends Migration
             $table->foreignId('app_id')->constrained('apps')->cascadeOnDelete();
             // The event ULID, duplicated here for receiver dedup and history queries.
             $table->string('event_id');
+            // Destination URL snapshotted at fan-out, under the subscription config trusted at that
+            // moment. A worker delivers to THIS url, never re-reading the live subscription url, so a
+            // later endpoint change cannot redirect an already-queued delivery to another destination
+            // (Core 1.4.0 §18.12). Still re-validated by the SSRF transport at connect time.
+            $table->string('target_url', 2048)->nullable();
             $table->string('status')->default('queued');
             $table->unsignedInteger('attempts')->default(0);
             $table->timestamp('next_attempt_at')->nullable();

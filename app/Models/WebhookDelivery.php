@@ -25,7 +25,7 @@ class WebhookDelivery extends Model
     use HasFactory;
 
     protected $fillable = [
-        'webhook_event_id', 'subscription_id', 'app_id', 'event_id', 'status', 'attempts',
+        'webhook_event_id', 'subscription_id', 'app_id', 'event_id', 'target_url', 'status', 'attempts',
         'next_attempt_at', 'claimed_at', 'claimed_by', 'last_attempt_at', 'last_status_code',
         'last_error_code', 'response_summary', 'delivered_at',
     ];
