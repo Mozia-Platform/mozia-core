@@ -134,6 +134,24 @@ class AppPolicy
     }
 
     /**
+     * Determine if the user can manage webhook subscriptions: create, edit, enable/disable, rotate
+     * the signing secret, delete, manually retry a delivery, and send a test delivery.
+     */
+    public function manageWebhooks(User $user, App $app): bool
+    {
+        return $app->userHasPermission($user, Permission::WebhooksManage);
+    }
+
+    /**
+     * Determine if the user can view webhook subscriptions and their delivery history. Reading
+     * never exposes the signing secret.
+     */
+    public function viewWebhooks(User $user, App $app): bool
+    {
+        return $app->userHasPermission($user, Permission::WebhooksRead);
+    }
+
+    /**
      * Determine if the user can manage installations (delete).
      */
     public function manageInstallations(User $user, App $app): bool

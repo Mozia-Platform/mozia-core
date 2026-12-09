@@ -127,6 +127,11 @@ function getAppNavGroups(
                     icon: Bell,
                 },
                 {
+                    title: 'Webhooks',
+                    href: `/apps/${appId}/webhooks`,
+                    icon: Webhook,
+                },
+                {
                     title: 'Cloud functions',
                     href: `/apps/${appId}/cloud-code/functions`,
                     icon: Cloud,
@@ -219,6 +224,7 @@ function getAppNavGroups(
     // answer (and say why), so existing data stays reachable by URL.
     const unavailable = new Set<string>([
         ...(features.push ? [] : [`/apps/${appId}/push`]),
+        ...(features.webhooks ? [] : [`/apps/${appId}/webhooks`]),
         ...(features.cloudCode
             ? []
             : [

@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\WebhookController;
 use Illuminate\Support\Facades\Route;
 use Modules\Apps\app\Http\Controllers\AppAuthController;
 use Modules\Apps\app\Http\Controllers\AppController;
@@ -101,6 +102,23 @@ Route::middleware(['mozia.api-key', 'mozia.scope'])->prefix('apps')->group(funct
     Route::put('/{app}/push/providers/{config}', [PushProviderConfigController::class, 'setEnabled'])->name('api.push.providers.update');
     Route::post('/{app}/push/providers/{config}/validate', [PushProviderConfigController::class, 'validateConfig'])->name('api.push.providers.validate');
     Route::delete('/{app}/push/providers/{config}', [PushProviderConfigController::class, 'destroy'])->name('api.push.providers.destroy');
+
+    // Webhooks (Core 1.4.0) — privileged management API. Key principals are gated by the
+    // webhooks.read / webhooks.manage capabilities (registry); dashboard sessions by the App policy
+    // in the controller. {webhook}/{delivery} are app-scoped by EnsureResourceBelongsToApp
+    // (mozia.scope) and re-checked in the controller.
+    Route::get('/{app}/webhooks', [WebhookController::class, 'index'])->name('api.webhooks.index');
+    Route::post('/{app}/webhooks', [WebhookController::class, 'store'])->name('api.webhooks.store');
+    Route::get('/{app}/webhooks/{webhook}', [WebhookController::class, 'show'])->name('api.webhooks.show');
+    Route::patch('/{app}/webhooks/{webhook}', [WebhookController::class, 'update'])->name('api.webhooks.update');
+    Route::post('/{app}/webhooks/{webhook}/enable', [WebhookController::class, 'enable'])->name('api.webhooks.enable');
+    Route::post('/{app}/webhooks/{webhook}/disable', [WebhookController::class, 'disable'])->name('api.webhooks.disable');
+    Route::post('/{app}/webhooks/{webhook}/rotate-secret', [WebhookController::class, 'rotateSecret'])->name('api.webhooks.rotate');
+    Route::delete('/{app}/webhooks/{webhook}', [WebhookController::class, 'destroy'])->name('api.webhooks.destroy');
+    Route::get('/{app}/webhooks/{webhook}/deliveries', [WebhookController::class, 'deliveries'])->name('api.webhooks.deliveries');
+    Route::get('/{app}/webhooks/{webhook}/deliveries/{delivery}', [WebhookController::class, 'showDelivery'])->name('api.webhooks.deliveries.show');
+    Route::post('/{app}/webhooks/{webhook}/deliveries/{delivery}/retry', [WebhookController::class, 'retryDelivery'])->name('api.webhooks.deliveries.retry');
+    Route::post('/{app}/webhooks/{webhook}/test', [WebhookController::class, 'test'])->name('api.webhooks.test');
 
     // Plugins (marketplace)
     Route::get('/{app}/plugins', [\App\Http\Controllers\Api\PluginController::class, 'indexForApp'])->middleware('mozia.log-request')->name('api.plugins.index-for-app');
