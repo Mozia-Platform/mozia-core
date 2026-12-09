@@ -2,6 +2,8 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\WebhookDelivery;
+use App\Models\WebhookSubscription;
 use Closure;
 use Illuminate\Http\Request;
 use Modules\Apps\app\Models\App;
@@ -11,8 +13,8 @@ use Modules\Records\app\Models\Record;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * Ensures that route-model-bound resources (collection, record, file)
- * belong to the resolved {app} in the URL, preventing cross-app leakage.
+ * Ensures that route-model-bound resources (collection, record, file, webhook subscription,
+ * webhook delivery) belong to the resolved {app} in the URL, preventing cross-app leakage.
  */
 class EnsureResourceBelongsToApp
 {
@@ -43,6 +45,22 @@ class EnsureResourceBelongsToApp
         $file = $request->route('file');
         if ($file instanceof File && $file->app_id !== $app->id) {
             abort(404, 'Resource not found.');
+        }
+
+        $webhook = $request->route('webhook');
+        if ($webhook instanceof WebhookSubscription && $webhook->app_id !== $app->id) {
+            abort(404, 'Resource not found.');
+        }
+
+        $delivery = $request->route('delivery');
+        if ($delivery instanceof WebhookDelivery) {
+            if ($delivery->app_id !== $app->id) {
+                abort(404, 'Resource not found.');
+            }
+
+            if ($webhook instanceof WebhookSubscription && $delivery->subscription_id !== $webhook->id) {
+                abort(404, 'Resource not found.');
+            }
         }
 
         return $next($request);
