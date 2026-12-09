@@ -62,6 +62,7 @@ class HandleInertiaRequests extends Middleware
             // this only keeps the UI from presenting it as available.
             'features' => fn (): array => [
                 'push' => app(PushService::class)->isAvailable(),
+                'webhooks' => (bool) config('mozia.webhooks.available'),
                 'cloudCode' => false,
                 'devtools' => (bool) config('mozia.devtools.enabled'),
             ],

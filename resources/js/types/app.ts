@@ -107,6 +107,49 @@ export type PushCan = {
     viewPush: boolean;
 };
 
+// ---------------------------------------------------------------------------
+// Webhooks (Core 1.4.0)
+// ---------------------------------------------------------------------------
+
+/** A webhook subscription as safeMetadata() returns it — never includes the signing secret. */
+export type WebhookSubscription = {
+    id: number;
+    name: string | null;
+    url: string;
+    events: string[];
+    collection_id: number | null;
+    enabled: boolean;
+    secret_version: number;
+    created_at: string | null;
+    updated_at: string | null;
+};
+
+/** One delivery attempt record as safeFields() returns it — bounded, redacted, no secret. */
+export type WebhookDelivery = {
+    id: number;
+    event_id: string;
+    subscription_id: number;
+    status: string;
+    attempts: number;
+    last_status_code: number | null;
+    last_error_code: string | null;
+    response_summary: string | null;
+    next_attempt_at: string | null;
+    last_attempt_at: string | null;
+    delivered_at: string | null;
+    created_at: string | null;
+};
+
+export type WebhookCollectionOption = {
+    id: number;
+    name: string;
+};
+
+export type WebhookCan = {
+    manage: boolean;
+    read: boolean;
+};
+
 export type AppOverviewStats = {
     collections_count: number;
     records_count: number;

@@ -221,6 +221,52 @@ class PlatformPageController extends Controller
         return $stats;
     }
 
+    /**
+     * Webhooks management page. Mirrors push(): a read-level gate gets you in, and every block
+     * carries its own ability so the page never offers more than the API grants. The signing secret
+     * is NEVER a page prop — it is revealed once, inline, by the create/rotate API calls the page
+     * makes, and never re-serialized on reload.
+     */
+    public function webhooks(App $app): InertiaResponse
+    {
+        $this->authorize('viewWebhooks', $app);
+
+        $user = request()->user();
+
+        $can = [
+            'manage' => $user?->can('manageWebhooks', $app) ?? false,
+            'read' => $user?->can('viewWebhooks', $app) ?? false,
+        ];
+
+        // Subscriptions are only sent when the viewer may read them, and only ever as safeMetadata()
+        // (no signing secret, by construction). Delivery history is loaded lazily per subscription
+        // through the read-gated API, so the initial payload stays small.
+        $subscriptions = $can['read']
+            ? \App\Models\WebhookSubscription::where('app_id', $app->id)
+                ->orderByDesc('id')
+                ->limit(100)
+                ->get()
+                ->map(fn (\App\Models\WebhookSubscription $s): array => $s->safeMetadata())
+                ->all()
+            : [];
+
+        // Collections for the optional per-collection event scope in the create/edit form.
+        $collections = Collection::where('app_id', $app->id)
+            ->orderBy('name')
+            ->get(['id', 'name'])
+            ->map(fn (Collection $c): array => ['id' => $c->id, 'name' => $c->name])
+            ->all();
+
+        return Inertia::render('apps/webhooks/index', [
+            'app' => new AppResource($app),
+            'subscriptions' => $subscriptions,
+            'collections' => $collections,
+            'eventTypes' => \App\Enums\WebhookEventType::values(),
+            'webhooksAvailable' => (bool) config('mozia.webhooks.available'),
+            'can' => $can,
+        ]);
+    }
+
     public function cloudFunctions(App $app): InertiaResponse
     {
         $this->authorize('manageCloudCode', $app);
