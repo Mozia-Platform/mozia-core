@@ -62,7 +62,12 @@ it('re-queues a failed delivery and dispatches the delivery job', function () {
         ->and($fresh->next_attempt_at)->not->toBeNull()
         ->and($fresh->claimed_at)->toBeNull();
 
-    Bus::assertDispatched(SendWebhookDeliveryJob::class);
+    // The delivery job is dispatched for exactly this delivery id (constructor is
+    // SendWebhookDeliveryJob(public int $deliveryId), confirmed with the delivery agent).
+    Bus::assertDispatched(
+        SendWebhookDeliveryJob::class,
+        fn (SendWebhookDeliveryJob $job): bool => $job->deliveryId === $delivery->id,
+    );
 });
 
 it('does not retry a delivery that belongs to another subscription', function () {
