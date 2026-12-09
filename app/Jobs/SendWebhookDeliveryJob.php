@@ -114,7 +114,12 @@ class SendWebhookDeliveryJob implements ShouldQueue
             return;
         }
 
-        $secret = (string) $subscription->signing_secret; // decrypted by the model cast, run-time only
+        // The signing_secret cast (EncryptedPluginConfig) decrypts to an ARRAY at run time; the
+        // hex secret lives under the 'secret' key. Read it only here, never into a log/payload.
+        $secretConfig = $subscription->signing_secret;
+        $secret = is_array($secretConfig)
+            ? (string) ($secretConfig['secret'] ?? '')
+            : (string) $secretConfig;
         if ($secret === '') {
             $this->fencedFinish($token, WebhookDeliveryStatus::Cancelled, 'missing_secret');
 

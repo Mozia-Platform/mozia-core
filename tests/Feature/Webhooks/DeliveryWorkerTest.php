@@ -51,7 +51,7 @@ function makeDelivery(array $subAttrs = [], array $deliveryAttrs = []): WebhookD
         'events' => ['record.created'],
         'collection_id' => null,
         'enabled' => true,
-        'signing_secret' => str_repeat('ab', 32),
+        'signing_secret' => ['secret' => str_repeat('ab', 32)], // EncryptedPluginConfig stores an array
         'secret_version' => 1,
     ], $subAttrs));
 
