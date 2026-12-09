@@ -7,6 +7,21 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Modules\Apps\app\Models\App;
 
+uses(Tests\TestCase::class, Illuminate\Foundation\Testing\RefreshDatabase::class);
+
+beforeEach(function (): void {
+    // The symlinked vendor roots base_path at the main 1.3.0 checkout, so RefreshDatabase migrates
+    // only the base schema and loads only the base config/mozia.php (no 'webhooks' block). Apply
+    // this worktree's 1.4.0 webhook migrations on top (apps/collections already exist from the base
+    // migrate:fresh; rolled back with the per-test transaction) and set the webhooks config block.
+    Illuminate\Support\Facades\Artisan::call('migrate', [
+        '--path' => dirname(__DIR__, 3).'/database/migrations',
+        '--realpath' => true,
+    ]);
+    config()->set('mozia.webhooks.available', true);
+    config()->set('mozia.webhooks.history_retention_days', 30);
+});
+
 /*
 |--------------------------------------------------------------------------
 | Transactional outbox capture (Agent 1)

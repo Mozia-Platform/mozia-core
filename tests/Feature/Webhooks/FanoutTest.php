@@ -9,6 +9,18 @@ use App\Services\Webhooks\WebhookDeliveryStatus;
 use Modules\Apps\app\Models\App;
 use Modules\Collections\app\Models\Collection;
 
+uses(Tests\TestCase::class, Illuminate\Foundation\Testing\RefreshDatabase::class);
+
+beforeEach(function (): void {
+    // See OutboxCaptureTest: the symlinked vendor roots base_path at the 1.3.0 checkout, so apply
+    // the worktree's webhook migrations and set the webhooks config on top of the base schema.
+    Illuminate\Support\Facades\Artisan::call('migrate', [
+        '--path' => dirname(__DIR__, 3).'/database/migrations',
+        '--realpath' => true,
+    ]);
+    config()->set('mozia.webhooks.available', true);
+});
+
 /*
 |--------------------------------------------------------------------------
 | Fan-out (Agent 1)

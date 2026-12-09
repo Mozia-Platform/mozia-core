@@ -9,6 +9,23 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Bus;
 use Modules\Apps\app\Models\App;
 
+uses(Tests\TestCase::class, Illuminate\Foundation\Testing\RefreshDatabase::class);
+
+beforeEach(function (): void {
+    // See OutboxCaptureTest: the symlinked vendor roots base_path at the 1.3.0 checkout, so apply
+    // the worktree's webhook migrations and set the webhooks config on top of the base schema.
+    Illuminate\Support\Facades\Artisan::call('migrate', [
+        '--path' => dirname(__DIR__, 3).'/database/migrations',
+        '--realpath' => true,
+    ]);
+    config()->set('mozia.webhooks.available', true);
+
+    // Console command auto-discovery scans the base_path (the 1.3.0 checkout), so register this
+    // worktree's command explicitly for the Artisan::call() cases below.
+    app(Illuminate\Contracts\Console\Kernel::class)
+        ->registerCommand(app(\App\Console\Commands\WebhookDispatchDueCommand::class));
+});
+
 /*
 |--------------------------------------------------------------------------
 | Dispatch claim + reconciler (Agent 1)
@@ -21,7 +38,7 @@ use Modules\Apps\app\Models\App;
 */
 
 /** The affected-rows CAS the command uses to claim one undispatched outbox row. */
-function claimOutbox(int $id, string $token, Illuminate\Support\Carbon $staleBefore): int
+function claimOutbox(int $id, string $token, Carbon\CarbonInterface $staleBefore): int
 {
     return WebhookEvent::query()
         ->whereKey($id)
@@ -82,7 +99,7 @@ it('does not re-fan an already dispatched event', function (): void {
     Artisan::call('mozia:webhook-dispatch');
 
     expect(WebhookDelivery::query()->where('webhook_event_id', $event->id)->exists())->toBeFalse();
-})->skip(! class_exists(\App\Jobs\SendWebhookDeliveryJob::class), 'requires Agent 2 SendWebhookDeliveryJob');
+});
 
 it('re-dispatches an abandoned (stale-claimed) processing delivery', function (): void {
     Bus::fake();
