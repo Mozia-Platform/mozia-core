@@ -55,6 +55,37 @@ return [
         'dispatch_schedule' => (bool) env('MOZIA_PUSH_DISPATCH_SCHEDULE', true), // run the minutely reconciler
     ],
 
+    /*
+     * Webhooks (Core 1.4.0). Application-scoped outbound HTTPS notifications over a transactional
+     * outbox. Destinations are external and user-supplied, so delivery is SSRF-hardened (see
+     * App\Services\Webhooks\Transport). Set MOZIA_WEBHOOKS_AVAILABLE=false to disable the feature
+     * for the whole deployment (the outbox binding becomes a no-op and the Dashboard hides it).
+     */
+    'webhooks' => [
+        'available' => (bool) env('MOZIA_WEBHOOKS_AVAILABLE', true),
+        'dispatch_schedule' => (bool) env('MOZIA_WEBHOOKS_DISPATCH_SCHEDULE', true), // minutely reconciler
+        'history_retention_days' => (int) env('MOZIA_WEBHOOKS_HISTORY_RETENTION_DAYS', 30),
+        'max_attempts' => (int) env('MOZIA_WEBHOOKS_MAX_ATTEMPTS', 8),
+        'base_backoff' => (int) env('MOZIA_WEBHOOKS_BASE_BACKOFF', 15),   // seconds
+        'max_backoff' => (int) env('MOZIA_WEBHOOKS_MAX_BACKOFF', 3600),
+        'max_retry_after' => (int) env('MOZIA_WEBHOOKS_MAX_RETRY_AFTER', 3600), // cap a receiver's Retry-After
+        'connect_timeout' => (int) env('MOZIA_WEBHOOKS_CONNECT_TIMEOUT', 5),
+        'timeout' => (int) env('MOZIA_WEBHOOKS_TIMEOUT', 15),
+        'max_response_bytes' => (int) env('MOZIA_WEBHOOKS_MAX_RESPONSE_BYTES', 2048),
+        'max_payload_bytes' => (int) env('MOZIA_WEBHOOKS_MAX_PAYLOAD_BYTES', 1048576),
+        'replay_window_seconds' => (int) env('MOZIA_WEBHOOKS_REPLAY_WINDOW', 300),
+        'allowed_schemes' => ['https'],
+        'allowed_ports' => [443],
+        // Operator-controlled escape hatch for private-network integrations. NEVER user-settable
+        // per subscription. allow_private lifts the private/loopback denial entirely; prefer the
+        // narrow allow_destinations CIDR/host list instead.
+        'allow_private' => (bool) env('MOZIA_WEBHOOKS_ALLOW_PRIVATE', false),
+        'allow_destinations' => array_values(array_filter(array_map(
+            'trim',
+            explode(',', (string) env('MOZIA_WEBHOOKS_ALLOW_DESTINATIONS', ''))
+        ))),
+    ],
+
     'cloud_code' => [
         'default_timeout' => 30,
         'default_memory_limit' => 128,
