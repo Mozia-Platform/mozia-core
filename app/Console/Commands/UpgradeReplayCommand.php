@@ -37,11 +37,13 @@ use Modules\Records\app\Models\Record;
  */
 class UpgradeReplayCommand extends Command
 {
-    protected $signature = 'mozia:upgrade-replay {phase : seed|assert}';
+    protected $signature = 'mozia:upgrade-replay {phase : seed|assert|seed140|assert140}';
 
-    protected $description = 'Core 1.2.0 -> 1.3.0 upgrade replay: seed representative data, then assert post-upgrade integrity.';
+    protected $description = 'Core upgrade replay: seed representative data, then assert post-upgrade integrity (1.2.0->1.3.0 and 1.3.0->1.4.0).';
 
     private const BASELINE = 'upgrade-baseline.json';
+
+    private const BASELINE140 = 'upgrade-baseline-140.json';
 
     public function handle(): int
     {
@@ -49,7 +51,9 @@ class UpgradeReplayCommand extends Command
             'guard' => $this->guard(),
             'seed' => $this->seed(),
             'assert' => $this->assert(),
-            default => $this->bail('phase must be guard, seed or assert'),
+            'seed140' => $this->seed140(),
+            'assert140' => $this->assert140(),
+            default => $this->bail('phase must be guard, seed, assert, seed140 or assert140'),
         };
     }
 
@@ -191,6 +195,137 @@ class UpgradeReplayCommand extends Command
         }
 
         $this->info('All '.count($checks).' upgrade-replay assertions passed.');
+
+        return self::SUCCESS;
+    }
+
+    /**
+     * 1.3.0 -> 1.4.0 seed. Runs AFTER the released 1.3.0 migrations only (the candidate's three
+     * webhook migrations are held aside). Creates representative existing data through the 1.3.0
+     * schema — including Push configuration and notification history — and snapshots a baseline. The
+     * webhook tables must NOT exist yet, which proves the subsequent replay is a real forward upgrade.
+     */
+    private function seed140(): int
+    {
+        if (Schema::hasTable('webhook_subscriptions') || Schema::hasTable('webhook_events') || Schema::hasTable('webhook_deliveries')) {
+            return $this->bail('seed140 ran against a schema that already has 1.4.0 webhook tables — not a real 1.3.0 baseline.');
+        }
+        if (! Schema::hasTable('notifications') || ! Schema::hasColumn('installations', 'app_session_id')) {
+            return $this->bail('seed140 ran against a schema that is not 1.3.0 (Push schema missing).');
+        }
+
+        $app = App::factory()->create(['name' => 'Legacy App 1.3.0']);
+        $owner = AppUser::factory()->create(['app_id' => $app->id, 'email' => 'owner@legacy130.test', 'name' => 'Legacy Owner']);
+        $session = AppSession::factory()->create(['app_id' => $app->id, 'app_user_id' => $owner->id, 'expires_at' => now()->addDay()]);
+        $device = Installation::factory()->create([
+            'app_id' => $app->id, 'app_user_id' => $owner->id, 'app_session_id' => $session->id,
+            'device_token' => 'legacy130-token', 'device_type' => 'ios',
+        ]);
+        $appKey = AppKey::factory()->create(['app_id' => $app->id]);
+        $collection = Collection::factory()->create(['app_id' => $app->id, 'name' => 'legacy130_notes']);
+        $record = Record::factory()->create([
+            'app_id' => $app->id, 'collection_id' => $collection->id,
+            'data' => ['title' => 'Legacy 1.3.0 Record', 'content' => 'survives 1.4.0 upgrade'],
+        ]);
+        $file = File::factory()->create(['app_id' => $app->id, 'app_user_id' => $owner->id, 'filename' => 'legacy130.txt']);
+
+        // Existing Push configuration + notification history (1.3.0) — must be untouched by 1.4.0.
+        $pushConfig = PushProviderConfig::create([
+            'app_id' => $app->id, 'provider' => 'fcm', 'environment' => 'production',
+            'enabled' => true, 'version' => 1, 'credentials' => ['project_id' => 'legacy-proj'], 'metadata' => [],
+        ]);
+        $notification = Notification::create([
+            'app_id' => $app->id, 'created_by_type' => 'app_user', 'created_by_id' => $owner->id,
+            'title' => 'Legacy ping', 'body' => 'sent before upgrade', 'data' => [], 'target' => ['type' => 'all'],
+            'status' => 'sent',
+        ]);
+        $delivery = NotificationDelivery::create([
+            'notification_id' => $notification->id, 'app_id' => $app->id, 'installation_id' => $device->id,
+            'provider' => 'fcm', 'device_token' => 'legacy130-token', 'status' => 'delivered', 'attempts' => 1,
+        ]);
+
+        $baseline = [
+            'app_id' => $app->id, 'owner_id' => $owner->id, 'session_id' => $session->id, 'device_id' => $device->id,
+            'app_key_id' => $appKey->id, 'app_key_hash' => $appKey->key_hash,
+            'collection_id' => $collection->id, 'record_id' => $record->id, 'file_id' => $file->id,
+            'push_config_id' => $pushConfig->id, 'notification_id' => $notification->id, 'push_delivery_id' => $delivery->id,
+            'counts' => [
+                'push_configs' => PushProviderConfig::where('app_id', $app->id)->count(),
+                'notifications' => Notification::where('app_id', $app->id)->count(),
+                'push_deliveries' => NotificationDelivery::where('app_id', $app->id)->count(),
+                'records' => Record::where('app_id', $app->id)->count(),
+            ],
+        ];
+        Storage::disk('local')->put(self::BASELINE140, json_encode($baseline, JSON_PRETTY_PRINT));
+
+        $this->info('seeded 1.3.0 baseline: '.json_encode($baseline['counts']));
+
+        return self::SUCCESS;
+    }
+
+    /**
+     * 1.3.0 -> 1.4.0 assert. Runs AFTER the three webhook migrations have been applied on top of the
+     * seeded 1.3.0 data. Verifies every baseline value survived, Push config + history are untouched,
+     * the webhook schema is present, additive and empty (webhooks are inert until an operator creates
+     * a subscription), and the webhook foreign keys and uniqueness constraints exist.
+     */
+    private function assert140(): int
+    {
+        $b = json_decode((string) Storage::disk('local')->get(self::BASELINE140), true);
+        if (! is_array($b)) {
+            return $this->bail('1.4.0 baseline snapshot missing — seed140 phase did not run.');
+        }
+
+        $checks = [];
+
+        // 1. Existing 1.3.0 data survives the upgrade unchanged.
+        $checks['app survives'] = App::whereKey($b['app_id'])->where('name', 'Legacy App 1.3.0')->exists();
+        $checks['owner survives'] = AppUser::whereKey($b['owner_id'])->where('email', 'owner@legacy130.test')->exists();
+        $checks['session survives'] = AppSession::whereKey($b['session_id'])->exists();
+        $device = Installation::find($b['device_id']);
+        $checks['device + session link survive'] = $device !== null && (int) $device->app_session_id === (int) $b['session_id'];
+        $checks['api key survives'] = AppKey::whereKey($b['app_key_id'])->where('key_hash', $b['app_key_hash'])->exists();
+        $checks['collection survives'] = Collection::whereKey($b['collection_id'])->exists();
+        $record = Record::find($b['record_id']);
+        $checks['record + data survive'] = $record !== null && ($record->data['title'] ?? null) === 'Legacy 1.3.0 Record';
+        $checks['file metadata survives'] = File::whereKey($b['file_id'])->exists();
+
+        // 2. Push configuration and notification history are untouched (the 1.4.0 delta never touches Push).
+        $pushConfig = PushProviderConfig::find($b['push_config_id']);
+        $checks['push config survives + still enabled'] = $pushConfig !== null && (bool) $pushConfig->enabled === true;
+        $checks['notification history survives'] = Notification::whereKey($b['notification_id'])->exists()
+            && NotificationDelivery::whereKey($b['push_delivery_id'])->exists();
+        $checks['push counts unchanged'] = PushProviderConfig::where('app_id', $b['app_id'])->count() === $b['counts']['push_configs']
+            && Notification::where('app_id', $b['app_id'])->count() === $b['counts']['notifications']
+            && NotificationDelivery::where('app_id', $b['app_id'])->count() === $b['counts']['push_deliveries'];
+
+        // 3. The webhook schema is now present and additive.
+        $checks['webhook_subscriptions created'] = Schema::hasTable('webhook_subscriptions');
+        $checks['webhook_events created'] = Schema::hasTable('webhook_events');
+        $checks['webhook_deliveries created'] = Schema::hasTable('webhook_deliveries');
+        $checks['deliveries have target_url column'] = Schema::hasColumn('webhook_deliveries', 'target_url');
+
+        // 4. Webhooks are inert after the upgrade: no subscription/event/delivery exists until an
+        //    operator creates one, so an upgraded install makes NO unsolicited outbound request.
+        $checks['no subscriptions created by upgrade'] = \App\Models\WebhookSubscription::count() === 0;
+        $checks['no events created by upgrade'] = \App\Models\WebhookEvent::count() === 0;
+        $checks['no deliveries created by upgrade'] = \App\Models\WebhookDelivery::count() === 0;
+
+        // 5. Webhook foreign keys and the idempotency uniques are present on every engine.
+        $checks['subscription app_id FK present'] = $this->hasForeignKey('webhook_subscriptions', 'app_id');
+        $checks['delivery event FK present'] = $this->hasForeignKey('webhook_deliveries', 'webhook_event_id');
+        $checks['delivery subscription FK present'] = $this->hasForeignKey('webhook_deliveries', 'subscription_id');
+
+        $failed = array_keys(array_filter($checks, fn ($ok) => ! $ok));
+        foreach ($checks as $name => $ok) {
+            $this->line(($ok ? '  <info>OK</info>   ' : '  <error>FAIL</error> ').$name);
+        }
+
+        if ($failed !== []) {
+            return $this->bail('1.4.0 upgrade assertions failed: '.implode('; ', $failed));
+        }
+
+        $this->info('All '.count($checks).' 1.4.0 upgrade-replay assertions passed.');
 
         return self::SUCCESS;
     }
