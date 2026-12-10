@@ -1,5 +1,52 @@
 # Changelog
 
+## 1.4.0 (release candidate — not yet published)
+
+Webhooks (self-hosted, HMAC-signed outbound delivery):
+
+> **Webhooks delivery is at-least-once, not exactly-once.** A receiver may get the same event more
+> than once (retries, at-least-once fan-out) and ordering is not guaranteed. Deduplicate on the
+> stable event id (`Mozia-Webhook-Event-Id`). An HTTP 2xx means the endpoint accepted the request,
+> not that it finished processing it. Webhooks are DISABLED until an operator creates a subscription.
+
+- App-scoped subscriptions to `record.created` / `record.updated` / `record.deleted`, with an
+  optional per-collection scope. HTTPS-only endpoints; signing secret generated server-side, stored
+  encrypted (never serialized), revealed exactly once at create and rotate-secret.
+- Transactional outbox: the event row commits atomically inside the record-mutation transaction
+  (a rolled-back write emits no event); an idempotent, claim-fenced reconciler fans out one delivery
+  per subscription and dispatches an async worker with bounded jittered-backoff retries, delivery
+  history, manual retry, and abandoned-job recovery. Core behaviour is unchanged when webhooks are off.
+- HMAC-SHA256 signing: `Mozia-Webhook-Signature: v1=<hex over "{timestamp}.{rawBody}">`, with
+  `Mozia-Webhook-Id/-Event-Id/-Timestamp`. Verify over the exact raw body, constant-time, within a
+  replay window.
+- SSRF-safe transport: HTTPS/443 public destinations only; resolve all A/AAAA and reject if any is
+  blocked; pin the validated IP to the connection (CURLOPT_RESOLVE — no DNS rebinding); redirects and
+  proxy off; TLS verification on; bounded response. Operator-only private-network escape hatches.
+- A delivery snapshots its destination URL at fan-out, so changing a subscription's URL cannot
+  redirect an already-queued delivery to a new destination.
+- Privileged REST management API (server API key `webhooks.read`/`webhooks.manage`; dashboard sessions
+  gated by the App policy — closing the push-style AppContext-null gap), a Dashboard UI, a JavaScript
+  server SDK (`@mozia/js/server`, server-only), and CLI commands (`mozia webhook …`).
+
+Database & qualification:
+
+- Webhook suite 130 tests / 265 assertions per engine on PostgreSQL 16, MySQL 8.4, MariaDB 10.11 and
+  MariaDB 11.4 (focused local). Full release matrix: see the CI qualification manifest.
+- Released 1.3.0 → 1.4.0 upgrade replay verified on all four engines (21/21 assertions each): the
+  webhook schema is additive (three new tables + FKs/uniques), webhooks are disabled by default (no
+  subscriptions/events/deliveries are created, so no unsolicited outbound request), and existing
+  applications, collections, records, users, sessions, API keys, files, Push providers and
+  notification history survive unchanged. Rollback is destructive (it drops the new webhook tables and
+  any delivery history) — back up before upgrading; it is not lossless.
+- Controlled real-HTTP end-to-end delivery verified against a loopback receiver (signed request
+  independently verified over the raw body; redirect not followed; retry→deliver with a stable event
+  id; oversized response bounded; disabled subscription never delivered). Live TLS certificate
+  validation (trusted-accept / untrusted-reject / hostname-mismatch-reject) and timeout/response-limit
+  enforcement verified against a controlled TLS receiver.
+
+Webhooks maturity: see the release maturity recommendation in the qualification report. Webhooks are
+not claimed production-stable until that classification is published.
+
 ## 1.3.0 (release candidate — not yet published)
 
 Push notifications (self-hosted, bring-your-own-credentials):
