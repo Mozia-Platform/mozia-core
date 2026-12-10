@@ -52,6 +52,21 @@ const ALLOWED = [
             null,
             'scripts/stripe-rehearsal.sh ships with the private operations repository, not public core.',
         ],
+        [
+            'tests/Feature/Webhooks/EndToEndReceiverTest.php',
+            null,
+            'Opt-in (MOZIA_E2E=true) real-HTTP acceptance against a controlled loopback receiver not run in the standard backend job; engine-agnostic delivery behaviour, exercised in the webhooks acceptance phase.',
+        ],
+        [
+            'tests/Feature/Webhooks/TlsTransportTest.php',
+            null,
+            'Opt-in (MOZIA_TLS_E2E=true) live TLS certificate-validation acceptance needing a controlled HTTPS receiver + test CA not run in the standard backend job; engine-agnostic transport behaviour, exercised in the acceptance phase.',
+        ],
+        [
+            'tests/Feature/Webhooks/TlsTimeoutTest.php',
+            null,
+            'Opt-in (MOZIA_TLS_E2E=true) live timeout/response-limit acceptance needing a controlled delaying/oversizing receiver not run in the standard backend job; engine-agnostic transport behaviour, exercised in the acceptance phase.',
+        ],
     ],
     'pgsql' => COMPOSITE_FK_MYSQL_FAMILY,
     'mysql' => [FIELD_INDEX_SYNC, COMPOSITE_FK_PG],
