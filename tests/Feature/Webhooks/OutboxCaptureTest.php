@@ -53,7 +53,7 @@ function recordEvent(DatabaseWebhookOutbox $outbox, int $appId, string $eventId,
 
 it('commits the outbox row atomically with a sibling insert inside one transaction', function (): void {
     $app = outboxApp();
-    $outbox = new DatabaseWebhookOutbox();
+    $outbox = new DatabaseWebhookOutbox;
     $eventId = (string) Str::ulid();
 
     DB::transaction(function () use ($outbox, $app, $eventId): void {
@@ -81,7 +81,7 @@ it('commits the outbox row atomically with a sibling insert inside one transacti
 
 it('leaves no outbox row when the surrounding transaction rolls back', function (): void {
     $app = outboxApp();
-    $outbox = new DatabaseWebhookOutbox();
+    $outbox = new DatabaseWebhookOutbox;
     $eventId = (string) Str::ulid();
 
     try {
@@ -98,7 +98,7 @@ it('leaves no outbox row when the surrounding transaction rolls back', function 
 
 it('captures exactly one row when the same event id is recorded twice', function (): void {
     $app = outboxApp();
-    $outbox = new DatabaseWebhookOutbox();
+    $outbox = new DatabaseWebhookOutbox;
     $eventId = (string) Str::ulid();
 
     recordEvent($outbox, $app->id, $eventId);
@@ -110,7 +110,7 @@ it('captures exactly one row when the same event id is recorded twice', function
 it('is a no-op when webhooks are unavailable', function (): void {
     config()->set('mozia.webhooks.available', false);
     $app = outboxApp();
-    $outbox = new DatabaseWebhookOutbox();
+    $outbox = new DatabaseWebhookOutbox;
 
     recordEvent($outbox, $app->id, (string) Str::ulid());
 

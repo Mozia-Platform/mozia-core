@@ -17,14 +17,14 @@ use DateTimeInterface;
 interface DomainEventOutbox
 {
     /**
-     * @param string               $eventId      stable ULID minted once per write (idempotency key)
-     * @param string               $type         event type string, e.g. "record.created"
-     * @param int                  $appId        owning application id
-     * @param string               $resourceType e.g. "record"
-     * @param int|string           $resourceId   the mutated resource's id
-     * @param int|null             $collectionId collection scope where applicable
-     * @param DateTimeInterface    $occurredAt   when the mutation committed (UTC)
-     * @param array<string,mixed>  $payload      allowlisted, metadata-first event data (no secrets/full models)
+     * @param  string  $eventId  stable ULID minted once per write (idempotency key)
+     * @param  string  $type  event type string, e.g. "record.created"
+     * @param  int  $appId  owning application id
+     * @param  string  $resourceType  e.g. "record"
+     * @param  int|string  $resourceId  the mutated resource's id
+     * @param  int|null  $collectionId  collection scope where applicable
+     * @param  DateTimeInterface  $occurredAt  when the mutation committed (UTC)
+     * @param  array<string,mixed>  $payload  allowlisted, metadata-first event data (no secrets/full models)
      */
     public function record(
         string $eventId,

@@ -90,7 +90,7 @@ class AppServiceProvider extends ServiceProvider
                     return $app->make(\App\Services\Webhooks\Outbox\DatabaseWebhookOutbox::class);
                 }
 
-                return new \App\Services\Webhooks\NullDomainEventOutbox();
+                return new \App\Services\Webhooks\NullDomainEventOutbox;
             });
         }
 

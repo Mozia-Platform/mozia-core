@@ -33,7 +33,7 @@ beforeEach(function (): void {
 
 function fanoutService(): WebhookFanoutService
 {
-    return new WebhookFanoutService();
+    return new WebhookFanoutService;
 }
 
 it('creates one delivery per matching enabled subscription', function (): void {

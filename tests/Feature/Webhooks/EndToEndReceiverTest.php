@@ -55,7 +55,11 @@ beforeEach(function () {
     $up = false;
     for ($i = 0; $i < 100; $i++) {
         $c = @fsockopen('127.0.0.1', E2E_PORT, $e, $s, 0.1);
-        if ($c) { fclose($c); $up = true; break; }
+        if ($c) {
+            fclose($c);
+            $up = true;
+            break;
+        }
         usleep(50_000);
     }
     expect($up)->toBeTrue('receiver did not start');
@@ -70,7 +74,11 @@ beforeEach(function () {
 afterEach(function () {
     if (isset($this->e2eProc) && is_resource($this->e2eProc)) {
         proc_terminate($this->e2eProc);
-        foreach (($this->e2ePipes ?? []) as $p) { if (is_resource($p)) { @fclose($p); } }
+        foreach (($this->e2ePipes ?? []) as $p) {
+            if (is_resource($p)) {
+                @fclose($p);
+            }
+        }
         proc_close($this->e2eProc);
     }
     @unlink($this->e2eLog ?? '');
@@ -80,7 +88,9 @@ afterEach(function () {
 /** Read the receiver's recorded requests. */
 function receiverLog(string $file): array
 {
-    if (! is_file($file)) { return []; }
+    if (! is_file($file)) {
+        return [];
+    }
 
     return array_values(array_filter(array_map(
         fn ($l) => json_decode($l, true),

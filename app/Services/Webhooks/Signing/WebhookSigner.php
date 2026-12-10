@@ -16,9 +16,13 @@ namespace App\Services\Webhooks\Signing;
 final class WebhookSigner
 {
     public const SCHEME = 'v1';
+
     public const HEADER_SIGNATURE = 'Mozia-Webhook-Signature';
+
     public const HEADER_TIMESTAMP = 'Mozia-Webhook-Timestamp';
+
     public const HEADER_ID = 'Mozia-Webhook-Id';
+
     public const HEADER_EVENT_ID = 'Mozia-Webhook-Event-Id';
 
     /** @return string a fresh 64-char hex signing secret (32 random bytes). */
@@ -30,7 +34,7 @@ final class WebhookSigner
     /** The value for the Mozia-Webhook-Signature header: "v1=<hex hmac>". */
     public function sign(string $secretHex, int $timestamp, string $rawBody): string
     {
-        return self::SCHEME . '=' . $this->digest($secretHex, $timestamp, $rawBody);
+        return self::SCHEME.'='.$this->digest($secretHex, $timestamp, $rawBody);
     }
 
     /** Constant-time verification (as a documented receiver would do). */
@@ -47,6 +51,6 @@ final class WebhookSigner
             ? (hex2bin($secretHex) ?: $secretHex)
             : $secretHex;
 
-        return hash_hmac('sha256', $timestamp . '.' . $rawBody, $key);
+        return hash_hmac('sha256', $timestamp.'.'.$rawBody, $key);
     }
 }

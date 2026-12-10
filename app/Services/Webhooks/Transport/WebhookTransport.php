@@ -12,7 +12,7 @@ namespace App\Services\Webhooks\Transport;
 interface WebhookTransport
 {
     /**
-     * @param array<string,string> $headers
+     * @param  array<string,string>  $headers
      */
     public function send(
         string $url,
