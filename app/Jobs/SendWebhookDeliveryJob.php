@@ -178,7 +178,7 @@ class SendWebhookDeliveryJob implements ShouldQueue
 
         // Retryable or Unknown (ambiguous transport): retry within bounds, else fail.
         if ($attempts < $maxAttempts) {
-            $delay = $result->retryAfterSeconds ?? $this->backoff($attempts);
+            $delay = $result->retryAfterSeconds ?? $this->backoffSeconds($attempts);
             $this->fencedUpdate($token, $common + [
                 'status' => WebhookDeliveryStatus::RetryPending->value,
                 'next_attempt_at' => now()->addSeconds($delay),
@@ -277,7 +277,14 @@ class SendWebhookDeliveryJob implements ShouldQueue
             ->update($attributes);
     }
 
-    private function backoff(int $attempt): int
+    /**
+     * Seconds to wait before the next attempt. Named `backoffSeconds` (not `backoff`) on purpose:
+     * `backoff` is reserved by Illuminate\Queue\Queue, which calls `$job->backoff()` with no
+     * arguments from its own scope on every dispatch. A method named `backoff` here — private and
+     * requiring an argument — made the database/redis queue fatal ("Call to private method ...").
+     * This job schedules its own retries via next_attempt_at, so it must NOT expose `backoff()`.
+     */
+    private function backoffSeconds(int $attempt): int
     {
         $base = min(
             (int) config('mozia.webhooks.max_backoff', 3600),
