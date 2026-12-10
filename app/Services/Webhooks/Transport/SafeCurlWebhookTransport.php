@@ -31,15 +31,26 @@ final class SafeCurlWebhookTransport implements WebhookTransport
         private readonly array $allowedSchemes = ['https'],
         /** @var array<int,int> */
         private readonly array $allowedPorts = [443],
+        /**
+         * Optional PEM CA bundle path fed to CURLOPT_CAINFO. null (the production default) means
+         * curl uses the system trust store exactly as before. This NEVER disables verification: it
+         * only narrows the set of trusted roots, and exists so a test harness can trust a disposable
+         * local CA without weakening production. VERIFYPEER/VERIFYHOST stay on regardless.
+         */
+        private readonly ?string $caBundle = null,
     ) {}
 
     public static function fromConfig(DnsResolver $resolver, IpAddressPolicy $policy): self
     {
+        $caBundle = config('mozia.webhooks.ca_bundle');
+        $caBundle = is_string($caBundle) && $caBundle !== '' ? $caBundle : null;
+
         return new self(
             $resolver,
             $policy,
             array_values((array) config('mozia.webhooks.allowed_schemes', ['https'])),
             array_map('intval', (array) config('mozia.webhooks.allowed_ports', [443])),
+            $caBundle,
         );
     }
 
@@ -101,6 +112,13 @@ final class SafeCurlWebhookTransport implements WebhookTransport
                 return strlen($header);
             },
         ]);
+
+        // Narrow the trusted-root set to a test-scoped CA bundle when one is configured. This never
+        // relaxes verification (VERIFYPEER/VERIFYHOST above remain on); with no bundle set, curl's
+        // system trust store is used exactly as in production.
+        if ($this->caBundle !== null) {
+            curl_setopt($ch, CURLOPT_CAINFO, $this->caBundle);
+        }
 
         $ok = curl_exec($ch);
         $errno = curl_errno($ch);

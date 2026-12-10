@@ -76,6 +76,10 @@ return [
         'replay_window_seconds' => (int) env('MOZIA_WEBHOOKS_REPLAY_WINDOW', 300),
         'allowed_schemes' => ['https'],
         'allowed_ports' => [443],
+        // Optional PEM CA bundle path for outbound TLS verification (CURLOPT_CAINFO). null (default)
+        // = use the system trust store (production behavior). Setting it only NARROWS the trusted
+        // roots; it never disables verification. Used by the gated TLS end-to-end test.
+        'ca_bundle' => env('MOZIA_WEBHOOKS_CA_BUNDLE') ?: null,
         // Operator-controlled escape hatch for private-network integrations. NEVER user-settable
         // per subscription. allow_private lifts the private/loopback denial entirely; prefer the
         // narrow allow_destinations CIDR/host list instead.
