@@ -122,9 +122,7 @@ export function SubscriptionCard({
                     ))}
                 </div>
 
-                <Badge
-                    variant={subscription.enabled ? 'success' : 'secondary'}
-                >
+                <Badge variant={subscription.enabled ? 'success' : 'secondary'}>
                     {subscription.enabled ? 'Enabled' : 'Disabled'}
                 </Badge>
 

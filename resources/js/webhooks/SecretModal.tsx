@@ -29,7 +29,9 @@ export function SecretModal({ open, onClose, secret, secretVersion }: Props) {
             toast.success('Signing secret copied to clipboard.');
             setTimeout(() => setCopied(false), 2000);
         } catch {
-            toast.error('Could not copy. Select the value and copy it manually.');
+            toast.error(
+                'Could not copy. Select the value and copy it manually.',
+            );
         }
     }
 
@@ -49,7 +51,9 @@ export function SecretModal({ open, onClose, secret, secretVersion }: Props) {
                     <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" />
                     <p className="text-muted-foreground">
                         Use it to verify the{' '}
-                        <code className="font-mono">Mozia-Webhook-Signature</code>{' '}
+                        <code className="font-mono">
+                            Mozia-Webhook-Signature
+                        </code>{' '}
                         header on every delivery. Once you close this dialog the
                         secret is gone.
                     </p>

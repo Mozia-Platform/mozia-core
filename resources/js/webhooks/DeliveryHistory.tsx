@@ -23,7 +23,9 @@ function when(value: string | null): string {
  * A failed delivery can be manually re-queued when the viewer may manage webhooks.
  */
 export function DeliveryHistory({ appId, webhookId, canManage }: Props) {
-    const [deliveries, setDeliveries] = useState<WebhookDelivery[] | null>(null);
+    const [deliveries, setDeliveries] = useState<WebhookDelivery[] | null>(
+        null,
+    );
     const [loading, setLoading] = useState(false);
     const [retrying, setRetrying] = useState<number | null>(null);
 

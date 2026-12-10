@@ -111,7 +111,8 @@ export default function WebhooksPage({
                 {!webhooksAvailable && (
                     <div className="rounded-lg border border-warning/40 bg-warning-soft/40 p-4 text-sm text-muted-foreground">
                         Webhooks are turned off for this deployment. Existing
-                        subscriptions are shown but no deliveries are dispatched.
+                        subscriptions are shown but no deliveries are
+                        dispatched.
                     </div>
                 )}
 
@@ -158,8 +159,8 @@ export default function WebhooksPage({
                     and comparing it to the{' '}
                     <code className="font-mono">Mozia-Webhook-Signature</code>{' '}
                     header. Reject requests whose{' '}
-                    <code className="font-mono">Mozia-Webhook-Timestamp</code> is
-                    outside your replay window, and de-duplicate on{' '}
+                    <code className="font-mono">Mozia-Webhook-Timestamp</code>{' '}
+                    is outside your replay window, and de-duplicate on{' '}
                     <code className="font-mono">Mozia-Webhook-Event-Id</code>.
                 </p>
             </div>

@@ -233,9 +233,7 @@ export function SubscriptionForm({
                         Cancel
                     </Button>
                     <Button type="submit" disabled={saving}>
-                        {saving && (
-                            <Loader2 className="size-4 animate-spin" />
-                        )}
+                        {saving && <Loader2 className="size-4 animate-spin" />}
                         {editing ? 'Save changes' : 'Create webhook'}
                     </Button>
                 </div>
