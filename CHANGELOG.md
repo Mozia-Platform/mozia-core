@@ -1,6 +1,24 @@
 # Changelog
 
-## 1.3.0 (release candidate — not yet published)
+## 1.3.1
+
+Patch release over 1.3.0.
+
+- **Fix: push delivery fatalled on asynchronous queues.** `SendPushNotificationJob` declared a
+  private `backoff(int)` that shadows the name Illuminate\Queue\Queue reserves: `getJobBackoffs()`
+  calls `$job->backoff()` (no args, from the queue's own scope) on every dispatch to a non-sync
+  queue, so push dispatch and manual retry fatalled on the database/redis queues used in production.
+  The sync-queue test harness masked it. The job schedules its own retries on the delivery row via
+  `next_attempt_at`; the helper is renamed to `backoffSeconds()`. Adds a regression that reproduces
+  the fault on the database queue.
+- **Dependency security.** Patched advisories against the pinned dependencies (unchanged since 1.3.0):
+  laravel/framework, laravel/mcp, phpseclib/phpseclib, nesbot/carbon, spomky-labs, web-auth and
+  patched transitives within their existing major constraints; dompurify override 3.4.17 → 3.5.1
+  (DOMPurify SAFE_FOR_TEMPLATES bypass). `composer audit` and `npm audit --audit-level=high` pass.
+
+No functional changes to Push behaviour, the API, the schema, or any other subsystem.
+
+## 1.3.0
 
 Push notifications (self-hosted, bring-your-own-credentials):
 

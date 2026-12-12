@@ -153,7 +153,7 @@ class SendPushNotificationJob implements ShouldQueue
             case PushProviderOutcome::Unknown:
                 $attempts = (int) $delivery->attempts; // reflects the incremented value from the claim
                 if ($attempts < self::MAX_ATTEMPTS) {
-                    $delay = $result->retryAfterSeconds ?? $this->backoff($attempts);
+                    $delay = $result->retryAfterSeconds ?? $this->backoffSeconds($attempts);
                     $newStatus = $result->outcome === PushProviderOutcome::Unknown
                         ? PushDeliveryStatus::OutcomeUnknown
                         : PushDeliveryStatus::RetryPending;
@@ -218,7 +218,14 @@ class SendPushNotificationJob implements ShouldQueue
             ->exists();
     }
 
-    private function backoff(int $attempt): int
+    /**
+     * Seconds to wait before the next attempt. Named `backoffSeconds` (not `backoff`) on purpose:
+     * `backoff` is reserved by Illuminate\Queue\Queue, which calls `$job->backoff()` with no
+     * arguments from its own scope on every dispatch to a non-sync queue. A private `backoff(int)`
+     * here fatals that dispatch on the database/redis queues used in production. This job schedules
+     * its own retries on the delivery row via next_attempt_at, so it must NOT expose `backoff()`.
+     */
+    private function backoffSeconds(int $attempt): int
     {
         $base = min(600, self::BASE_BACKOFF * (2 ** $attempt)); // cap at 10 minutes
         $jitter = random_int(0, (int) max(1, $base / 2));        // full-ish jitter
