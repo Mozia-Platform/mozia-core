@@ -52,3 +52,22 @@ if (config('mozia.retention.schedule')) {
         ->withoutOverlapping()
         ->onOneServer();
 }
+
+/*
+ * Webhooks (REL 1.4.0). The minutely reconciler fans out the transactional outbox and
+ * (re)dispatches due or abandoned deliveries; mutual exclusion lives in each job's atomic claim.
+ * History pruning runs with the retention schedule.
+ */
+if (config('mozia.webhooks.available', true) && config('mozia.webhooks.dispatch_schedule', true)) {
+    Schedule::command('mozia:webhook-dispatch')
+        ->everyMinute()
+        ->withoutOverlapping()
+        ->onOneServer();
+}
+
+if (config('mozia.retention.schedule')) {
+    Schedule::command('mozia:webhook-prune')
+        ->dailyAt('03:45')
+        ->withoutOverlapping()
+        ->onOneServer();
+}

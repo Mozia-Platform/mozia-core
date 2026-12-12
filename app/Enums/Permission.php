@@ -65,6 +65,13 @@ enum Permission: string
     case PushSend = 'push.send';   // compose/send + cancel + retry own sends
     case PushRead = 'push.read';   // view delivery history and status counts
 
+    // Webhooks (Core 1.4.0). Manage governs subscription CRUD, enable/disable, secret rotation,
+    // manual retry and test deliveries; read governs listing subscriptions and delivery history.
+    // These are Dashboard role permissions, distinct from the webhooks.manage/webhooks.read API
+    // key capabilities a server key carries.
+    case WebhooksManage = 'webhooks.manage';
+    case WebhooksRead = 'webhooks.read';
+
     // Cloud Code definitions (execution remains disabled)
     case CloudCodeManage = 'cloud-code.manage';
 
@@ -122,6 +129,8 @@ enum Permission: string
             self::AnalyticsRead->value => true,
             self::PushSend->value => true,
             self::PushRead->value => true,
+            self::WebhooksManage->value => true,
+            self::WebhooksRead->value => true,
         ];
     }
 
@@ -138,6 +147,7 @@ enum Permission: string
             self::FilesRead->value => true,
             self::AnalyticsRead->value => true,
             self::PushRead->value => true,
+            self::WebhooksRead->value => true,
         ];
     }
 
@@ -211,6 +221,10 @@ enum Permission: string
             'Push notifications' => [
                 self::PushSend->value => 'Send, cancel, and retry push notifications',
                 self::PushRead->value => 'View push delivery history',
+            ],
+            'Webhooks' => [
+                self::WebhooksManage->value => 'Create, edit, enable, rotate secrets, and retry webhooks',
+                self::WebhooksRead->value => 'View webhook subscriptions and delivery history',
             ],
             'Cloud Code' => [
                 self::CloudCodeManage->value => 'Manage stored Cloud Function and hook definitions',

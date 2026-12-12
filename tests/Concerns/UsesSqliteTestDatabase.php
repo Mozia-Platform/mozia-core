@@ -112,6 +112,67 @@ trait UsesSqliteTestDatabase
 
             $table->unique(['app_id', 'plugin_id']);
         });
+
+        // Mirrors the three 1.4.0 webhook migrations. Like the FIX-02B collection columns above,
+        // this hand-rolled schema must follow the real migrations: the RecordService outbox hook
+        // writes webhook_events on every record create/update/delete when webhooks are available
+        // (the default), so a record write through the application fails here without these tables.
+        Schema::create('webhook_subscriptions', function (Blueprint $table): void {
+            $table->id();
+            $table->foreignId('app_id')->constrained('apps')->cascadeOnDelete();
+            $table->string('name')->nullable();
+            $table->text('url');
+            $table->json('events');
+            $table->foreignId('collection_id')->nullable()->constrained('collections')->nullOnDelete();
+            $table->boolean('enabled')->default(true);
+            $table->text('signing_secret');
+            $table->unsignedInteger('secret_version')->default(1);
+            $table->string('created_by_type')->nullable();
+            $table->string('created_by_id')->nullable();
+            $table->timestamps();
+            $table->softDeletes();
+        });
+
+        Schema::create('webhook_events', function (Blueprint $table): void {
+            $table->id();
+            $table->string('event_id');
+            $table->foreignId('app_id')->constrained('apps')->cascadeOnDelete();
+            $table->string('type');
+            $table->unsignedInteger('schema_version')->default(1);
+            $table->string('resource_type');
+            $table->string('resource_id');
+            $table->foreignId('collection_id')->nullable()->constrained('collections')->nullOnDelete();
+            $table->timestamp('occurred_at');
+            $table->json('payload')->nullable();
+            $table->timestamp('dispatched_at')->nullable();
+            $table->timestamp('claimed_at')->nullable();
+            $table->string('claimed_by')->nullable();
+            $table->timestamps();
+
+            $table->unique(['app_id', 'event_id']);
+        });
+
+        Schema::create('webhook_deliveries', function (Blueprint $table): void {
+            $table->id();
+            $table->foreignId('webhook_event_id')->constrained('webhook_events')->cascadeOnDelete();
+            $table->foreignId('subscription_id')->constrained('webhook_subscriptions')->cascadeOnDelete();
+            $table->foreignId('app_id')->constrained('apps')->cascadeOnDelete();
+            $table->string('event_id');
+            $table->string('target_url', 2048)->nullable();
+            $table->string('status')->default('queued');
+            $table->unsignedInteger('attempts')->default(0);
+            $table->timestamp('next_attempt_at')->nullable();
+            $table->timestamp('claimed_at')->nullable();
+            $table->string('claimed_by')->nullable();
+            $table->timestamp('last_attempt_at')->nullable();
+            $table->unsignedInteger('last_status_code')->nullable();
+            $table->string('last_error_code')->nullable();
+            $table->text('response_summary')->nullable();
+            $table->timestamp('delivered_at')->nullable();
+            $table->timestamps();
+
+            $table->unique(['webhook_event_id', 'subscription_id']);
+        });
     }
 
     /**

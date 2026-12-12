@@ -8,6 +8,7 @@ Route::middleware(['auth', 'verified'])->group(function (): void {
     Route::get('/apps/{app}/users', [PlatformPageController::class, 'users'])->name('apps.users.index');
     Route::get('/apps/{app}/realtime', [PlatformPageController::class, 'realtime'])->name('apps.realtime.index');
     Route::get('/apps/{app}/push', [PlatformPageController::class, 'push'])->name('apps.push.index');
+    Route::get('/apps/{app}/webhooks', [PlatformPageController::class, 'webhooks'])->name('apps.webhooks.index');
     Route::get('/apps/{app}/cloud-code/functions', [PlatformPageController::class, 'cloudFunctions'])->name('apps.cloud-functions.index');
     Route::get('/apps/{app}/cloud-code/hooks', [PlatformPageController::class, 'cloudHooks'])->name('apps.cloud-hooks.index');
     Route::middleware('mozia.devtools')->group(function (): void {

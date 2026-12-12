@@ -17,6 +17,8 @@ import type {
     QueryParams,
     Record as MoziaRecord,
     RecordVersion,
+    WebhookDelivery,
+    WebhookSubscription,
 } from '@/types';
 
 /** Extracts the XSRF token from cookies for CSRF-protected requests. */
@@ -465,6 +467,111 @@ export const pushProvidersApi = {
         request<{ data: { deleted: boolean } }>(
             apiUrl(appId, `/push/providers/${configId}`),
             { method: 'DELETE' },
+            false,
+        ),
+};
+
+// ---------------------------------------------------------------------------
+// Webhooks (Core 1.4.0) — signing secret is revealed once, on create/rotate
+// ---------------------------------------------------------------------------
+
+export const webhooksApi = {
+    /** List subscriptions (safe metadata only — never the signing secret). */
+    list: (appId: number, limit = 100) =>
+        request<{ data: WebhookSubscription[]; meta: unknown }>(
+            apiUrl(appId, `/webhooks?limit=${limit}`),
+        ),
+
+    /**
+     * Create a subscription. The response carries the signing secret ONCE — show it to the user
+     * immediately and never request it again. Errors are rendered inline by the form.
+     */
+    create: (
+        appId: number,
+        payload: {
+            name?: string | null;
+            url: string;
+            events: string[];
+            collection_id?: number | null;
+        },
+    ) =>
+        request<{
+            data: { subscription: WebhookSubscription; signing_secret: string };
+        }>(
+            apiUrl(appId, '/webhooks'),
+            { method: 'POST', body: JSON.stringify(payload) },
+            false,
+        ),
+
+    /** Update a subscription's mutable fields (never the secret). */
+    update: (
+        appId: number,
+        webhookId: number,
+        payload: Partial<{
+            name: string | null;
+            url: string;
+            events: string[];
+            collection_id: number | null;
+            enabled: boolean;
+        }>,
+    ) =>
+        request<{ data: WebhookSubscription }>(
+            apiUrl(appId, `/webhooks/${webhookId}`),
+            { method: 'PATCH', body: JSON.stringify(payload) },
+            false,
+        ),
+
+    enable: (appId: number, webhookId: number) =>
+        request<{ data: WebhookSubscription }>(
+            apiUrl(appId, `/webhooks/${webhookId}/enable`),
+            { method: 'POST' },
+            false,
+        ),
+
+    disable: (appId: number, webhookId: number) =>
+        request<{ data: WebhookSubscription }>(
+            apiUrl(appId, `/webhooks/${webhookId}/disable`),
+            { method: 'POST' },
+            false,
+        ),
+
+    /** Rotate the signing secret. The response carries the new secret ONCE. */
+    rotateSecret: (appId: number, webhookId: number) =>
+        request<{ data: { signing_secret: string; secret_version: number } }>(
+            apiUrl(appId, `/webhooks/${webhookId}/rotate-secret`),
+            { method: 'POST' },
+            false,
+        ),
+
+    remove: (appId: number, webhookId: number) =>
+        request<{ success: boolean; message: string }>(
+            apiUrl(appId, `/webhooks/${webhookId}`),
+            { method: 'DELETE' },
+            false,
+        ),
+
+    /** Delivery history for a subscription (safe fields only). */
+    deliveries: (appId: number, webhookId: number, limit = 50) =>
+        request<{ data: WebhookDelivery[]; meta: unknown }>(
+            apiUrl(appId, `/webhooks/${webhookId}/deliveries?limit=${limit}`),
+        ),
+
+    /** Manually re-queue a failed delivery. */
+    retryDelivery: (appId: number, webhookId: number, deliveryId: number) =>
+        request<{ data: WebhookDelivery }>(
+            apiUrl(
+                appId,
+                `/webhooks/${webhookId}/deliveries/${deliveryId}/retry`,
+            ),
+            { method: 'POST' },
+            false,
+        ),
+
+    /** Send a synthetic, SSRF-checked, signed test delivery. */
+    test: (appId: number, webhookId: number) =>
+        request<{ data: { delivery: WebhookDelivery } }>(
+            apiUrl(appId, `/webhooks/${webhookId}/test`),
+            { method: 'POST' },
             false,
         ),
 };
