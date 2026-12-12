@@ -44,10 +44,20 @@ Database & qualification:
   validation (trusted-accept / untrusted-reject / hostname-mismatch-reject) and timeout/response-limit
   enforcement verified against a controlled TLS receiver.
 
+Also in 1.4.0 (carried from 1.3.1):
+
+- **Fix: push delivery fatalled on asynchronous queues.** `SendPushNotificationJob::backoff(int)`
+  shadowed Illuminate\Queue\Queue's reserved `backoff()`, fatalling push dispatch + manual retry on
+  the database/redis queues used in production. Renamed to `backoffSeconds()`; adds a regression on
+  the async database queue. (The webhook delivery job carried and fixed the same collision.)
+- **Dependency security.** laravel/framework 12.77.0, laravel/mcp 1.4.0, phpseclib/phpseclib 4.0.4,
+  nesbot/carbon, spomky-labs, web-auth + patched transitives; dompurify override 3.5.1. composer
+  audit + npm audit --audit-level=high pass.
+
 Webhooks maturity: see the release maturity recommendation in the qualification report. Webhooks are
 not claimed production-stable until that classification is published.
 
-## 1.3.0 (release candidate — not yet published)
+## 1.3.0
 
 Push notifications (self-hosted, bring-your-own-credentials):
 
