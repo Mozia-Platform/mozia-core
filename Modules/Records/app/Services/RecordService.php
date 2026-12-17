@@ -70,8 +70,12 @@ class RecordService
         $depth = 0;
         try {
             $header = request()?->header(\App\Services\LifecycleHooks\LifecycleHookRequest::HEADER_DEPTH);
-            if (is_string($header) && $header !== '' && ctype_digit($header)) {
-                $depth = (int) $header;
+            // Trust the inbound depth ONLY when it is a valid server-signed token — a plaintext or
+            // forged value is ignored (treated as a fresh request at depth 0), so a client cannot
+            // inflate the depth to self-DoS and a hook cannot forge a lower value.
+            $verified = \App\Services\LifecycleHooks\HookDepthToken::verify(is_string($header) ? $header : null);
+            if ($verified !== null) {
+                $depth = $verified;
             }
         } catch (\Throwable) {
             // no request context (console/queue) — depth 0

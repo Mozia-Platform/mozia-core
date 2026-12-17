@@ -52,7 +52,9 @@ final class LifecycleHookRequest
             self::HEADER_EVENT => (string) $hook->event,
             self::HEADER_PHASE => (string) $hook->phase,
             self::HEADER_CORRELATION => (string) ($body['correlation_id'] ?? ''),
-            self::HEADER_DEPTH => (string) $depth,
+            // Server-signed depth token (tamper-evident) rather than a plaintext integer: a hook that
+            // drives a further write echoes this header and Core verifies it before trusting the depth.
+            self::HEADER_DEPTH => HookDepthToken::issue($depth),
             self::HEADER_TIMESTAMP => (string) $timestamp,
             self::HEADER_SIGNATURE => $secret !== '' ? $signer->sign($secret, $timestamp, $rawBody) : '',
         ];
