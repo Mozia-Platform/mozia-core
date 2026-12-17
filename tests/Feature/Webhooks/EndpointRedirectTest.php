@@ -37,6 +37,11 @@ function capturingTransport(?string &$seenUrl): WebhookTransport
             return WebhookTransportResponse::http(200, 'ok');
         }
 
+        public function exchange(string $url, string $rawBody, array $headers, int $connectTimeout, int $timeout, int $maxResponseBytes): WebhookTransportResponse
+        {
+            return $this->send($url, $rawBody, $headers, $connectTimeout, $timeout, $maxResponseBytes);
+        }
+
         public function assertDestinationAllowed(string $url): void {}
     };
 }

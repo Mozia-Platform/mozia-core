@@ -23,6 +23,7 @@ import {
     Terminal,
     Users,
     Webhook,
+    Workflow,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import AppLogo from '@/components/app-logo';
@@ -132,6 +133,11 @@ function getAppNavGroups(
                     icon: Webhook,
                 },
                 {
+                    title: 'Lifecycle hooks',
+                    href: `/apps/${appId}/lifecycle-hooks`,
+                    icon: Workflow,
+                },
+                {
                     title: 'Cloud functions',
                     href: `/apps/${appId}/cloud-code/functions`,
                     icon: Cloud,
@@ -225,6 +231,7 @@ function getAppNavGroups(
     const unavailable = new Set<string>([
         ...(features.push ? [] : [`/apps/${appId}/push`]),
         ...(features.webhooks ? [] : [`/apps/${appId}/webhooks`]),
+        ...(features.lifecycleHooks ? [] : [`/apps/${appId}/lifecycle-hooks`]),
         ...(features.cloudCode
             ? []
             : [

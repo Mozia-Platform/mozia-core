@@ -71,3 +71,22 @@ if (config('mozia.retention.schedule')) {
         ->withoutOverlapping()
         ->onOneServer();
 }
+
+/*
+ * Lifecycle Hooks (Core 1.5.0). The minutely reconciler re-dispatches due or abandoned AFTER-hook
+ * deliveries; mutual exclusion lives in each job's atomic claim. BEFORE hooks are synchronous and
+ * need no scheduler. History pruning runs with the retention schedule.
+ */
+if (config('mozia.lifecycle_hooks.available', true) && config('mozia.lifecycle_hooks.after.dispatch_schedule', true)) {
+    Schedule::command('mozia:lifecycle-hook-dispatch')
+        ->everyMinute()
+        ->withoutOverlapping()
+        ->onOneServer();
+}
+
+if (config('mozia.retention.schedule')) {
+    Schedule::command('mozia:lifecycle-hook-prune')
+        ->dailyAt('03:50')
+        ->withoutOverlapping()
+        ->onOneServer();
+}

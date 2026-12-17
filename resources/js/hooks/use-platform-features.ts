@@ -7,6 +7,7 @@ import { usePage } from '@inertiajs/react';
 export type PlatformFeatures = {
     push: boolean;
     webhooks: boolean;
+    lifecycleHooks: boolean;
     cloudCode: boolean;
     devtools: boolean;
 };
@@ -14,6 +15,7 @@ export type PlatformFeatures = {
 const NONE: PlatformFeatures = {
     push: false,
     webhooks: false,
+    lifecycleHooks: false,
     cloudCode: false,
     devtools: false,
 };

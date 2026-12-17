@@ -72,6 +72,13 @@ enum Permission: string
     case WebhooksManage = 'webhooks.manage';
     case WebhooksRead = 'webhooks.read';
 
+    // Lifecycle hooks (Core 1.5.0). Manage governs hook CRUD, activate/deactivate, secret rotation
+    // and test deliveries; read governs listing hooks and their execution history. These are Dashboard
+    // role permissions, distinct from the lifecycle_hooks.manage/lifecycle_hooks.read API key
+    // capabilities a server key carries.
+    case LifecycleHooksManage = 'lifecycle_hooks.manage';
+    case LifecycleHooksRead = 'lifecycle_hooks.read';
+
     // Cloud Code definitions (execution remains disabled)
     case CloudCodeManage = 'cloud-code.manage';
 
@@ -131,6 +138,8 @@ enum Permission: string
             self::PushRead->value => true,
             self::WebhooksManage->value => true,
             self::WebhooksRead->value => true,
+            self::LifecycleHooksManage->value => true,
+            self::LifecycleHooksRead->value => true,
         ];
     }
 
@@ -148,6 +157,7 @@ enum Permission: string
             self::AnalyticsRead->value => true,
             self::PushRead->value => true,
             self::WebhooksRead->value => true,
+            self::LifecycleHooksRead->value => true,
         ];
     }
 
@@ -225,6 +235,10 @@ enum Permission: string
             'Webhooks' => [
                 self::WebhooksManage->value => 'Create, edit, enable, rotate secrets, and retry webhooks',
                 self::WebhooksRead->value => 'View webhook subscriptions and delivery history',
+            ],
+            'Lifecycle hooks' => [
+                self::LifecycleHooksManage->value => 'Create, edit, activate, rotate secrets, and test lifecycle hooks',
+                self::LifecycleHooksRead->value => 'View lifecycle hooks and execution history',
             ],
             'Cloud Code' => [
                 self::CloudCodeManage->value => 'Manage stored Cloud Function and hook definitions',

@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\LifecycleHook;
 use App\Models\WebhookDelivery;
 use App\Models\WebhookSubscription;
 use Closure;
@@ -49,6 +50,11 @@ class EnsureResourceBelongsToApp
 
         $webhook = $request->route('webhook');
         if ($webhook instanceof WebhookSubscription && $webhook->app_id !== $app->id) {
+            abort(404, 'Resource not found.');
+        }
+
+        $lifecycleHook = $request->route('lifecycleHook');
+        if ($lifecycleHook instanceof LifecycleHook && $lifecycleHook->app_id !== $app->id) {
             abort(404, 'Resource not found.');
         }
 

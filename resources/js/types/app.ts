@@ -150,6 +150,65 @@ export type WebhookCan = {
     read: boolean;
 };
 
+// ---------------------------------------------------------------------------
+// Lifecycle Hooks (Core 1.5.0)
+// ---------------------------------------------------------------------------
+
+/** A lifecycle hook as safeMetadata() returns it — never includes the signing secret. */
+export type LifecycleHook = {
+    id: number;
+    app_id: number;
+    collection_id: number | null;
+    event: string;
+    phase: string;
+    url: string;
+    active: boolean;
+    priority: number;
+    timeout_ms: number | null;
+    transform_allowed: boolean;
+    description: string | null;
+    secret_version: number;
+    created_at: string | null;
+    updated_at: string | null;
+};
+
+/** One execution (diagnostics) record — bounded, redacted, no secret or full body. */
+export type LifecycleHookExecution = {
+    id: number;
+    hook_id: number;
+    event: string;
+    phase: string;
+    url: string;
+    record_id: number | null;
+    outcome: string;
+    status_code: number | null;
+    duration_ms: number | null;
+    attempt: number | null;
+    error_reason: string | null;
+    correlation_id: string | null;
+    created_at: string | null;
+};
+
+/** The outcome of a synthetic signed test request (never writes a record). */
+export type LifecycleHookTestResult = {
+    outcome: string;
+    status_code: number | null;
+    duration_ms: number | null;
+    correlation_id: string | null;
+    error_reason: string | null;
+    execution_id: number | null;
+};
+
+export type LifecycleHookCollectionOption = {
+    id: number;
+    name: string;
+};
+
+export type LifecycleHookCan = {
+    manage: boolean;
+    read: boolean;
+};
+
 export type AppOverviewStats = {
     collections_count: number;
     records_count: number;
