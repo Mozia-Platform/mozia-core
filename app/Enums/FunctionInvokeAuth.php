@@ -20,6 +20,7 @@ enum FunctionInvokeAuth: string
                 $valid[$case->value] = true;
             }
         }
+
         // Default to server-only when nothing valid is given — never public.
         return $valid === [] ? [self::Server->value] : array_keys($valid);
     }
