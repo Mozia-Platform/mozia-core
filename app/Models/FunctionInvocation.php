@@ -28,7 +28,7 @@ class FunctionInvocation extends Model
 
     protected $fillable = [
         'function_id', 'revision_id', 'app_id', 'correlation_id', 'mode', 'trigger',
-        'caller_type', 'caller_id', 'depth', 'status', 'attempts', 'next_attempt_at',
+        'caller_type', 'caller_id', 'depth', 'input', 'status', 'attempts', 'next_attempt_at',
         'claimed_at', 'claimed_by', 'started_at', 'finished_at', 'duration_ms', 'exit_code',
         'result', 'error_code', 'error_message', 'logs', 'truncated',
     ];

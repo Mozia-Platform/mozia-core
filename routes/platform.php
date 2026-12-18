@@ -45,15 +45,10 @@ Route::middleware(['mozia.throttle-unauthenticated', 'mozia.api-key', 'mozia.thr
     Route::post('/push/notifications/{notification}/retry', [\App\Http\Controllers\Api\NotificationController::class, 'retry'])
         ->name('api.push.notifications.retry');
 
-    // Cloud functions
-    Route::get('/functions', [CloudFunctionController::class, 'index'])
-        ->name('api.functions.index');
-    Route::post('/functions', [CloudFunctionController::class, 'store'])
-        ->name('api.functions.store');
-    Route::put('/functions/{name}', [CloudFunctionController::class, 'update'])
-        ->name('api.functions.update');
-    Route::post('/functions/{name}', [CloudFunctionController::class, 'invoke'])
-        ->name('api.functions.invoke');
+    // Cloud functions: the legacy in-process stub routes were retired in Core 1.6.0 and replaced by the
+    // OUT-OF-PROCESS OSS Functions Runtime at api.functions.* (Modules/Apps/routes/api.php). The legacy
+    // CloudFunctionController + cloud_functions/cloud_hooks tables remain for the disabled cloud-hooks
+    // path below; the unsafe in-process execution is never re-enabled.
 
     // Cloud hooks
     Route::get('/hooks', [CloudFunctionController::class, 'indexHooks'])

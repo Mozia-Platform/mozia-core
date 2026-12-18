@@ -90,3 +90,15 @@ if (config('mozia.retention.schedule')) {
         ->withoutOverlapping()
         ->onOneServer();
 }
+
+/*
+ * OSS Functions Runtime (Core 1.6.0). The minutely reconciler re-dispatches due or abandoned async
+ * invocations; mutual exclusion lives in each invocation's atomic fenced claim. This is also how an
+ * invocation whose worker crashed between claim and record is recovered (at-least-once).
+ */
+if (config('mozia.functions.available', false) && config('mozia.functions.dispatch_schedule', true)) {
+    Schedule::command('mozia:function-invoke-dispatch')
+        ->everyMinute()
+        ->withoutOverlapping()
+        ->onOneServer();
+}

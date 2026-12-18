@@ -161,6 +161,21 @@ class AppPolicy
         return $app->userHasPermission($user, Permission::LifecycleHooksManage);
     }
 
+    public function viewFunctions(User $user, App $app): bool
+    {
+        return $app->userHasPermission($user, Permission::FunctionsRead);
+    }
+
+    public function manageFunctions(User $user, App $app): bool
+    {
+        return $app->userHasPermission($user, Permission::FunctionsManage);
+    }
+
+    public function invokeFunctions(User $user, App $app): bool
+    {
+        return $app->userHasPermission($user, Permission::FunctionsInvoke);
+    }
+
     /**
      * Determine if the user can view lifecycle hooks and their execution history. Reading never
      * exposes the signing secret.

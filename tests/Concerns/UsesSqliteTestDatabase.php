@@ -250,6 +250,95 @@ trait UsesSqliteTestDatabase
             $table->index(['app_id', 'event']);
             $table->index(['hook_id', 'id']);
         });
+
+        // Mirrors the four 1.6.0 OSS Functions Runtime migrations. Functions are a SEPARATE subsystem
+        // that does NOT hook the record-write path, but any sqlite-backed test that drives the
+        // functions API needs these tables.
+        Schema::create('functions', function (Blueprint $table): void {
+            $table->id();
+            $table->foreignId('app_id')->constrained('apps')->cascadeOnDelete();
+            $table->string('name');
+            $table->string('runtime')->default('javascript');
+            $table->string('description')->nullable();
+            $table->unsignedBigInteger('active_revision_id')->nullable();
+            $table->text('env')->nullable();
+            $table->json('allow_env')->nullable();
+            $table->unsignedInteger('timeout_ms')->default(5000);
+            $table->unsignedInteger('memory_mb')->default(128);
+            $table->unsignedInteger('max_concurrency')->default(5);
+            $table->string('invoke_auth')->default('server');
+            $table->boolean('allow_net')->default(false);
+            $table->boolean('active')->default(false);
+            $table->string('created_by_type')->nullable();
+            $table->string('created_by_id')->nullable();
+            $table->timestamps();
+            $table->softDeletes();
+            $table->unique(['app_id', 'name'], 'functions_app_name_unique');
+            $table->index(['app_id', 'active'], 'functions_app_active');
+        });
+
+        Schema::create('function_revisions', function (Blueprint $table): void {
+            $table->id();
+            $table->foreignId('function_id')->constrained('functions')->cascadeOnDelete();
+            $table->foreignId('app_id')->constrained('apps')->cascadeOnDelete();
+            $table->unsignedInteger('revision');
+            $table->char('digest', 64);
+            $table->string('entrypoint')->default('main.js');
+            $table->longText('source');
+            $table->unsignedInteger('size_bytes')->default(0);
+            $table->string('created_by_type')->nullable();
+            $table->string('created_by_id')->nullable();
+            $table->timestamp('created_at')->nullable();
+            $table->unique(['function_id', 'revision'], 'function_revisions_fn_rev_unique');
+            $table->unique(['function_id', 'digest'], 'function_revisions_fn_digest_unique');
+            $table->index(['function_id', 'id']);
+        });
+
+        Schema::create('function_secrets', function (Blueprint $table): void {
+            $table->id();
+            $table->foreignId('function_id')->constrained('functions')->cascadeOnDelete();
+            $table->foreignId('app_id')->constrained('apps')->cascadeOnDelete();
+            $table->string('name');
+            $table->text('value');
+            $table->unsignedInteger('secret_version')->default(1);
+            $table->string('created_by_type')->nullable();
+            $table->string('created_by_id')->nullable();
+            $table->timestamps();
+            $table->unique(['function_id', 'name'], 'function_secrets_fn_name_unique');
+        });
+
+        Schema::create('function_invocations', function (Blueprint $table): void {
+            $table->id();
+            $table->foreignId('function_id')->constrained('functions')->cascadeOnDelete();
+            $table->unsignedBigInteger('revision_id')->nullable();
+            $table->foreignId('app_id')->constrained('apps')->cascadeOnDelete();
+            $table->uuid('correlation_id');
+            $table->string('mode')->default('async');
+            $table->string('trigger')->default('api');
+            $table->string('caller_type')->nullable();
+            $table->string('caller_id')->nullable();
+            $table->unsignedInteger('depth')->default(0);
+            $table->longText('input')->nullable();
+            $table->string('status')->default('queued');
+            $table->unsignedInteger('attempts')->default(0);
+            $table->timestamp('next_attempt_at')->nullable();
+            $table->timestamp('claimed_at')->nullable();
+            $table->string('claimed_by')->nullable();
+            $table->timestamp('started_at')->nullable();
+            $table->timestamp('finished_at')->nullable();
+            $table->unsignedInteger('duration_ms')->nullable();
+            $table->integer('exit_code')->nullable();
+            $table->longText('result')->nullable();
+            $table->string('error_code')->nullable();
+            $table->text('error_message')->nullable();
+            $table->longText('logs')->nullable();
+            $table->boolean('truncated')->default(false);
+            $table->timestamps();
+            $table->index(['status', 'next_attempt_at'], 'function_invocations_claimable');
+            $table->index(['app_id', 'function_id'], 'function_invocations_app_fn');
+            $table->index('correlation_id');
+            $table->index(['function_id', 'id']);
+        });
     }
 
     /**

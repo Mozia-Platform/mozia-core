@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\FunctionController;
 use App\Http\Controllers\Api\LifecycleHookController;
 use App\Http\Controllers\Api\WebhookController;
 use Illuminate\Support\Facades\Route;
@@ -136,6 +137,27 @@ Route::middleware(['mozia.api-key', 'mozia.scope'])->prefix('apps')->group(funct
     Route::delete('/{app}/lifecycle-hooks/{lifecycleHook}', [LifecycleHookController::class, 'destroy'])->name('api.lifecycle-hooks.destroy');
     Route::get('/{app}/lifecycle-hooks/{lifecycleHook}/executions', [LifecycleHookController::class, 'executions'])->name('api.lifecycle-hooks.executions');
     Route::post('/{app}/lifecycle-hooks/{lifecycleHook}/test', [LifecycleHookController::class, 'test'])->name('api.lifecycle-hooks.test');
+
+    // OSS Functions Runtime (Core 1.6.0) — privileged management + invocation API. SEPARATE subsystem
+    // from the disabled in-process CloudCode (untouched). Key principals are gated by functions.read /
+    // functions.manage / functions.invoke capabilities (registry); dashboard sessions by the App policy
+    // in the controller. {function}/{invocation} are app-scoped (mozia.scope) and re-checked in the
+    // controller. Functions execute OUT-OF-PROCESS in an isolated sandbox; activation + invocation are
+    // fail-closed unless a policy-approved isolation provider is available.
+    Route::get('/{app}/functions', [FunctionController::class, 'index'])->name('api.functions.index');
+    Route::post('/{app}/functions', [FunctionController::class, 'store'])->name('api.functions.store');
+    Route::get('/{app}/functions/{function}', [FunctionController::class, 'show'])->name('api.functions.show');
+    Route::patch('/{app}/functions/{function}', [FunctionController::class, 'update'])->name('api.functions.update');
+    Route::delete('/{app}/functions/{function}', [FunctionController::class, 'destroy'])->name('api.functions.destroy');
+    Route::post('/{app}/functions/{function}/revisions', [FunctionController::class, 'deployRevision'])->name('api.functions.revisions.deploy');
+    Route::get('/{app}/functions/{function}/revisions', [FunctionController::class, 'revisions'])->name('api.functions.revisions.index');
+    Route::post('/{app}/functions/{function}/activate', [FunctionController::class, 'activate'])->name('api.functions.activate');
+    Route::post('/{app}/functions/{function}/deactivate', [FunctionController::class, 'deactivate'])->name('api.functions.deactivate');
+    Route::put('/{app}/functions/{function}/secrets/{name}', [FunctionController::class, 'setSecret'])->name('api.functions.secrets.set');
+    Route::delete('/{app}/functions/{function}/secrets/{name}', [FunctionController::class, 'deleteSecret'])->name('api.functions.secrets.delete');
+    Route::post('/{app}/functions/{function}/invoke', [FunctionController::class, 'invoke'])->name('api.functions.invoke');
+    Route::get('/{app}/functions/{function}/invocations', [FunctionController::class, 'invocations'])->name('api.functions.invocations.index');
+    Route::get('/{app}/functions/{function}/invocations/{invocation}', [FunctionController::class, 'invocation'])->name('api.functions.invocations.show');
 
     // Plugins (marketplace)
     Route::get('/{app}/plugins', [\App\Http\Controllers\Api\PluginController::class, 'indexForApp'])->middleware('mozia.log-request')->name('api.plugins.index-for-app');

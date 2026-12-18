@@ -26,6 +26,7 @@ return new class extends Migration
             $table->string('caller_type')->nullable();
             $table->string('caller_id')->nullable();
             $table->unsignedInteger('depth')->default(0);            // recursion guard
+            $table->longText('input')->nullable();                   // bounded JSON input payload
             // queued|processing|succeeded|failed|timeout|oom|cancelled|rejected
             $table->string('status')->default('queued');
             $table->unsignedInteger('attempts')->default(0);
