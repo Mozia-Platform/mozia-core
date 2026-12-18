@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\LifecycleHookController;
 use App\Http\Controllers\Api\WebhookController;
 use Illuminate\Support\Facades\Route;
 use Modules\Apps\app\Http\Controllers\AppAuthController;
@@ -119,6 +120,22 @@ Route::middleware(['mozia.api-key', 'mozia.scope'])->prefix('apps')->group(funct
     Route::get('/{app}/webhooks/{webhook}/deliveries/{delivery}', [WebhookController::class, 'showDelivery'])->name('api.webhooks.deliveries.show');
     Route::post('/{app}/webhooks/{webhook}/deliveries/{delivery}/retry', [WebhookController::class, 'retryDelivery'])->name('api.webhooks.deliveries.retry');
     Route::post('/{app}/webhooks/{webhook}/test', [WebhookController::class, 'test'])->name('api.webhooks.test');
+
+    // Lifecycle hooks (Core 1.5.0) — privileged management API. Key principals are gated by the
+    // lifecycle_hooks.read / lifecycle_hooks.manage capabilities (registry); dashboard sessions by
+    // the App policy in the controller. {lifecycleHook} is app-scoped by EnsureResourceBelongsToApp
+    // (mozia.scope) and re-checked in the controller. The signing secret is revealed exactly once on
+    // create and rotate-secret and never by any read.
+    Route::get('/{app}/lifecycle-hooks', [LifecycleHookController::class, 'index'])->name('api.lifecycle-hooks.index');
+    Route::post('/{app}/lifecycle-hooks', [LifecycleHookController::class, 'store'])->name('api.lifecycle-hooks.store');
+    Route::get('/{app}/lifecycle-hooks/{lifecycleHook}', [LifecycleHookController::class, 'show'])->name('api.lifecycle-hooks.show');
+    Route::patch('/{app}/lifecycle-hooks/{lifecycleHook}', [LifecycleHookController::class, 'update'])->name('api.lifecycle-hooks.update');
+    Route::post('/{app}/lifecycle-hooks/{lifecycleHook}/activate', [LifecycleHookController::class, 'activate'])->name('api.lifecycle-hooks.activate');
+    Route::post('/{app}/lifecycle-hooks/{lifecycleHook}/deactivate', [LifecycleHookController::class, 'deactivate'])->name('api.lifecycle-hooks.deactivate');
+    Route::post('/{app}/lifecycle-hooks/{lifecycleHook}/rotate-secret', [LifecycleHookController::class, 'rotateSecret'])->name('api.lifecycle-hooks.rotate');
+    Route::delete('/{app}/lifecycle-hooks/{lifecycleHook}', [LifecycleHookController::class, 'destroy'])->name('api.lifecycle-hooks.destroy');
+    Route::get('/{app}/lifecycle-hooks/{lifecycleHook}/executions', [LifecycleHookController::class, 'executions'])->name('api.lifecycle-hooks.executions');
+    Route::post('/{app}/lifecycle-hooks/{lifecycleHook}/test', [LifecycleHookController::class, 'test'])->name('api.lifecycle-hooks.test');
 
     // Plugins (marketplace)
     Route::get('/{app}/plugins', [\App\Http\Controllers\Api\PluginController::class, 'indexForApp'])->middleware('mozia.log-request')->name('api.plugins.index-for-app');

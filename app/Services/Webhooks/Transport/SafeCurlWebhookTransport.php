@@ -54,7 +54,50 @@ final class SafeCurlWebhookTransport implements WebhookTransport
         );
     }
 
+    /**
+     * SSRF-validated, signed, bounded outbound POST. The response body is hex-REDACTED (webhook
+     * delivery history never needs the body verbatim).
+     */
     public function send(
+        string $url,
+        string $rawBody,
+        array $headers,
+        int $connectTimeout,
+        int $timeout,
+        int $maxResponseBytes,
+    ): WebhookTransportResponse {
+        $response = $this->execute($url, $rawBody, $headers, $connectTimeout, $timeout, $maxResponseBytes);
+
+        // Preserve the exact prior behaviour: the returned bodySnippet is hex-redacted.
+        if ($response->statusCode === null) {
+            return $response;
+        }
+
+        return WebhookTransportResponse::http(
+            $response->statusCode,
+            $this->redactHex($response->bodySnippet),
+            $response->retryAfterSeconds,
+        );
+    }
+
+    /**
+     * Same SSRF-validated, bounded request as send(), but returns the response body control-stripped
+     * and size-bounded WITHOUT hex-redaction, so a synchronous `before` lifecycle hook can parse its
+     * JSON decision/transform intact. The caller redacts before storing any history summary. Shares
+     * one SSRF/transport path — it adds no second destination-validation surface.
+     */
+    public function exchange(
+        string $url,
+        string $rawBody,
+        array $headers,
+        int $connectTimeout,
+        int $timeout,
+        int $maxResponseBytes,
+    ): WebhookTransportResponse {
+        return $this->execute($url, $rawBody, $headers, $connectTimeout, $timeout, $maxResponseBytes);
+    }
+
+    private function execute(
         string $url,
         string $rawBody,
         array $headers,
@@ -131,7 +174,7 @@ final class SafeCurlWebhookTransport implements WebhookTransport
 
         return WebhookTransportResponse::http(
             $statusCode,
-            $this->redact($body, $maxResponseBytes),
+            $this->clean($body, $maxResponseBytes),
             $retryAfter,
         );
     }
@@ -264,13 +307,19 @@ final class SafeCurlWebhookTransport implements WebhookTransport
      * scrubs anything shaped like our signing material (a `v1=<hex>` signature or a 64-char hex
      * secret) so a reflecting endpoint can never land one in stored history.
      */
-    private function redact(string $body, int $maxBytes): string
+    /** Bound to maxBytes and strip control characters (except tab). No hex redaction. */
+    private function clean(string $body, int $maxBytes): string
     {
         $snippet = substr($body, 0, $maxBytes);
-        $snippet = preg_replace('/[^\P{C}\t]+/u', '', $snippet) ?? $snippet;
-        $snippet = preg_replace('/v1=[a-f0-9]{16,}/i', 'v1=[redacted]', $snippet) ?? $snippet;
-        $snippet = preg_replace('/\b[a-f0-9]{64}\b/i', '[redacted]', $snippet) ?? $snippet;
 
-        return $snippet;
+        return preg_replace('/[^\P{C}\t]+/u', '', $snippet) ?? $snippet;
+    }
+
+    /** Redact signature/secret-shaped hex from an already-cleaned snippet (for stored summaries). */
+    private function redactHex(string $snippet): string
+    {
+        $snippet = preg_replace('/v1=[a-f0-9]{16,}/i', 'v1=[redacted]', $snippet) ?? $snippet;
+
+        return preg_replace('/\b[a-f0-9]{64}\b/i', '[redacted]', $snippet) ?? $snippet;
     }
 }

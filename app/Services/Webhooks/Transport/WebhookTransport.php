@@ -24,6 +24,22 @@ interface WebhookTransport
     ): WebhookTransportResponse;
 
     /**
+     * Same SSRF-validated, bounded request as send(), but the returned body is control-stripped and
+     * size-bounded WITHOUT hex-redaction, so a synchronous `before` lifecycle hook can parse its JSON
+     * decision/transform intact (Core 1.5.0). Shares one destination-validation path with send().
+     *
+     * @param  array<string,string>  $headers
+     */
+    public function exchange(
+        string $url,
+        string $rawBody,
+        array $headers,
+        int $connectTimeout,
+        int $timeout,
+        int $maxResponseBytes,
+    ): WebhookTransportResponse;
+
+    /**
      * Configuration-time destination check (same parse/resolve/deny policy as send(), without
      * the request). Throws \App\Services\Webhooks\Transport\WebhookDestinationException on a
      * rejected destination. The authoritative check still runs at connection time in send().

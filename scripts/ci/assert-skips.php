@@ -67,6 +67,16 @@ const ALLOWED = [
             null,
             'Opt-in (MOZIA_TLS_E2E=true) live timeout/response-limit acceptance needing a controlled delaying/oversizing receiver not run in the standard backend job; engine-agnostic transport behaviour, exercised in the acceptance phase.',
         ],
+        [
+            'tests/Feature/LifecycleHooks/LifecycleHookE2ETest.php',
+            null,
+            'Opt-in (MOZIA_E2E=true) real-HTTP acceptance against a controlled loopback receiver not run in the standard backend job; engine-agnostic before/after hook delivery behaviour, exercised in the lifecycle-hooks acceptance phase.',
+        ],
+        [
+            'tests/Feature/LifecycleHooks/LifecycleHookTlsTest.php',
+            null,
+            'Opt-in (MOZIA_TLS_E2E=true) live TLS certificate-validation acceptance needing a controlled HTTPS receiver + test CA not run in the standard backend job; engine-agnostic transport behaviour (shared with webhooks), exercised in the acceptance phase.',
+        ],
     ],
     'pgsql' => COMPOSITE_FK_MYSQL_FAMILY,
     'mysql' => [FIELD_INDEX_SYNC, COMPOSITE_FK_PG],

@@ -161,6 +161,17 @@ final class FakeWebhookTransport implements WebhookTransport
         );
     }
 
+    public function exchange(
+        string $url,
+        string $rawBody,
+        array $headers,
+        int $connectTimeout,
+        int $timeout,
+        int $maxResponseBytes,
+    ): WebhookTransportResponse {
+        return $this->send($url, $rawBody, $headers, $connectTimeout, $timeout, $maxResponseBytes);
+    }
+
     public function assertDestinationAllowed(string $url): void
     {
         if (str_contains($url, 'blocked.invalid')) {

@@ -168,6 +168,20 @@ return Application::configure(basePath: dirname(__DIR__))
             }
         });
 
+        // Lifecycle Hooks (Core 1.5.0): a before-hook rejected/was unavailable (422), a concurrent
+        // change made the hook's view stale (409), or the recursion limit was reached (422). The
+        // hook-supplied reason is surfaced (short, non-sensitive) when present.
+        $exceptions->render(function (\App\Exceptions\LifecycleHooks\LifecycleHookException $e, Request $request) {
+            if ($request->expectsJson() || $request->is('api/*')) {
+                return response()->json(array_filter([
+                    'success' => false,
+                    'message' => $e->getMessage(),
+                    'code' => $e::ERROR_CODE,
+                    'reason' => $e->reason,
+                ], static fn ($v) => $v !== null), $e::STATUS);
+            }
+        });
+
         // A2 (1.1.2): a delete refused by a relation on_delete rule stored before 1.1.2, which
         // is enforced as restrict. The message is generic: no collection, field or referencing
         // record. An expected refusal, not an error to report.

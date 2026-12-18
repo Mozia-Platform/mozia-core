@@ -267,6 +267,52 @@ class PlatformPageController extends Controller
         ]);
     }
 
+    /**
+     * Lifecycle hooks management page (Core 1.5.0). Mirrors webhooks(): a read-level gate gets you
+     * in, and every block carries its own ability so the page never offers more than the API grants.
+     * The signing secret is NEVER a page prop — it is revealed once, inline, by the create/rotate API
+     * calls the page makes, and never re-serialized on reload.
+     */
+    public function lifecycleHooks(App $app): InertiaResponse
+    {
+        $this->authorize('viewLifecycleHooks', $app);
+
+        $user = request()->user();
+
+        $can = [
+            'manage' => $user?->can('manageLifecycleHooks', $app) ?? false,
+            'read' => $user?->can('viewLifecycleHooks', $app) ?? false,
+        ];
+
+        // Hooks are only sent when the viewer may read them, and only ever as safeMetadata() (no
+        // signing secret, by construction). Execution history is loaded lazily per hook through the
+        // read-gated API, so the initial payload stays small.
+        $hooks = $can['read']
+            ? \App\Models\LifecycleHook::where('app_id', $app->id)
+                ->orderByDesc('id')
+                ->limit(100)
+                ->get()
+                ->map(fn (\App\Models\LifecycleHook $h): array => $h->safeMetadata())
+                ->all()
+            : [];
+
+        // Collections for the optional per-collection scope in the create/edit form.
+        $collections = Collection::where('app_id', $app->id)
+            ->orderBy('name')
+            ->get(['id', 'name'])
+            ->map(fn (Collection $c): array => ['id' => $c->id, 'name' => $c->name])
+            ->all();
+
+        return Inertia::render('apps/lifecycle-hooks/index', [
+            'app' => new AppResource($app),
+            'hooks' => $hooks,
+            'collections' => $collections,
+            'events' => \App\Enums\LifecycleHookEvent::values(),
+            'lifecycleHooksAvailable' => (bool) config('mozia.lifecycle_hooks.available'),
+            'can' => $can,
+        ]);
+    }
+
     public function cloudFunctions(App $app): InertiaResponse
     {
         $this->authorize('manageCloudCode', $app);

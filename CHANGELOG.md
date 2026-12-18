@@ -1,5 +1,85 @@
 # Changelog
 
+## 1.5.0
+
+Lifecycle Hooks (self-hosted, HMAC-signed external HTTP before/after record hooks):
+
+> **Lifecycle Hooks are BETA.** The feature is present but inert until an operator creates an active
+> hook; there is zero overhead on the record-write path when no hook matches. An **active before-hook
+> is fail-closed**: if it rejects, or its endpoint is unavailable / non-200 / times out / returns an
+> unparseable or oversized body, the write fails (`422`). After-hook delivery is at-least-once with no
+> ordering or exactly-once guarantee — deduplicate on the `Mozia-Hook-Correlation-Id`. BETA is not
+> claimed production-stable: the full CI qualification matrix and controlled real-HTTP / live-TLS
+> acceptance are owner-gated release gates (see the qualification report), not yet run.
+
+- **Separate subsystem from CloudCode.** Lifecycle Hooks are external HTTP callbacks, NOT in-process
+  code execution. The legacy CloudCode `cloud_hooks` system stays **DISABLED and unchanged**
+  (`assertNoActiveHooks()` in RecordService is untouched, Phase-0 invariant preserved). Lifecycle
+  Hooks have their own tables, config, routes and capabilities.
+- **Deterministic event taxonomy.** `beforeCreate afterCreate beforeUpdate afterUpdate beforeDelete
+  afterDelete beforeSave afterSave`. A create fires `beforeCreate`/`beforeSave` then
+  `afterCreate`/`afterSave`; update fires the `*Update`/`*Save` pair; delete fires `beforeDelete` /
+  `afterDelete`. Specific event runs before generic (`beforeCreate` before `beforeSave`); within one
+  event, hooks run `priority ASC, id ASC` (stable).
+- **BEFORE hooks run outside the DB transaction** (no row/quota lock is ever held across an external
+  call); the result is re-validated (field/schema/ACL) inside a short transaction before the write. A
+  before-hook may `allow` (proceed), `allow` + `data` with `transform_allowed` (rewrite the write
+  payload, then re-validated), or `reject` (`422 LIFECYCLE_HOOK_REJECTED`, reason surfaced). A
+  concurrent change between the hook and the write fails closed with `409 LIFECYCLE_STALE_RECORD`
+  (snapshot + `FOR UPDATE` re-check on update).
+- **AFTER hooks are enqueued inside the write transaction** (atomic): a rolled-back write emits no
+  delivery row and therefore no after-hook. A claim-fenced worker delivers post-commit only, with
+  bounded jittered-backoff retries up to `max_attempts`, delivery history and abandoned-job recovery,
+  mirroring the 1.4.0 webhook worker.
+- **HMAC-SHA256 signing (scheme `v1`), reusing the Webhooks signer:**
+  `Mozia-Hook-Signature: v1=<hex over "{timestamp}.{rawBody}">`, with `Mozia-Hook-Id/-Event/-Phase/
+  -Timestamp/-Correlation-Id/-Depth`. Signing secret generated server-side, stored **encrypted**
+  (never serialized), revealed **exactly once** at create and `rotate-secret`.
+- **SSRF-safe transport REUSED from Webhooks** (the same `SafeCurlWebhookTransport` + IP policy
+  instances — no duplicate SSRF surface): HTTPS/443 public destinations only; resolve all A/AAAA and
+  reject if any is blocked; pin the validated IP to the connection (no DNS rebinding); redirects and
+  proxy off; TLS verification on; bounded response. An after-delivery snapshots its destination URL at
+  enqueue, so changing a hook's URL cannot redirect an already-queued delivery.
+- **Recursion guard.** The context carries a `depth`; API requests originating from a hook echo
+  `Mozia-Hook-Depth`. At `depth >= max_depth` before-hooks are **blocked** (write fails `422`, outcome
+  `blocked`), preventing infinite hook→write→hook loops; after-deliveries carry `depth+1`.
+- **Privileged REST management API** (`/api/apps/{app}/lifecycle-hooks`): list/create/show/update/
+  delete, activate/deactivate, rotate-secret, paginated execution history, and a synthetic signed
+  `test` request that records an execution without writing a record. Server API key
+  `lifecycle_hooks.read` / `lifecycle_hooks.manage`, or a dashboard session gated by the **App policy**
+  (AppContext resolved — the push-style AppContext-null gap is not repeated). A Dashboard UI, a
+  JavaScript server SDK (`@mozia/js/server`, server-only `client.lifecycleHooks.*`), and CLI commands
+  (`mozia lifecycle-hook …`) ride the same privileged surface.
+
+Database & qualification:
+
+- Three additive tables (`lifecycle_hooks`, `lifecycle_hook_executions`, `lifecycle_hook_deliveries`)
+  with FKs, a uniqueness constraint and indexes; no existing table is altered. The `url` is carried
+  with an index-safe `url_hash` surrogate (MySQL index key-length safe).
+- Lifecycle engine + integration suite 20 tests green on **PostgreSQL 16, MySQL 8.4, MariaDB 10.11 and
+  MariaDB 11.4** (focused local). Full lifecycle feature suite 51 passed / 177 assertions on
+  PostgreSQL 16 (engine + REST API + Dashboard); REST API also re-run green on MySQL 8.4. Full release
+  matrix (the 8-cell engine×PHP CI matrix): **owner-gated, not run** under the zero-CI constraint.
+- Fresh install and **1.4.0 → 1.5.0 upgrade** verified additive + reversible (PostgreSQL): all six
+  migrations (three webhook + three lifecycle) apply; rolling back the three lifecycle migrations drops
+  exactly them with core tables intact; no `ALTER` of any existing table. Rollback is destructive (it
+  drops the new lifecycle tables and any execution/delivery history) — back up before upgrading.
+- Regressions held: record-write path 165+ passed (inert when no hook / feature off); Webhooks suite
+  132 passed / 15 network-skipped (the shared transport `exchange()` addition reuses one SSRF path);
+  CloudCode Phase-0 integrity 60 passed (in-process `cloud_hooks` unchanged, still disabled).
+
+Security:
+
+- Independent security review PASS (10/10 invariants). Two findings fixed + regression-tested: before-
+  update hooks now fire on ACL-only updates (fail-open gate closed); specific-before-generic ordering
+  enforced in SQL. Preserved: authentication, ACL, app-scoped tenant isolation, protected-write and the
+  capability model; hook management is privileged; execution re-validates authz inside the transaction;
+  secrets encrypted and redacted; fail-closed for unavailable/invalid active before-hooks; no in-process
+  code execution. Note: `Mozia-Hook-Depth` is a cooperative, client-settable bound (blast radius is the
+  operator's own app) — strip it from untrusted inbound traffic.
+
+Lifecycle Hooks maturity: BETA. See the release maturity recommendation in the qualification report;
+Lifecycle Hooks are not claimed production-stable until that classification is published.
 ## 1.4.1
 
 Security maintenance over 1.4.0. **Dependency security only — no functional, API, schema, or behaviour

@@ -173,6 +173,83 @@ trait UsesSqliteTestDatabase
 
             $table->unique(['webhook_event_id', 'subscription_id']);
         });
+
+        // Mirrors the three 1.5.0 lifecycle-hook migrations. Like the webhook tables above, this
+        // hand-rolled schema must follow the real migrations: RecordService runs the before-hook
+        // lookup (a `select * from lifecycle_hooks ...`) on every record create/update/delete when
+        // the feature is available (the default), so a record write through the application fails
+        // here without these tables even when no hook is configured.
+        Schema::create('lifecycle_hooks', function (Blueprint $table): void {
+            $table->id();
+            $table->foreignId('app_id')->constrained('apps')->cascadeOnDelete();
+            $table->foreignId('collection_id')->nullable()->constrained('collections')->cascadeOnDelete();
+            $table->string('event');
+            $table->string('phase');
+            $table->string('url', 2048);
+            $table->char('url_hash', 64);
+            $table->text('signing_secret');
+            $table->unsignedInteger('secret_version')->default(1);
+            $table->boolean('active')->default(true);
+            $table->integer('priority')->default(0);
+            $table->unsignedInteger('timeout_ms')->nullable();
+            $table->boolean('transform_allowed')->default(false);
+            $table->string('description')->nullable();
+            $table->string('created_by_type')->nullable();
+            $table->string('created_by_id')->nullable();
+            $table->timestamps();
+
+            $table->unique(['app_id', 'collection_id', 'event', 'url_hash'], 'lifecycle_hooks_unique_target');
+            $table->index(['app_id', 'collection_id', 'event', 'active'], 'lifecycle_hooks_lookup');
+            $table->index(['app_id', 'phase', 'active']);
+        });
+
+        Schema::create('lifecycle_hook_executions', function (Blueprint $table): void {
+            $table->id();
+            $table->foreignId('hook_id')->nullable()->constrained('lifecycle_hooks')->nullOnDelete();
+            $table->foreignId('app_id')->constrained('apps')->cascadeOnDelete();
+            $table->string('event');
+            $table->string('phase');
+            $table->string('url', 2048);
+            $table->string('record_id')->nullable();
+            $table->string('outcome');
+            $table->unsignedInteger('status_code')->nullable();
+            $table->unsignedInteger('duration_ms')->nullable();
+            $table->unsignedInteger('attempt')->default(1);
+            $table->string('error_reason')->nullable();
+            $table->uuid('correlation_id');
+            $table->timestamp('created_at')->nullable();
+
+            $table->index(['app_id', 'event', 'created_at'], 'lifecycle_exec_app_event');
+            $table->index(['hook_id', 'id']);
+            $table->index('correlation_id');
+            $table->index('created_at');
+        });
+
+        Schema::create('lifecycle_hook_deliveries', function (Blueprint $table): void {
+            $table->id();
+            $table->foreignId('hook_id')->constrained('lifecycle_hooks')->cascadeOnDelete();
+            $table->foreignId('app_id')->constrained('apps')->cascadeOnDelete();
+            $table->string('event');
+            $table->string('target_url', 2048);
+            $table->string('record_id')->nullable();
+            $table->longText('payload');
+            $table->uuid('correlation_id');
+            $table->string('status')->default('queued');
+            $table->unsignedInteger('attempts')->default(0);
+            $table->timestamp('next_attempt_at')->nullable();
+            $table->timestamp('claimed_at')->nullable();
+            $table->string('claimed_by')->nullable();
+            $table->timestamp('last_attempt_at')->nullable();
+            $table->unsignedInteger('last_status_code')->nullable();
+            $table->string('last_error_code')->nullable();
+            $table->text('response_summary')->nullable();
+            $table->timestamp('delivered_at')->nullable();
+            $table->timestamps();
+
+            $table->index(['status', 'next_attempt_at']);
+            $table->index(['app_id', 'event']);
+            $table->index(['hook_id', 'id']);
+        });
     }
 
     /**

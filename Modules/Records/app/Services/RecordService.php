@@ -55,7 +55,42 @@ class RecordService
         protected LegacyRelationDeleteRules $legacyDeleteRules,
         protected RelationWriteLocks $relationLocks,
         protected DomainEventOutbox $outbox,
+        protected \App\Services\LifecycleHooks\BeforeHookRunner $lifecycleBefore,
+        protected \App\Services\LifecycleHooks\AfterHookDispatcher $lifecycleAfter,
     ) {}
+
+    /**
+     * Build the per-write lifecycle-hook context (Core 1.5.0). The recursion depth is taken from the
+     * inbound Mozia-Hook-Depth header — a record write driven by a hook endpoint echoes it — so the
+     * engine can refuse unbounded hook→write→hook loops. The actor is a compact, non-sensitive
+     * descriptor; never a token or secret.
+     */
+    protected function makeHookContext(?PrincipalDTO $principal): \App\Services\LifecycleHooks\HookContext
+    {
+        $depth = 0;
+        try {
+            $header = request()?->header(\App\Services\LifecycleHooks\LifecycleHookRequest::HEADER_DEPTH);
+            // Trust the inbound depth ONLY when it is a valid server-signed token — a plaintext or
+            // forged value is ignored (treated as a fresh request at depth 0), so a client cannot
+            // inflate the depth to self-DoS and a hook cannot forge a lower value.
+            $verified = \App\Services\LifecycleHooks\HookDepthToken::verify(is_string($header) ? $header : null);
+            if ($verified !== null) {
+                $depth = $verified;
+            }
+        } catch (\Throwable) {
+            // no request context (console/queue) — depth 0
+        }
+
+        $actor = [];
+        if ($principal !== null) {
+            $actor = array_filter([
+                'type' => $principal->isAppUser() ? 'app_user' : 'key',
+                'id' => $principal->isAppUser() ? $principal->appUserId : null,
+            ], static fn ($v) => $v !== null);
+        }
+
+        return \App\Services\LifecycleHooks\HookContext::fresh($actor, $depth);
+    }
 
     /**
      * Capture a record domain event into the transactional outbox, on the SAME connection as the
@@ -261,7 +296,16 @@ class RecordService
             CloudHook::EVENT_AFTER_SAVE,
         ]);
 
-        $record = DB::transaction(function () use ($app, $collection, $input, $context, $acl, $createdBy, $principal, $nameableAppUserIds, $authorize): Record {
+        // Lifecycle Hooks (Core 1.5.0): run BEFORE hooks OUTSIDE the transaction — no lock is held
+        // while an external HTTP hook is awaited. A hook may reject (fail-closed) or transform the
+        // data; the transformed data is re-validated below before it is written.
+        $hookCtx = $this->makeHookContext($principal);
+        $input['data'] = $this->lifecycleBefore->run(
+            $app, $collection, 'create', $input['data'], null, null, $hookCtx,
+        );
+        $this->schemaValidator->validateForCreate($input['data'], $collection, $nameableAppUserIds);
+
+        $record = DB::transaction(function () use ($app, $collection, $input, $context, $acl, $createdBy, $principal, $nameableAppUserIds, $authorize, $hookCtx): Record {
             // Inside the transaction, before the insert. The quota used to be asked by
             // middleware and answered from a cached count, which left a window the width
             // of a request: eight concurrent creates each read a total that did not yet
@@ -315,6 +359,12 @@ class RecordService
 
             // Transactional outbox: commits atomically with the record write (REL 1.4.0 webhooks).
             $this->recordToOutbox(WebhookEventType::RecordCreated, $app, $record);
+
+            // Lifecycle AFTER hooks (Core 1.5.0): enqueue durable deliveries inside the transaction so
+            // a rolled-back write fires nothing; the worker sends only after commit.
+            $this->lifecycleAfter->enqueue(
+                $app, $collection, 'create', (string) $record->id, $record->data ?? [], $hookCtx,
+            );
 
             return $record;
         }, self::WRITE_ATTEMPTS);
@@ -427,7 +477,34 @@ class RecordService
             $this->assertNoActiveHooks($hookApp, $hookCollection, $saveEvents);
         }
 
-        $record = DB::transaction(function () use ($record, $input, $updateData, $writtenData, $effectiveCollection, $app, $principal, $nameableAppUserIds, $authorize, $hookApp, $hookCollection, $saveEvents, $snapshot, &$previousRecordSnapshot): Record {
+        // Lifecycle Hooks (Core 1.5.0): run BEFORE hooks OUTSIDE the transaction (no lock held during
+        // the external call). A hook may reject (fail-closed) or transform the write payload; the
+        // transformed data is re-validated here, and the record's version is captured so a concurrent
+        // change between the hook's view and the commit is refused as stale inside the transaction.
+        // Lifecycle before-update hooks run on EVERY update (gated identically to the after enqueue
+        // below), not only data-changing ones — a before-hook gate/approval must not be bypassable by
+        // an ACL-only update. When the update carries no data, the hooks see the stored data; a hook
+        // that transforms it introduces a data write (and is re-validated before commit).
+        $hookCtx = $this->makeHookContext($principal);
+        $ranLifecycleBefore = false;
+        $preHookVersion = $record->updated_at?->toISOString();
+        if ($hookApp && $hookCollection && $this->lifecycleBefore->available()) {
+            $proposed = $updateData['data'] ?? ($record->data ?? []);
+            $transformed = $this->lifecycleBefore->run(
+                $hookApp, $hookCollection, 'update', $proposed, (string) $record->id, $record->data ?? [], $hookCtx,
+            );
+            if ($transformed !== $proposed) {
+                $effectiveCollection = $effectiveCollection ?? $collection ?? $record->collection;
+                if ($effectiveCollection) {
+                    $this->schemaValidator->validateForUpdate($transformed, $effectiveCollection, $nameableAppUserIds);
+                }
+                $updateData['data'] = $transformed;
+                $writtenData = $transformed;
+            }
+            $ranLifecycleBefore = true;
+        }
+
+        $record = DB::transaction(function () use ($record, $input, $updateData, $writtenData, $effectiveCollection, $app, $principal, $nameableAppUserIds, $authorize, $hookApp, $hookCollection, $saveEvents, $snapshot, &$previousRecordSnapshot, $hookCtx, $ranLifecycleBefore, $preHookVersion): Record {
             // Re-checked inside the transaction, before the write, so a hook activated after the
             // pre-flight check neither persists a row nor leaves the caller's model mutated.
             if ($hookApp && $hookCollection) {
@@ -459,6 +536,13 @@ class RecordService
             // the transaction: a concurrent update of other keys (or of a ruled relation
             // that a delete has since relied on) is kept, not overwritten with stale data.
             if ($locked !== null) {
+                // Lifecycle concurrency guard (Core 1.5.0): if a before-update hook evaluated this
+                // write against a record that has since changed, the hook's decision/transform was
+                // made on stale data. Fail-closed rather than apply it to a record it never saw.
+                if ($ranLifecycleBefore && $preHookVersion !== $locked->updated_at?->toISOString()) {
+                    throw new \App\Exceptions\LifecycleHooks\LifecycleStaleRecordException;
+                }
+
                 $record->setRawAttributes($locked->getAttributes(), true);
                 $previousRecordSnapshot = $snapshot($record);
 
@@ -472,6 +556,13 @@ class RecordService
             // Transactional outbox: atomic with the update (REL 1.4.0 webhooks).
             if ($app) {
                 $this->recordToOutbox(WebhookEventType::RecordUpdated, $app, $updated);
+            }
+
+            // Lifecycle AFTER hooks (Core 1.5.0): enqueue inside the transaction (atomic with commit).
+            if ($hookApp && $hookCollection) {
+                $this->lifecycleAfter->enqueue(
+                    $hookApp, $hookCollection, 'update', (string) $updated->id, $updated->data ?? [], $hookCtx,
+                );
             }
 
             return $updated;
@@ -509,7 +600,17 @@ class RecordService
             ]);
         }
 
-        $result = DB::transaction(function () use ($record, $app, $collection, $context, $principal, $authorize): bool {
+        // Lifecycle Hooks (Core 1.5.0): run BEFORE delete hooks OUTSIDE the transaction (no lock held
+        // during the external call). A beforeDelete hook may reject the delete (fail-closed); there is
+        // no payload to transform, so any returned data is ignored.
+        $hookCtx = $this->makeHookContext($principal);
+        if ($app && $collection && $this->lifecycleBefore->available()) {
+            $this->lifecycleBefore->run(
+                $app, $collection, 'delete', $record->data ?? [], (string) $record->id, $record->data ?? [], $hookCtx,
+            );
+        }
+
+        $result = DB::transaction(function () use ($record, $app, $collection, $context, $principal, $authorize, $hookCtx): bool {
             // 5.7: the record is locked, and the caller may still delete it, before
             // anything else in this transaction reads.
             if ($authorize !== null && $collection) {
@@ -540,6 +641,13 @@ class RecordService
             // Transactional outbox: atomic with the (soft) delete (REL 1.4.0 webhooks).
             if ($result && $app) {
                 $this->recordToOutbox(WebhookEventType::RecordDeleted, $app, $record);
+            }
+
+            // Lifecycle AFTER hooks (Core 1.5.0): enqueue inside the transaction (atomic with commit).
+            if ($result && $app && $collection) {
+                $this->lifecycleAfter->enqueue(
+                    $app, $collection, 'delete', (string) $record->id, $record->data ?? [], $hookCtx,
+                );
             }
 
             return $result;

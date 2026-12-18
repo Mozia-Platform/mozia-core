@@ -152,6 +152,25 @@ class AppPolicy
     }
 
     /**
+     * Determine if the user can manage lifecycle hooks: create, edit, activate/deactivate, rotate
+     * the signing secret, delete, and send a synthetic test request. Reveals the signing secret once
+     * at creation and rotation.
+     */
+    public function manageLifecycleHooks(User $user, App $app): bool
+    {
+        return $app->userHasPermission($user, Permission::LifecycleHooksManage);
+    }
+
+    /**
+     * Determine if the user can view lifecycle hooks and their execution history. Reading never
+     * exposes the signing secret.
+     */
+    public function viewLifecycleHooks(User $user, App $app): bool
+    {
+        return $app->userHasPermission($user, Permission::LifecycleHooksRead);
+    }
+
+    /**
      * Determine if the user can manage installations (delete).
      */
     public function manageInstallations(User $user, App $app): bool

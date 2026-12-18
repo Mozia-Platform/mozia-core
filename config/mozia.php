@@ -90,6 +90,32 @@ return [
         ))),
     ],
 
+    // Lifecycle Hooks (Core 1.5.0): secure EXTERNAL HTTP hooks for record lifecycle events. The
+    // SSRF transport + signer + IpAddressPolicy are REUSED from 'webhooks' above — there is no
+    // separate SSRF surface; destination policy (allowed_schemes/ports, allow_private,
+    // allow_destinations, ca_bundle) is the webhooks policy. Only the timing/retry knobs differ.
+    'lifecycle_hooks' => [
+        'available' => (bool) env('MOZIA_LIFECYCLE_HOOKS_AVAILABLE', true), // present; inert until an active hook exists
+        'before' => [
+            'connect_timeout' => (int) env('MOZIA_LIFECYCLE_BEFORE_CONNECT_TIMEOUT', 3), // s — short; on the request path
+            'timeout' => (int) env('MOZIA_LIFECYCLE_BEFORE_TIMEOUT', 5),                 // s — bounded synchronous
+            'max_response_bytes' => (int) env('MOZIA_LIFECYCLE_BEFORE_MAX_RESPONSE_BYTES', 65536), // room for a transform body
+            'max_hooks_per_write' => (int) env('MOZIA_LIFECYCLE_MAX_HOOKS_PER_WRITE', 10), // bound the synchronous chain
+            'max_depth' => (int) env('MOZIA_LIFECYCLE_MAX_DEPTH', 3),                    // recursion guard (hook→write→hook)
+        ],
+        'after' => [
+            'dispatch_schedule' => (bool) env('MOZIA_LIFECYCLE_AFTER_DISPATCH_SCHEDULE', true),
+            'max_attempts' => (int) env('MOZIA_LIFECYCLE_AFTER_MAX_ATTEMPTS', 8),
+            'base_backoff' => (int) env('MOZIA_LIFECYCLE_AFTER_BASE_BACKOFF', 15),
+            'max_backoff' => (int) env('MOZIA_LIFECYCLE_AFTER_MAX_BACKOFF', 3600),
+            'max_retry_after' => (int) env('MOZIA_LIFECYCLE_AFTER_MAX_RETRY_AFTER', 3600),
+            'connect_timeout' => (int) env('MOZIA_LIFECYCLE_AFTER_CONNECT_TIMEOUT', 5),
+            'timeout' => (int) env('MOZIA_LIFECYCLE_AFTER_TIMEOUT', 15),
+            'max_response_bytes' => (int) env('MOZIA_LIFECYCLE_AFTER_MAX_RESPONSE_BYTES', 2048),
+        ],
+        'history_retention_days' => (int) env('MOZIA_LIFECYCLE_HISTORY_RETENTION_DAYS', 30),
+    ],
+
     'cloud_code' => [
         'default_timeout' => 30,
         'default_memory_limit' => 128,

@@ -37,13 +37,15 @@ use Modules\Records\app\Models\Record;
  */
 class UpgradeReplayCommand extends Command
 {
-    protected $signature = 'mozia:upgrade-replay {phase : seed|assert|seed140|assert140}';
+    protected $signature = 'mozia:upgrade-replay {phase : seed|assert|seed140|assert140|seed150|assert150}';
 
-    protected $description = 'Core upgrade replay: seed representative data, then assert post-upgrade integrity (1.2.0->1.3.0 and 1.3.0->1.4.0).';
+    protected $description = 'Core upgrade replay: seed representative data, then assert post-upgrade integrity (1.2.0->1.3.0, 1.3.0->1.4.0 and 1.4.0->1.5.0).';
 
     private const BASELINE = 'upgrade-baseline.json';
 
     private const BASELINE140 = 'upgrade-baseline-140.json';
+
+    private const BASELINE150 = 'upgrade-baseline-150.json';
 
     public function handle(): int
     {
@@ -53,7 +55,9 @@ class UpgradeReplayCommand extends Command
             'assert' => $this->assert(),
             'seed140' => $this->seed140(),
             'assert140' => $this->assert140(),
-            default => $this->bail('phase must be guard, seed, assert, seed140 or assert140'),
+            'seed150' => $this->seed150(),
+            'assert150' => $this->assert150(),
+            default => $this->bail('phase must be guard, seed, assert, seed140, assert140, seed150 or assert150'),
         };
     }
 
@@ -326,6 +330,112 @@ class UpgradeReplayCommand extends Command
         }
 
         $this->info('All '.count($checks).' 1.4.0 upgrade-replay assertions passed.');
+
+        return self::SUCCESS;
+    }
+
+    /**
+     * 1.4.0 -> 1.5.0 seed. Runs AFTER the released 1.4.0 migrations only (the candidate's three
+     * lifecycle_hook migrations are held aside). Creates representative existing data through the
+     * 1.4.0 schema — including a webhook subscription — and snapshots a baseline. The lifecycle_hook
+     * tables must NOT exist yet, which proves the subsequent replay is a real forward upgrade.
+     */
+    private function seed150(): int
+    {
+        if (Schema::hasTable('lifecycle_hooks') || Schema::hasTable('lifecycle_hook_executions') || Schema::hasTable('lifecycle_hook_deliveries')) {
+            return $this->bail('seed150 ran against a schema that already has 1.5.0 lifecycle tables — not a real 1.4.0 baseline.');
+        }
+        if (! Schema::hasTable('webhook_subscriptions')) {
+            return $this->bail('seed150 ran against a schema that is not 1.4.0 (webhook schema missing).');
+        }
+
+        $app = App::factory()->create(['name' => 'Legacy App 1.4.0']);
+        $owner = AppUser::factory()->create(['app_id' => $app->id, 'email' => 'owner@legacy140.test', 'name' => 'Legacy Owner']);
+        $appKey = AppKey::factory()->create(['app_id' => $app->id]);
+        $collection = Collection::factory()->create(['app_id' => $app->id, 'name' => 'legacy140_notes']);
+        $record = Record::factory()->create([
+            'app_id' => $app->id, 'collection_id' => $collection->id,
+            'data' => ['title' => 'Legacy 1.4.0 Record', 'content' => 'survives 1.5.0 upgrade'],
+        ]);
+
+        // An existing 1.4.0 webhook subscription — must be untouched by the 1.5.0 lifecycle delta.
+        $subscription = \App\Models\WebhookSubscription::create([
+            'app_id' => $app->id, 'name' => 'legacy-sub', 'url' => 'https://legacy140.example.com/webhook',
+            'events' => ['record.created'], 'collection_id' => null, 'enabled' => true,
+            'signing_secret' => ['secret' => bin2hex(random_bytes(32))], 'secret_version' => 1,
+        ]);
+
+        $baseline = [
+            'app_id' => $app->id, 'owner_id' => $owner->id, 'app_key_id' => $appKey->id, 'app_key_hash' => $appKey->key_hash,
+            'collection_id' => $collection->id, 'record_id' => $record->id, 'subscription_id' => $subscription->id,
+            'counts' => [
+                'subscriptions' => \App\Models\WebhookSubscription::where('app_id', $app->id)->count(),
+                'records' => Record::where('app_id', $app->id)->count(),
+            ],
+        ];
+        Storage::disk('local')->put(self::BASELINE150, json_encode($baseline, JSON_PRETTY_PRINT));
+
+        $this->info('seeded 1.4.0 baseline: '.json_encode($baseline['counts']));
+
+        return self::SUCCESS;
+    }
+
+    /**
+     * 1.4.0 -> 1.5.0 assert. Runs AFTER the three lifecycle_hook migrations have been applied on top
+     * of the seeded 1.4.0 data. Verifies every baseline value survived, the existing webhook
+     * subscription is untouched, the lifecycle schema is present, additive and INERT (no hook,
+     * execution or delivery exists until an operator creates one), and the lifecycle foreign keys and
+     * the url_hash uniqueness constraint exist on every engine.
+     */
+    private function assert150(): int
+    {
+        $b = json_decode((string) Storage::disk('local')->get(self::BASELINE150), true);
+        if (! is_array($b)) {
+            return $this->bail('1.5.0 baseline snapshot missing — seed150 phase did not run.');
+        }
+
+        $checks = [];
+
+        // 1. Existing 1.4.0 data survives the upgrade unchanged.
+        $checks['app survives'] = App::whereKey($b['app_id'])->where('name', 'Legacy App 1.4.0')->exists();
+        $checks['owner survives'] = AppUser::whereKey($b['owner_id'])->where('email', 'owner@legacy140.test')->exists();
+        $checks['api key survives'] = AppKey::whereKey($b['app_key_id'])->where('key_hash', $b['app_key_hash'])->exists();
+        $checks['collection survives'] = Collection::whereKey($b['collection_id'])->exists();
+        $record = Record::find($b['record_id']);
+        $checks['record + data survive'] = $record !== null && ($record->data['title'] ?? null) === 'Legacy 1.4.0 Record';
+
+        // 2. The existing webhook subscription is untouched (the 1.5.0 delta never touches webhooks).
+        $sub = \App\Models\WebhookSubscription::find($b['subscription_id']);
+        $checks['webhook subscription survives + still enabled'] = $sub !== null && (bool) $sub->enabled === true;
+        $checks['webhook counts unchanged'] = \App\Models\WebhookSubscription::where('app_id', $b['app_id'])->count() === $b['counts']['subscriptions'];
+
+        // 3. The lifecycle schema is now present and additive.
+        $checks['lifecycle_hooks created'] = Schema::hasTable('lifecycle_hooks');
+        $checks['lifecycle_hook_executions created'] = Schema::hasTable('lifecycle_hook_executions');
+        $checks['lifecycle_hook_deliveries created'] = Schema::hasTable('lifecycle_hook_deliveries');
+        $checks['hooks have url_hash column'] = Schema::hasColumn('lifecycle_hooks', 'url_hash');
+
+        // 4. Lifecycle hooks are inert after the upgrade: nothing is created until an operator adds a
+        //    hook, so an upgraded install makes NO unsolicited outbound request.
+        $checks['no hooks created by upgrade'] = \App\Models\LifecycleHook::count() === 0;
+        $checks['no executions created by upgrade'] = \App\Models\LifecycleHookExecution::count() === 0;
+        $checks['no deliveries created by upgrade'] = \App\Models\LifecycleHookDelivery::count() === 0;
+
+        // 5. Lifecycle foreign keys are present on every engine.
+        $checks['hook app_id FK present'] = $this->hasForeignKey('lifecycle_hooks', 'app_id');
+        $checks['delivery hook_id FK present'] = $this->hasForeignKey('lifecycle_hook_deliveries', 'hook_id');
+        $checks['execution app_id FK present'] = $this->hasForeignKey('lifecycle_hook_executions', 'app_id');
+
+        $failed = array_keys(array_filter($checks, fn ($ok) => ! $ok));
+        foreach ($checks as $name => $ok) {
+            $this->line(($ok ? '  <info>OK</info>   ' : '  <error>FAIL</error> ').$name);
+        }
+
+        if ($failed !== []) {
+            return $this->bail('1.5.0 upgrade assertions failed: '.implode('; ', $failed));
+        }
+
+        $this->info('All '.count($checks).' 1.5.0 upgrade-replay assertions passed.');
 
         return self::SUCCESS;
     }

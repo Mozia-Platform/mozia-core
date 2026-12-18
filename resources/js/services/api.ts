@@ -7,6 +7,9 @@ import type {
     Collection,
     Installation,
     IssuedAppKey,
+    LifecycleHook,
+    LifecycleHookExecution,
+    LifecycleHookTestResult,
     MoziaApp,
     MoziaFile,
     PaginatedResponse,
@@ -571,6 +574,98 @@ export const webhooksApi = {
     test: (appId: number, webhookId: number) =>
         request<{ data: { delivery: WebhookDelivery } }>(
             apiUrl(appId, `/webhooks/${webhookId}/test`),
+            { method: 'POST' },
+            false,
+        ),
+};
+
+// ---------------------------------------------------------------------------
+// Lifecycle Hooks (Core 1.5.0) — signing secret is revealed once, on create/rotate
+// ---------------------------------------------------------------------------
+
+type LifecycleHookPayload = {
+    url: string;
+    event: string;
+    collection_id?: number | null;
+    priority?: number;
+    timeout_ms?: number | null;
+    transform_allowed?: boolean;
+    active?: boolean;
+    description?: string | null;
+};
+
+export const lifecycleHooksApi = {
+    /** List hooks (flat safeMetadata only — never the signing secret). */
+    list: (appId: number, limit = 100) =>
+        request<{ data: LifecycleHook[]; meta: unknown }>(
+            apiUrl(appId, `/lifecycle-hooks?limit=${limit}`),
+        ),
+
+    /**
+     * Create a hook. The response carries the signing secret ONCE — show it to the user immediately
+     * and never request it again. Errors are rendered inline by the form.
+     */
+    create: (appId: number, payload: LifecycleHookPayload) =>
+        request<{ data: { hook: LifecycleHook; secret: string } }>(
+            apiUrl(appId, '/lifecycle-hooks'),
+            { method: 'POST', body: JSON.stringify(payload) },
+            false,
+        ),
+
+    /** Update a hook's mutable fields (never the event, never the secret). */
+    update: (
+        appId: number,
+        hookId: number,
+        payload: Partial<Omit<LifecycleHookPayload, 'event'>>,
+    ) =>
+        request<{ data: LifecycleHook }>(
+            apiUrl(appId, `/lifecycle-hooks/${hookId}`),
+            { method: 'PATCH', body: JSON.stringify(payload) },
+            false,
+        ),
+
+    activate: (appId: number, hookId: number) =>
+        request<{ data: LifecycleHook }>(
+            apiUrl(appId, `/lifecycle-hooks/${hookId}/activate`),
+            { method: 'POST' },
+            false,
+        ),
+
+    deactivate: (appId: number, hookId: number) =>
+        request<{ data: LifecycleHook }>(
+            apiUrl(appId, `/lifecycle-hooks/${hookId}/deactivate`),
+            { method: 'POST' },
+            false,
+        ),
+
+    /** Rotate the signing secret. The response carries the new secret ONCE. */
+    rotateSecret: (appId: number, hookId: number) =>
+        request<{ data: { secret: string; secret_version: number } }>(
+            apiUrl(appId, `/lifecycle-hooks/${hookId}/rotate-secret`),
+            { method: 'POST' },
+            false,
+        ),
+
+    remove: (appId: number, hookId: number) =>
+        request<{ success: boolean; message: string }>(
+            apiUrl(appId, `/lifecycle-hooks/${hookId}`),
+            { method: 'DELETE' },
+            false,
+        ),
+
+    /** Execution history / diagnostics for a hook (safe fields only). */
+    executions: (appId: number, hookId: number, limit = 50) =>
+        request<{ data: LifecycleHookExecution[]; meta: unknown }>(
+            apiUrl(
+                appId,
+                `/lifecycle-hooks/${hookId}/executions?limit=${limit}`,
+            ),
+        ),
+
+    /** Send a synthetic, SSRF-checked, signed test request (records an execution; no record write). */
+    test: (appId: number, hookId: number) =>
+        request<{ data: { result: LifecycleHookTestResult } }>(
+            apiUrl(appId, `/lifecycle-hooks/${hookId}/test`),
             { method: 'POST' },
             false,
         ),
