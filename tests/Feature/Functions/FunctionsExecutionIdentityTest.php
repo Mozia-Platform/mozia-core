@@ -90,3 +90,22 @@ it('an explicitly SERVICE-scoped function CAN write the server-only collection (
     expect($res->json('data.result.created'))->toBeTrue(); // the explicit service identity is permitted
     expect(Record::query()->where('app_id', $this->fnApp->id)->count())->toBe(1);
 });
+
+it('clamps a caller-scoped key to its OWN record caps (a functions.invoke-only key gets no Core access)', function (): void {
+    // A REST key scoped to functions.invoke only — no record capability at all.
+    $scoped = 'mz_rest_'.bin2hex(random_bytes(16));
+    AppKey::factory()->create([
+        'app_id' => $this->fnApp->id, 'key_value' => $scoped, 'key_hash' => AppKey::hashKeyValue($scoped),
+        'key_type' => AppKeyType::RestApiKey, 'scopes' => ['functions.invoke'], 'is_revoked' => false,
+    ]);
+    // caller-scoped function (default) that writes a record.
+    $id = deployIdFn($this->fnApp, $this->key, WRITE_AUDIT, ['invoke_auth' => ['server'], 'allow_net' => true]);
+
+    $res = postJson("/api/apps/{$this->fnApp->id}/functions/{$id}/invoke",
+        ['input' => ['event' => 'x'], 'mode' => 'sync'], ['X-Mozia-Api-Key' => $scoped]);
+
+    $res->assertOk();
+    // The scoped key has no record access, so the broker is withheld → the record op cannot run.
+    expect($res->json('data.result.created'))->toBeFalse();
+    expect(Record::query()->where('app_id', $this->fnApp->id)->count())->toBe(0);
+});

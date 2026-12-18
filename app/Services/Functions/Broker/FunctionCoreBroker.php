@@ -29,8 +29,10 @@ use Modules\Records\app\Services\RecordService;
  *      • an app-user caller  -> an app-user principal: record ops are restricted to what THAT app user
  *        may read/write (collection app-user gate + per-record ACL). An app-user invocation therefore
  *        CANNOT implicitly elevate to a broad server-key identity.
- *      • a server/app-key or dashboard caller -> a NON-MASTER, app-scoped key principal (records.read/
- *        write) — the caller's own server-level reach, clamped below master.
+ *      • a server/app-key or dashboard caller -> a NON-MASTER, app-scoped key principal narrowed to the
+ *        caller's OWN effective record capabilities (a key's type-caps ∩ scopes; a dashboard user's
+ *        record permissions). A caller that holds no record access (e.g. a key scoped to functions.invoke
+ *        only) gets NO Core access — it cannot gain record access it does not already have.
  *      • a system trigger with no caller identity (lifecycle_hook / schedule) -> NO Core access.
  *  - **service-scoped** (explicit, admin-authorized): only when a manage-capable principal set
  *    `execution_identity=service` with a narrow `service_grants` (subset of records.read/write). The
@@ -114,13 +116,67 @@ final class FunctionCoreBroker
             return [$principal, true];
         }
 
-        if ($callerType === 'key' || $callerType === 'dashboard_user') {
-            // The caller's own server-level reach, clamped below master.
-            return [$this->keyPrincipal($app, $this->scopesFor(['records.read', 'records.write'])), false];
+        if ($callerType === 'key') {
+            // Clamp to the caller key's ACTUAL effective record capabilities (never a fixed full grant,
+            // never master/ACL-bypass). A key scoped to e.g. functions.invoke only gets NO record access.
+            $caps = $this->keyRecordCaps($app, $callerId);
+
+            return $caps === [] ? null : [$this->keyPrincipal($app, $this->scopesForRecordCaps($caps)), false];
+        }
+
+        if ($callerType === 'dashboard_user') {
+            // Clamp to the dashboard user's actual record permissions in this app.
+            $caps = $this->dashboardRecordCaps($app, $callerId);
+
+            return $caps === [] ? null : [$this->keyPrincipal($app, $this->scopesForRecordCaps($caps)), false];
         }
 
         // A system trigger (lifecycle_hook / schedule / unknown) has no caller identity to scope to.
         return null;
+    }
+
+    /**
+     * The record capabilities the caller KEY actually holds (its type caps ∩ its scopes), intersected
+     * with the four record capabilities. Empty when the key is gone/revoked or holds no record access.
+     *
+     * @return array<int,string>
+     */
+    private function keyRecordCaps(App $app, mixed $callerId): array
+    {
+        if (! ctype_digit((string) $callerId)) {
+            return [];
+        }
+        $key = AppKey::query()->whereKey((int) $callerId)->where('app_id', $app->id)->first();
+        if ($key === null || ! $key->isActive()) {
+            return [];
+        }
+        $effective = $this->capabilities->effectiveCapabilities($key->key_type, $key->scopes);
+
+        return array_values(array_intersect(['records.read', 'records.create', 'records.update', 'records.delete'], $effective));
+    }
+
+    /**
+     * The record capabilities the DASHBOARD user actually holds in this app.
+     *
+     * @return array<int,string>
+     */
+    private function dashboardRecordCaps(App $app, mixed $callerId): array
+    {
+        if (! ctype_digit((string) $callerId)) {
+            return [];
+        }
+        $user = \App\Models\User::query()->whereKey((int) $callerId)->first();
+        if ($user === null) {
+            return [];
+        }
+        $caps = [];
+        foreach (['records.read', 'records.create', 'records.update', 'records.delete'] as $cap) {
+            if ($app->userHasPermission($user, $cap)) {
+                $caps[] = $cap;
+            }
+        }
+
+        return $caps;
     }
 
     /**
@@ -279,6 +335,23 @@ final class FunctionCoreBroker
         $appKey->expires_at = null;
 
         return new PrincipalDTO(type: 'key', appId: (int) $app->id, appKey: $appKey, scopes: $scopes, isMasterKey: false);
+    }
+
+    /**
+     * Map the GRANULAR record capabilities a caller holds (records.read/create/update/delete) to the
+     * synthetic key's scope set, adding collections.read when the caller can read.
+     *
+     * @param  array<int,string>  $recordCaps
+     * @return array<int,string>
+     */
+    private function scopesForRecordCaps(array $recordCaps): array
+    {
+        $scopes = $recordCaps;
+        if (in_array('records.read', $recordCaps, true)) {
+            $scopes[] = 'collections.read';
+        }
+
+        return array_values(array_unique($scopes));
     }
 
     /** @param array<int,string> $caps @return array<int,string> */
