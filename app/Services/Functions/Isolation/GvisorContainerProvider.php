@@ -157,7 +157,7 @@ final class GvisorContainerProvider implements IsolationProvider
             ], JSON_UNESCAPED_SLASHES);
 
             $cap = max(1024, $request->limits->maxOutputBytes);
-            $input = new InputStream();
+            $input = new InputStream;
             $run = new Process([$docker, 'start', '--attach', '--interactive', $name], null, null, $input);
             $run->setTimeout(max(1.0, ($request->limits->timeoutMs / 1000) + 2.0));
 

@@ -106,3 +106,54 @@ it('runs an async invocation through the claim-fenced worker', function (): void
     expect($inv->status)->toBe(FunctionInvocationStatus::Succeeded);
     expect(json_decode($inv->result, true)['doubled'])->toBe(42);
 });
+
+/**
+ * Core 1.6.0 M2 — the scoped function→Core broker. A function with Core access (allow_net=true) reaches
+ * its own app's records through context.mozia (the stdio broker — NO network), under the token caps
+ * (records.read/write), honoring tenant isolation + the key record-ACL. A function without Core access
+ * cannot reach records at all.
+ */
+it('lets a function with Core access create, read and list records via the broker', function (): void {
+    \Modules\Collections\app\Models\Collection::factory()->for($this->fnApp)->create([
+        'name' => 'items', 'schema' => ['strict' => false, 'fields' => []],
+    ]);
+
+    $source = <<<'JS'
+export default async (input, ctx) => {
+  const created = await ctx.mozia.records.create("items", { title: input.title, n: 7 });
+  const got = await ctx.mozia.records.get("items", created.id);
+  const list = await ctx.mozia.records.list("items", { limit: 10 });
+  return { createdId: created.id, gotTitle: got.data.title, listTotal: list.total };
+};
+JS;
+    $id = deployFn($this->fnApp, $this->key, $source, ['allow_net' => true]);
+
+    $res = postJson("/api/apps/{$this->fnApp->id}/functions/{$id}/invoke",
+        ['input' => ['title' => 'Hello Broker'], 'mode' => 'sync'], ['X-Mozia-Api-Key' => $this->key]);
+
+    $res->assertOk()->assertJsonPath('data.status', 'succeeded');
+    expect($res->json('data.result.createdId'))->toBeGreaterThan(0);
+    expect($res->json('data.result.gotTitle'))->toBe('Hello Broker');
+    expect($res->json('data.result.listTotal'))->toBe(1);
+
+    // The record really exists in Core, scoped to THIS app.
+    $rid = $res->json('data.result.createdId');
+    $record = \Modules\Records\app\Models\Record::query()->find($rid);
+    expect($record)->not->toBeNull();
+    expect((int) $record->app_id)->toBe((int) $this->fnApp->id);
+    expect($record->data['title'])->toBe('Hello Broker');
+});
+
+it('denies record access to a function without Core access (no broker)', function (): void {
+    \Modules\Collections\app\Models\Collection::factory()->for($this->fnApp)->create([
+        'name' => 'items', 'schema' => ['strict' => false, 'fields' => []],
+    ]);
+    // allow_net defaults false → context.mozia is null → the call throws inside the sandbox.
+    $id = deployFn($this->fnApp, $this->key,
+        'export default async (i, ctx) => { await ctx.mozia.records.list("items"); return { reached: true }; };');
+
+    $res = postJson("/api/apps/{$this->fnApp->id}/functions/{$id}/invoke",
+        ['input' => [], 'mode' => 'sync'], ['X-Mozia-Api-Key' => $this->key]);
+    expect($res->json('data.status'))->toBe('failed');
+    expect(\Modules\Records\app\Models\Record::query()->where('app_id', $this->fnApp->id)->count())->toBe(0);
+});

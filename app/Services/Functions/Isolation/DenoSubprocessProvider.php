@@ -67,7 +67,7 @@ final class DenoSubprocessProvider implements IsolationProvider
         $cmd = $this->buildCommand($request);
         $envelope = $this->envelope($request);
 
-        $input = new InputStream();
+        $input = new InputStream;
         $process = new Process($cmd, $request->artifactDir, $this->sanitizedProcessEnv(), $input);
         // Hard wall-clock ceiling; add a small grace over the function's own budget.
         $process->setTimeout(max(1.0, ($request->limits->timeoutMs / 1000) + 1.0));
