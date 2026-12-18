@@ -131,6 +131,17 @@ function phase0Function(int $appId, string $name = 'protectedFunction'): CloudFu
     ]);
 }
 
+/** A Core 1.6.0 OSS Functions Runtime function definition (the new out-of-process subsystem). */
+function phase0MoziaFunction(int $appId, string $name = 'protectedRuntimeFn'): \App\Models\MoziaFunction
+{
+    return \App\Models\MoziaFunction::query()->create([
+        'app_id' => $appId,
+        'name' => $name,
+        'runtime' => 'javascript',
+        'active' => false,
+    ]);
+}
+
 it('does not accept an application id as a credential', function (): void {
     $applicationId = phase0CreateKey($this->fixture['app_id'], AppKeyType::ApplicationId);
 
@@ -145,12 +156,12 @@ it('does not accept an application id as a credential', function (): void {
     ]);
 });
 
-it('denies public client keys from creating cloud function source', function (AppKeyType $type): void {
+it('denies public client keys from creating a runtime function', function (AppKeyType $type): void {
     $publicKey = phase0CreateKey($this->fixture['app_id'], $type);
 
     $response = $this->postJson(
         "/api/apps/{$this->fixture['app_id']}/functions",
-        ['name' => 'injected', 'code' => 'return "not-run";'],
+        ['name' => 'injected'],
         ['X-Mozia-Api-Key' => $publicKey],
     );
 
@@ -158,7 +169,8 @@ it('denies public client keys from creating cloud function source', function (Ap
         'success' => false,
         'code' => 'FORBIDDEN',
     ]);
-    $this->assertDatabaseMissing('cloud_functions', [
+    // A public key carries no functions.manage capability, so nothing is written.
+    $this->assertDatabaseMissing('functions', [
         'app_id' => $this->fixture['app_id'],
         'name' => 'injected',
     ]);
@@ -167,19 +179,18 @@ it('denies public client keys from creating cloud function source', function (Ap
     'javascript key' => AppKeyType::JavascriptKey,
 ]);
 
-it('denies public client keys from updating stored cloud function source', function (): void {
-    $function = phase0Function($this->fixture['app_id']);
-    $originalCode = $function->code;
+it('denies public client keys from updating a runtime function', function (): void {
+    $function = phase0MoziaFunction($this->fixture['app_id']);
     $publicKey = phase0CreateKey($this->fixture['app_id'], AppKeyType::JavascriptKey, []);
 
-    $response = $this->putJson(
-        "/api/apps/{$this->fixture['app_id']}/functions/{$function->name}",
-        ['code' => 'return "changed";'],
+    $response = $this->patchJson(
+        "/api/apps/{$this->fixture['app_id']}/functions/{$function->id}",
+        ['description' => 'changed'],
         ['X-Mozia-Api-Key' => $publicKey],
     );
 
     $response->assertStatus(403)->assertJsonPath('code', 'FORBIDDEN');
-    expect($function->fresh()->code)->toBe($originalCode);
+    expect($function->fresh()->description)->toBeNull();
 });
 
 it('denies public keys from attaching hooks', function (): void {
@@ -200,16 +211,17 @@ it('denies public keys from attaching hooks', function (): void {
     $this->assertDatabaseCount('cloud_hooks', 0);
 });
 
-it('denies public keys before privileged cloud function invocation', function (): void {
-    $function = phase0Function($this->fixture['app_id']);
+it('denies public keys before runtime function invocation', function (): void {
+    $function = phase0MoziaFunction($this->fixture['app_id']);
     $publicKey = phase0CreateKey($this->fixture['app_id'], AppKeyType::JavascriptKey);
 
     $response = $this->postJson(
-        "/api/apps/{$this->fixture['app_id']}/functions/{$function->name}",
-        ['params' => []],
+        "/api/apps/{$this->fixture['app_id']}/functions/{$function->id}/invoke",
+        ['input' => []],
         ['X-Mozia-Api-Key' => $publicKey],
     );
 
+    // A public key carries no functions.invoke capability — blocked before any execution.
     $response->assertStatus(403)->assertJsonPath('code', 'FORBIDDEN');
 });
 
@@ -241,33 +253,28 @@ it('denies key authentication on an unmapped route even with null scopes', funct
     ]);
 });
 
-it('allows a dashboard app owner to manage definitions but never execute them', function (): void {
+it('allows a dashboard app owner to manage definitions but never execute them without isolation', function (): void {
     $owner = User::query()->findOrFail(DB::table('apps')->value('owner_id'));
 
-    // REL-06: the owner passes the gate; creating a definition is then refused as unavailable.
+    // The owner may manage a function DEFINITION (out-of-process runtime; no code runs on create).
     $create = $this->actingAs($owner, 'sanctum')->postJson(
         "/api/apps/{$this->fixture['app_id']}/functions",
-        ['name' => 'managed', 'code' => 'return "stored-only";'],
+        ['name' => 'managed', 'invoke_auth' => ['dashboard']],
     );
+    $create->assertStatus(201)->assertJsonPath('data.name', 'managed');
+    $this->assertDatabaseHas('functions', ['app_id' => $this->fixture['app_id'], 'name' => 'managed', 'active' => false]);
 
-    $create->assertStatus(503)->assertJsonPath('code', 'CLOUD_CODE_DISABLED');
+    $function = \App\Models\MoziaFunction::query()->where('name', 'managed')->firstOrFail();
 
-    DB::table('cloud_functions')->insert([
-        'app_id' => $this->fixture['app_id'],
-        'name' => 'managed',
-        'code' => 'return "stored-only";',
-        'created_at' => now(),
-        'updated_at' => now(),
-    ]);
-
+    // But with the runtime disabled by default (no isolation), invocation fails closed — nothing runs.
     $invoke = $this->actingAs($owner, 'sanctum')->postJson(
-        "/api/apps/{$this->fixture['app_id']}/functions/managed",
-        ['params' => []],
+        "/api/apps/{$this->fixture['app_id']}/functions/{$function->id}/invoke",
+        ['input' => []],
     );
 
     $invoke->assertStatus(503)->assertJson([
         'success' => false,
-        'code' => 'CLOUD_CODE_DISABLED',
+        'error' => ['code' => 'FUNCTIONS_UNAVAILABLE'],
     ]);
 });
 
@@ -292,7 +299,7 @@ it('allows only dashboard members with the cloud code management permission', fu
             'app_id' => $this->fixture['app_id'],
             'name' => 'Admin',
             'slug' => 'admin',
-            'permissions' => json_encode(['cloud-code.manage' => true]),
+            'permissions' => json_encode(['cloud-code.manage' => true, 'functions.manage' => true, 'functions.invoke' => true]),
             'is_system' => true,
             'created_at' => now(),
             'updated_at' => now(),
@@ -324,24 +331,23 @@ it('allows only dashboard members with the cloud code management permission', fu
         ],
     ]);
 
+    // A member with functions.manage may create a definition (out-of-process runtime; no execution).
     $this->actingAs(User::query()->findOrFail($adminId), 'sanctum')
         ->postJson("/api/apps/{$this->fixture['app_id']}/functions", [
             'name' => 'admin-managed',
-            'code' => 'return "stored-only";',
         ])
-        // REL-06: past the permission check, refused as unavailable -- not as forbidden.
-        ->assertStatus(503)
-        ->assertJsonPath('code', 'CLOUD_CODE_DISABLED');
+        ->assertStatus(201)
+        ->assertJsonPath('data.name', 'admin-managed');
 
+    // A viewer without the permission is forbidden and writes nothing.
     $this->actingAs(User::query()->findOrFail($viewerId), 'sanctum')
         ->postJson("/api/apps/{$this->fixture['app_id']}/functions", [
             'name' => 'viewer-denied',
-            'code' => 'return "stored-only";',
         ])
         ->assertForbidden()
         ->assertJsonPath('code', 'FORBIDDEN');
 
-    $this->assertDatabaseMissing('cloud_functions', ['name' => 'viewer-denied']);
+    $this->assertDatabaseMissing('functions', ['name' => 'viewer-denied']);
 });
 
 it('fails closed before an active lifecycle hook can execute', function (): void {
