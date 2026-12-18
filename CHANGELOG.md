@@ -80,6 +80,19 @@ Security:
 
 Lifecycle Hooks maturity: BETA. See the release maturity recommendation in the qualification report;
 Lifecycle Hooks are not claimed production-stable until that classification is published.
+## 1.4.1
+
+Security maintenance over 1.4.0. **Dependency security only — no functional, API, schema, or behaviour
+changes.**
+
+- **Dependency security.** Patched a batch of advisories disclosed 2026-12-16/17 within the existing
+  major constraints: guzzlehttp/guzzle 7.18.0 -> 7.19.1 (proxy-header/HTTP-proxy on CLI servers),
+  the Symfony 7.4 components (http-foundation, http-kernel, mime, serializer, error-handler, mailer,
+  routing) 7.4.26 -> 7.4.27, and the dev build tool vite -> 7.3.8 (dev-server RCE, dev-only). No
+  runtime API surface changes. `composer audit --locked` and `npm audit --audit-level=high` are clean.
+- **Tooling compatibility.** laravel/pint moved to the lowest patched line (1.27.1 -> 1.30.7) for its
+  own advisory; pint.json disables the preset's new `fully_qualified_strict_types` fixer so the house
+  style is unchanged (zero source restyle) — a configuration change, not a code change.
 
 ## 1.4.0
 
