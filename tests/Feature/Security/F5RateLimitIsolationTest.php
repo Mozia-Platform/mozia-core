@@ -153,7 +153,10 @@ test('every SDK route runs the unauthenticated budget, authentication and the pr
             'api.files.index', 'api.files.store', 'api.files.show', 'api.files.destroy',
             'api.realtime.subscribe', 'api.realtime.unsubscribe', 'api.realtime.heartbeat', 'api.realtime.disconnect',
             'api.broadcasting.auth',
-            'api.push.send', 'api.functions.index', 'api.functions.invoke', 'api.hooks.index', 'api.hooks.store',
+            // Functions MANAGEMENT routes (index/create/…) are server-key/dashboard (mozia.api-key),
+            // not app-user SDK routes, so they carry their own auth, not the SDK throttle. Only the
+            // app-user-facing invoke route is on the SDK stack (guest→auth→sdk→bindings).
+            'api.push.send', 'api.functions.invoke', 'api.hooks.index', 'api.hooks.store',
             // POST /analytics accepts public keys; it had no limit at all before F5.
             'api.analytics.index', 'api.analytics.store', 'api.analytics.summary',
         );
