@@ -227,13 +227,20 @@ server/dashboard only.
   doing this: the image-entrypoint override (distroless wraps deno in `/tini -- /bin/deno`, so the
   command had been `deno deno run …`) and staging the artifact in an **ephemeral anonymous volume at /fn**
   (a `docker cp` to a `--read-only` rootfs fails). `buildCreateArgs` is now unit-tested (4 cases).
-- **REMAINING GENUINE LIMITATION (reported, not worked around):** the qualification host used runsc's
-  **ptrace** platform inside a privileged Docker-in-Docker wrapper (this macOS host has no nested KVM).
-  A production acceptance still needs a **Linux host with dockerd+runsc on a production platform
-  (systrap or KVM)** and a **pinned seccomp profile** (the provider wires `seccomp_profile`; Docker's
-  default applies otherwise), plus confirming cross-execution/orphan cleanup at scale. The OOM case is
-  reported as a RUNTIME_ERROR (exit 137) rather than OOM — a minor classification note. No unsafe
-  fallback is used; the provider stays fail-closed until an operator proves its host.
+- **PRODUCTION-PROFILE qualification CLOSED (2026-12-18):** re-qualified on the **systrap** platform
+  (NOT ptrace) in a disposable **QEMU/HVF Ubuntu 24.04 VM** with Docker + pinned `runsc`
+  (release-20261214.0), **cgroup v2 active**, and the function containers **non-privileged** (no
+  privileged DinD wrapper; the control-plane PHP drove the VM's dockerd over TCP). The ACTUAL PHP
+  `GvisorContainerProvider->execute()` passed every production-profile test: containment (success /
+  network DENIED / filesystem-write DENIED), **resource enforcement** (wall-clock timeout kill;
+  **memory-limit OOM-kill** under the cgroup), **cross-execution isolation** (two runs independent, no
+  shared sandbox state), **orphan cleanup** (0 leftover containers after timeout- and OOM-killed runs),
+  and **fail-closed** (a bogus runtime → ISOLATION_UNAVAILABLE, no code runs). A **pinned seccomp
+  profile** (Docker's canonical default, `SCMP_ACT_ERRNO` deny-by-default, sha256
+  9c1025c88ccaa517b648da571961838744ea2137f176bfe6a48b21294cae9c76) was pinned via `seccomp_profile`
+  and the workload **validated** under it. Minor note: a cgroup OOM-kill surfaces as RUNTIME_ERROR
+  (exit 137), not OOM, in the parser. The gVisor provider is therefore production-profile qualified on
+  systrap; an operator still pins the runsc release + seccomp profile + image digest for their host.
 
 ## 10. Config (`config/mozia.php` → `functions`)
 
