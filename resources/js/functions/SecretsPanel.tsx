@@ -82,9 +82,9 @@ export function SecretsPanel({ appId, func }: Props) {
                 <h4 className="text-sm font-semibold">Secrets</h4>
             </div>
             <p className="text-xs text-muted-foreground">
-                Secrets are write-only. Their values are encrypted, injected into
-                the sandbox at run time, and never shown again — set a new value
-                to rotate.
+                Secrets are write-only. Their values are encrypted, injected
+                into the sandbox at run time, and never shown again — set a new
+                value to rotate.
             </p>
 
             <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">

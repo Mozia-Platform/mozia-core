@@ -714,7 +714,11 @@ export const functionsRuntimeApi = {
         ),
 
     /** Update a function's mutable config (never the name, never source/secrets). */
-    update: (appId: number, functionId: number, payload: FunctionConfigPayload) =>
+    update: (
+        appId: number,
+        functionId: number,
+        payload: FunctionConfigPayload,
+    ) =>
         request<{ data: MoziaFunction }>(
             apiUrl(appId, `/functions/${functionId}`),
             { method: 'PATCH', body: JSON.stringify(payload) },

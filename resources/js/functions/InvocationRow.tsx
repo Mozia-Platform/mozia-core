@@ -113,7 +113,9 @@ export function InvocationRow({ appId, functionId, invocation }: Props) {
                                 )}
                             {detail?.logs && (
                                 <div>
-                                    <p className="text-xs font-semibold">Logs</p>
+                                    <p className="text-xs font-semibold">
+                                        Logs
+                                    </p>
                                     <pre className="overflow-x-auto rounded bg-background p-2 font-mono text-xs whitespace-pre-wrap">
                                         {detail.logs}
                                     </pre>

@@ -1,2 +1,5 @@
 resources/js/components/ui/*
 resources/views/mail/*
+
+# OSS Functions Runtime sandbox bootstrap (Deno runtime, not dashboard code)
+resources/functions-runtime/

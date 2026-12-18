@@ -133,7 +133,9 @@ export function FunctionForm({ appId, open, onClose, func, onSaved }: Props) {
                 </div>
 
                 <div className="space-y-2">
-                    <Label htmlFor="fn-description">Description (optional)</Label>
+                    <Label htmlFor="fn-description">
+                        Description (optional)
+                    </Label>
                     <Input
                         id="fn-description"
                         value={description}
@@ -245,10 +247,10 @@ export function FunctionForm({ appId, open, onClose, func, onSaved }: Props) {
                         <span>
                             Allow scoped Core API access
                             <span className="block text-xs text-muted-foreground">
-                                When enabled, the sandbox receives a short-lived,
-                                function-scoped token and egress is allowlisted
-                                to the Core API host only. Everything else stays
-                                default-deny.
+                                When enabled, the sandbox receives a
+                                short-lived, function-scoped token and egress is
+                                allowlisted to the Core API host only.
+                                Everything else stays default-deny.
                             </span>
                         </span>
                     </label>

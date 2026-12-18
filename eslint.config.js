@@ -125,6 +125,9 @@ export default [
             // dependencies and its own Node build config, so it is linted by its
             // own toolchain rather than by the dashboard's browser-globals rules.
             'docs-site',
+            // The OSS Functions Runtime sandbox bootstrap runs under DENO (Deno.* globals),
+            // not the browser/Node dashboard — it is not dashboard TS and has its own semantics.
+            'resources/functions-runtime',
         ],
     },
     prettier, // Turn off all rules that might conflict with Prettier

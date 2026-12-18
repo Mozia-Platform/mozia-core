@@ -2,14 +2,18 @@ import { Loader2, Play, Upload } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { ApiError, functionsRuntimeApi } from '@/services/api';
-import type { FunctionInvocation, FunctionRevision, MoziaFunction } from '@/types';
+import type {
+    FunctionInvocation,
+    FunctionRevision,
+    MoziaFunction,
+} from '@/types';
 import { Badge } from '@/ui/badge';
 import { Button } from '@/ui/button';
 import { Input } from '@/ui/input';
 import { Label } from '@/ui/label';
+import { statusLabel, statusVariant } from './functionStatus';
 import { InvocationRow } from './InvocationRow';
 import { SecretsPanel } from './SecretsPanel';
-import { statusLabel, statusVariant } from './functionStatus';
 
 type Props = {
     appId: number;
@@ -163,7 +167,9 @@ export function FunctionDetail({
                 <section className="space-y-2">
                     <h4 className="text-sm font-semibold">Deploy a revision</h4>
                     <div className="space-y-2">
-                        <Label htmlFor={`fn-entry-${func.id}`}>Entrypoint</Label>
+                        <Label htmlFor={`fn-entry-${func.id}`}>
+                            Entrypoint
+                        </Label>
                         <Input
                             id={`fn-entry-${func.id}`}
                             value={entrypoint}
@@ -293,7 +299,9 @@ export function FunctionDetail({
                         <div className="rounded-lg border bg-muted/30 p-3">
                             <div className="mb-2 flex items-center gap-2">
                                 <Badge
-                                    variant={statusVariant(lastInvocation.status)}
+                                    variant={statusVariant(
+                                        lastInvocation.status,
+                                    )}
                                 >
                                     {statusLabel(lastInvocation.status)}
                                 </Badge>
@@ -325,7 +333,9 @@ export function FunctionDetail({
                                 )}
                             {lastInvocation.logs && (
                                 <div>
-                                    <p className="text-xs font-semibold">Logs</p>
+                                    <p className="text-xs font-semibold">
+                                        Logs
+                                    </p>
                                     <pre className="overflow-x-auto rounded bg-background p-2 font-mono text-xs whitespace-pre-wrap">
                                         {lastInvocation.logs}
                                     </pre>

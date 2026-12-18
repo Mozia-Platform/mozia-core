@@ -6,7 +6,12 @@ import { FunctionCard } from '@/functions/FunctionCard';
 import { FunctionForm } from '@/functions/FunctionForm';
 import AppLayout from '@/layouts/app-layout';
 import { ApiError, functionsRuntimeApi } from '@/services/api';
-import type { BreadcrumbItem, FunctionCan, MoziaApp, MoziaFunction } from '@/types';
+import type {
+    BreadcrumbItem,
+    FunctionCan,
+    MoziaApp,
+    MoziaFunction,
+} from '@/types';
 import { Button } from '@/ui/button';
 import { EmptyState } from '@/ui/empty-state';
 import { Modal } from '@/ui/modal';
