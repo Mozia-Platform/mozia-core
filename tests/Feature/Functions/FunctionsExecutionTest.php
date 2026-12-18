@@ -157,3 +157,26 @@ it('denies record access to a function without Core access (no broker)', functio
     expect($res->json('data.status'))->toBe('failed');
     expect(\Modules\Records\app\Models\Record::query()->where('app_id', $this->fnApp->id)->count())->toBe(0);
 });
+
+it('bounds the number of broker calls per invocation (resource budget)', function (): void {
+    config()->set('mozia.functions.max_broker_calls', 5);
+    \Modules\Collections\app\Models\Collection::factory()->for($this->fnApp)->create([
+        'name' => 'items', 'schema' => ['strict' => false, 'fields' => []],
+    ]);
+    $source = <<<'JS'
+export default async (input, ctx) => {
+  let ok = 0, denied = 0;
+  for (let n = 0; n < 12; n++) {
+    try { await ctx.mozia.records.list("items", { limit: 1 }); ok++; }
+    catch (e) { denied++; }
+  }
+  return { ok, denied };
+};
+JS;
+    $id = deployFn($this->fnApp, $this->key, $source, ['allow_net' => true]);
+    $res = postJson("/api/apps/{$this->fnApp->id}/functions/{$id}/invoke",
+        ['input' => [], 'mode' => 'sync'], ['X-Mozia-Api-Key' => $this->key]);
+    $res->assertOk()->assertJsonPath('data.status', 'succeeded');
+    expect($res->json('data.result.ok'))->toBe(5);      // budget honored
+    expect($res->json('data.result.denied'))->toBe(7);  // the rest fail terminally
+});

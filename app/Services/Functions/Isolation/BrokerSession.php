@@ -43,6 +43,9 @@ final class BrokerSession
     public function run(Process $process, InputStream $input, string $envelope, ?callable $broker, int $maxOutputBytes): array
     {
         $cap = max(1024, $maxOutputBytes);
+        // Per-invocation broker-call budget: bounds how much DB/worker load one invocation can drive.
+        $budget = (int) config('mozia.functions.max_broker_calls', 200);
+        $calls = 0;
 
         $process->start();
         $input->write($envelope."\n");
@@ -69,6 +72,11 @@ final class BrokerSession
                     continue;
                 }
                 if (str_starts_with($line, self::RPC)) {
+                    if (++$calls > $budget) {
+                        $this->denyRpc($line, $input, 'FUNCTIONS_BROKER_BUDGET', 'broker call budget exceeded for this invocation');
+
+                        continue;
+                    }
                     $this->handleRpc($line, $broker, $input);
 
                     continue;
@@ -167,6 +175,23 @@ final class BrokerSession
 
         try {
             $input->write(self::RPC.json_encode($resp, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)."\n");
+        } catch (\Throwable) {
+            /* child gone */
+        }
+    }
+
+    /** Answer an over-budget RPC with a terminal error without invoking the broker. */
+    private function denyRpc(string $line, InputStream $input, string $code, string $message): void
+    {
+        $msg = json_decode(substr($line, strlen(self::RPC)), true);
+        $id = is_array($msg) ? ($msg['id'] ?? null) : null;
+        if ($id === null) {
+            return;
+        }
+        try {
+            $input->write(self::RPC.json_encode([
+                'id' => $id, 'ok' => false, 'error' => ['code' => $code, 'message' => $message],
+            ], JSON_UNESCAPED_SLASHES)."\n");
         } catch (\Throwable) {
             /* child gone */
         }

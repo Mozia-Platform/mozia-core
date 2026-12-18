@@ -209,28 +209,49 @@ the legacy `api.hooks.*` cloud_hooks routes + in-process gate are LEFT UNTOUCHED
 ],
 ```
 
-## 10a. 1.6.0 BETA status — designed vs wired (honesty, per independent security review)
+## 10a. 1.6.0 BETA status — wired capabilities + bounds (updated after the M2/M3/M4 integration)
 
-The independent security review (2026-12-18) verdict: **safe to integrate as BETA, fail-closed, off by
-default; no critical/high findings.** These contract capabilities are DESIGNED but **NOT WIRED** in the
-1.6.0 BETA — they grant nothing today (all fail-safe) and MUST NOT be advertised as functional until a
-follow-up wires them:
+The three capabilities that were "designed but not wired" in the first 1.6.0 pass are now **WIRED and
+qualified** (commits 99eb8ef M2, 1e084ba M3+M4, e6a48b4 tests), each with explicit BETA bounds:
 
-- **Scoped Mozia access (§7):** the token is minted and injected, but no Core guard verifies `mzfn_`
-  tokens yet, so a function's calls back to Core get 401. `allow_net` therefore grants raw egress only
-  (and under the gVisor provider, `--network none` blocks even that). Treat function→Core access as
-  NON-FUNCTIONAL in 1.6.0.
-- **`app_user` invoke (§5):** the invoke route is under `mozia.api-key` only, so an app-user session
-  cannot reach it — `app_user` in `invoke_auth` is inert. Invocation is server-key / dashboard only.
-- **Lifecycle→function integration (§8) + recursion depth (§5):** no caller sets `depth` and no
-  after-hook enqueues a function, so the depth guard is correct but unexercised beyond 0, and §8 is not
-  implemented. Functions cannot invoke functions in 1.6.0.
+- **Scoped Core access (§7) — WIRED as an in-process BROKER, not network.** A function with
+  `allow_net=true` reaches its own app's records through `context.mozia.records.{list,get,create,update,
+  delete}`, carried over the sandbox's stdio (BrokerSession) — the sandbox keeps default-deny net under
+  every provider. The host performs each op via the existing RecordService + RecordAuthorizationService
+  as a NON-MASTER, app-scoped key principal narrowed to `records.read`/`records.write`; tenant isolation,
+  record read-ACLs, field ACLs and capability checks are preserved. A short-lived scoped token is still
+  minted for audit/redaction, but the broker — NOT raw egress — is the channel (no Core `mzfn_` HTTP
+  guard is used). BETA bounds: records only (list newest-first with limit/skip, no arbitrary field
+  filter); no raw internet egress in 1.6.0.
+- **`app_user` invoke (§5) — WIRED.** The ONE invoke route now lives under the `mozia.app-auth` stack,
+  which authenticates server/app keys (capability `functions.invoke`), dashboard sessions and app users.
+  An app user may invoke only a function that opts into `app_user` AND passes the per-function access
+  policy (new nullable `app_user_access`: null = any app user of the app, or an `app_user_ids`
+  allow-list) AND belongs to the app. Never public.
+- **Lifecycle→function (§8) + recursion depth (§5) — WIRED (after-events).** A lifecycle hook may target
+  a function (`target_kind=function`, after-events only); the after-dispatcher enqueues an ASYNC
+  invocation off the post-commit path at `depth = source+1`, bounded by `functions.max_depth`. A
+  function's broker writes seed the hook depth (RecordService `hookDepthOverride`), so
+  function→write→hook→function is bounded. A **synchronous before-hook→function is intentionally
+  DEFERRED** in 1.6.0 (added per-write latency + a decision protocol; before-targets are rejected at
+  creation) and documented as a limitation.
 
-**Must-fix before any non-BETA / Linux-production enablement:** qualify the gVisor provider end-to-end
-on a Linux/runsc host (the only real hostile-code boundary) and pin a seccomp profile
+**Independent security review (2026-12-18, second pass on the integrated candidate): SAFE to integrate
+as a fail-closed BETA; no critical/high.** One MEDIUM was fixed: a per-invocation broker-call budget
+(`functions.max_broker_calls`, default 200) now bounds the DB/worker amplification one invocation can
+drive (over-budget `context.mozia` calls fail terminally). Two lower bounds are ACCEPTED for BETA and
+recorded here: (a) lifecycle→function **fan-out width** is bounded only by depth, not width — N writes ×
+M function-target hooks, the same fan-out class as URL/webhook hooks; (b) log **secret redaction** covers
+secret values ≥ 4 chars (1–3 char secrets, and any secret a function deliberately returns, are the
+author's responsibility).
+
+**Still must-fix before any non-BETA / Linux-production enablement:** qualify the gVisor provider
+end-to-end on a Linux/runsc host (the only real hostile-code boundary) and pin a seccomp profile
 (`functions.gvisor.seccomp_profile`; Docker's default profile applies otherwise). **Operator note:** the
 `deno-subprocess` provider bounds the V8 old heap only (not ArrayBuffers/typed arrays/RSS); it is for
-TRUSTED authors under the two explicit opt-ins and is not a hostile-code boundary.
+TRUSTED authors under the two explicit opt-ins and is NOT a hostile-code boundary. A function with Core
+access can, by design, read/modify its app's records and can deliberately return a secret it was given —
+Core-access and secret grants are a trust decision by the function's owner.
 
 ## 11. Preflight (carry 1.5.0 lessons)
 
