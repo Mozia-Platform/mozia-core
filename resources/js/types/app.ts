@@ -209,6 +209,68 @@ export type LifecycleHookCan = {
     read: boolean;
 };
 
+// ---------------------------------------------------------------------------
+// OSS Functions Runtime (Core 1.6.0)
+// ---------------------------------------------------------------------------
+
+/** A function as safeMetadata() returns it — never includes source or secret values. */
+export type MoziaFunction = {
+    id: number;
+    name: string;
+    runtime: string;
+    description: string | null;
+    active: boolean;
+    active_revision_id: number | null;
+    timeout_ms: number;
+    memory_mb: number;
+    max_concurrency: number;
+    invoke_auth: string[];
+    allow_net: boolean;
+    allow_env: string[];
+    created_at: string | null;
+    updated_at: string | null;
+};
+
+/** One immutable revision's metadata — never includes the source bytes. */
+export type FunctionRevision = {
+    id: number;
+    revision: number;
+    digest: string;
+    entrypoint: string;
+    size_bytes: number;
+    created_at: string | null;
+};
+
+/** An invocation summary — bounded, redacted; body (result/logs/error) only in the detail view. */
+export type FunctionInvocation = {
+    id: number;
+    function_id: number;
+    revision_id: number | null;
+    correlation_id: string;
+    mode: string;
+    trigger: string;
+    status: string;
+    attempts: number;
+    depth: number;
+    duration_ms: number | null;
+    exit_code: number | null;
+    error_code: string | null;
+    truncated: boolean;
+    started_at: string | null;
+    finished_at: string | null;
+    created_at: string | null;
+    // Present only in the per-invocation detail (safeView(true)): bounded + redacted.
+    result?: unknown;
+    logs?: string | null;
+    error_message?: string | null;
+};
+
+export type FunctionCan = {
+    manage: boolean;
+    invoke: boolean;
+    read: boolean;
+};
+
 export type AppOverviewStats = {
     collections_count: number;
     records_count: number;

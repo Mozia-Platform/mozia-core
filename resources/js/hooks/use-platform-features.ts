@@ -8,6 +8,7 @@ export type PlatformFeatures = {
     push: boolean;
     webhooks: boolean;
     lifecycleHooks: boolean;
+    functions: boolean;
     cloudCode: boolean;
     devtools: boolean;
 };
@@ -16,6 +17,7 @@ const NONE: PlatformFeatures = {
     push: false,
     webhooks: false,
     lifecycleHooks: false,
+    functions: false,
     cloudCode: false,
     devtools: false,
 };

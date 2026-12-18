@@ -313,6 +313,44 @@ class PlatformPageController extends Controller
         ]);
     }
 
+    /**
+     * OSS Functions Runtime management page (Core 1.6.0). Mirrors lifecycleHooks(): a read-level gate
+     * gets you in, and every block carries its own ability so the page never offers more than the API
+     * grants. Function source and secret values are NEVER page props — source is deployed through the
+     * API and secrets are write-only; the initial payload is safeMetadata() only.
+     */
+    public function functions(App $app): InertiaResponse
+    {
+        $this->authorize('viewFunctions', $app);
+
+        $user = request()->user();
+
+        $can = [
+            'manage' => $user?->can('manageFunctions', $app) ?? false,
+            'invoke' => $user?->can('invokeFunctions', $app) ?? false,
+            'read' => $user?->can('viewFunctions', $app) ?? false,
+        ];
+
+        // Functions are only sent when the viewer may read them, and only ever as safeMetadata() (no
+        // source, no secret values). Revisions and invocation history are loaded lazily per function
+        // through the read-gated API, so the initial payload stays small.
+        $functions = $can['read']
+            ? \App\Models\MoziaFunction::where('app_id', $app->id)
+                ->orderByDesc('id')
+                ->limit(100)
+                ->get()
+                ->map(fn (\App\Models\MoziaFunction $f): array => $f->safeMetadata())
+                ->all()
+            : [];
+
+        return Inertia::render('apps/functions/index', [
+            'app' => new AppResource($app),
+            'functions' => $functions,
+            'functionsAvailable' => (bool) config('mozia.functions.available'),
+            'can' => $can,
+        ]);
+    }
+
     public function cloudFunctions(App $app): InertiaResponse
     {
         $this->authorize('manageCloudCode', $app);

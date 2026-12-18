@@ -5,6 +5,8 @@ import type {
     CloudFunction,
     CloudHook,
     Collection,
+    FunctionInvocation,
+    FunctionRevision,
     Installation,
     IssuedAppKey,
     LifecycleHook,
@@ -12,6 +14,7 @@ import type {
     LifecycleHookTestResult,
     MoziaApp,
     MoziaFile,
+    MoziaFunction,
     PaginatedResponse,
     PushNotificationSummary,
     PushPayload,
@@ -668,6 +671,155 @@ export const lifecycleHooksApi = {
             apiUrl(appId, `/lifecycle-hooks/${hookId}/test`),
             { method: 'POST' },
             false,
+        ),
+};
+
+// ---------------------------------------------------------------------------
+// OSS Functions Runtime (Core 1.6.0) — source and secret values are write-only
+// ---------------------------------------------------------------------------
+
+type FunctionConfigPayload = {
+    description?: string | null;
+    timeout_ms?: number;
+    memory_mb?: number;
+    max_concurrency?: number;
+    invoke_auth?: string[];
+    allow_net?: boolean;
+    allow_env?: string[];
+    env?: Record<string, string>;
+};
+
+export const functionsRuntimeApi = {
+    /** List functions (safeMetadata only — never source or secret values). */
+    list: (appId: number, limit = 100) =>
+        request<{ data: MoziaFunction[]; meta: unknown }>(
+            apiUrl(appId, `/functions?limit=${limit}`),
+        ),
+
+    /** Fetch one function's metadata (active revision digest; no source, no secrets). */
+    get: (appId: number, functionId: number) =>
+        request<{ data: MoziaFunction }>(
+            apiUrl(appId, `/functions/${functionId}`),
+        ),
+
+    /** Create a function. Config only — source is deployed separately as a revision. */
+    create: (
+        appId: number,
+        payload: FunctionConfigPayload & { name: string },
+    ) =>
+        request<{ data: MoziaFunction }>(
+            apiUrl(appId, '/functions'),
+            { method: 'POST', body: JSON.stringify(payload) },
+            false,
+        ),
+
+    /** Update a function's mutable config (never the name, never source/secrets). */
+    update: (appId: number, functionId: number, payload: FunctionConfigPayload) =>
+        request<{ data: MoziaFunction }>(
+            apiUrl(appId, `/functions/${functionId}`),
+            { method: 'PATCH', body: JSON.stringify(payload) },
+            false,
+        ),
+
+    remove: (appId: number, functionId: number) =>
+        request<{ success: boolean }>(
+            apiUrl(appId, `/functions/${functionId}`),
+            { method: 'DELETE' },
+            false,
+        ),
+
+    /** Deploy a new immutable revision from JS source. Returns the revision digest. */
+    deployRevision: (
+        appId: number,
+        functionId: number,
+        payload: { source: string; entrypoint?: string },
+    ) =>
+        request<{ data: FunctionRevision }>(
+            apiUrl(appId, `/functions/${functionId}/revisions`),
+            { method: 'POST', body: JSON.stringify(payload) },
+            false,
+        ),
+
+    /** List a function's revisions (metadata only — never the source bytes). */
+    revisions: (appId: number, functionId: number, limit = 50) =>
+        request<{ data: FunctionRevision[] }>(
+            apiUrl(appId, `/functions/${functionId}/revisions?limit=${limit}`),
+        ),
+
+    /** Activate a revision (defaults to the current active one when omitted). */
+    activate: (appId: number, functionId: number, revisionId?: number) =>
+        request<{ data: MoziaFunction }>(
+            apiUrl(appId, `/functions/${functionId}/activate`),
+            {
+                method: 'POST',
+                body: JSON.stringify(
+                    revisionId != null ? { revision_id: revisionId } : {},
+                ),
+            },
+            false,
+        ),
+
+    deactivate: (appId: number, functionId: number) =>
+        request<{ data: MoziaFunction }>(
+            apiUrl(appId, `/functions/${functionId}/deactivate`),
+            { method: 'POST' },
+            false,
+        ),
+
+    /** Set a secret (write-only — the value is never returned by any endpoint). */
+    setSecret: (
+        appId: number,
+        functionId: number,
+        name: string,
+        value: string,
+    ) =>
+        request<{ data: { name: string; secret_version: number } }>(
+            apiUrl(
+                appId,
+                `/functions/${functionId}/secrets/${encodeURIComponent(name)}`,
+            ),
+            { method: 'PUT', body: JSON.stringify({ value }) },
+            false,
+        ),
+
+    deleteSecret: (appId: number, functionId: number, name: string) =>
+        request<{ success: boolean }>(
+            apiUrl(
+                appId,
+                `/functions/${functionId}/secrets/${encodeURIComponent(name)}`,
+            ),
+            { method: 'DELETE' },
+            false,
+        ),
+
+    /** Invoke a function. A sync call returns the completed invocation with result + logs. */
+    invoke: (
+        appId: number,
+        functionId: number,
+        payload: { input?: unknown; mode?: 'sync' | 'async' },
+    ) =>
+        request<{ data: FunctionInvocation }>(
+            apiUrl(appId, `/functions/${functionId}/invoke`),
+            { method: 'POST', body: JSON.stringify(payload) },
+            false,
+        ),
+
+    /** Recent invocations (summaries — no body). */
+    invocations: (appId: number, functionId: number, limit = 25) =>
+        request<{ data: FunctionInvocation[] }>(
+            apiUrl(
+                appId,
+                `/functions/${functionId}/invocations?limit=${limit}`,
+            ),
+        ),
+
+    /** One invocation with its bounded, redacted result + logs + error. */
+    invocation: (appId: number, functionId: number, invocationId: number) =>
+        request<{ data: FunctionInvocation }>(
+            apiUrl(
+                appId,
+                `/functions/${functionId}/invocations/${invocationId}`,
+            ),
         ),
 };
 

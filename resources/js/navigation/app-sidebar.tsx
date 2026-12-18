@@ -11,6 +11,7 @@ import {
     Database,
     Eye,
     FileText,
+    FunctionSquare,
     Gauge,
     History,
     LayoutGrid,
@@ -138,6 +139,11 @@ function getAppNavGroups(
                     icon: Workflow,
                 },
                 {
+                    title: 'Functions',
+                    href: `/apps/${appId}/functions`,
+                    icon: FunctionSquare,
+                },
+                {
                     title: 'Cloud functions',
                     href: `/apps/${appId}/cloud-code/functions`,
                     icon: Cloud,
@@ -232,6 +238,7 @@ function getAppNavGroups(
         ...(features.push ? [] : [`/apps/${appId}/push`]),
         ...(features.webhooks ? [] : [`/apps/${appId}/webhooks`]),
         ...(features.lifecycleHooks ? [] : [`/apps/${appId}/lifecycle-hooks`]),
+        ...(features.functions ? [] : [`/apps/${appId}/functions`]),
         ...(features.cloudCode
             ? []
             : [
