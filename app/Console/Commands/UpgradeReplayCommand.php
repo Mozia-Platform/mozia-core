@@ -37,7 +37,7 @@ use Modules\Records\app\Models\Record;
  */
 class UpgradeReplayCommand extends Command
 {
-    protected $signature = 'mozia:upgrade-replay {phase : seed|assert|seed140|assert140|seed150|assert150}';
+    protected $signature = 'mozia:upgrade-replay {phase : seed|assert|seed140|assert140|seed150|assert150|seed160|assert160}';
 
     protected $description = 'Core upgrade replay: seed representative data, then assert post-upgrade integrity (1.2.0->1.3.0, 1.3.0->1.4.0 and 1.4.0->1.5.0).';
 
@@ -46,6 +46,8 @@ class UpgradeReplayCommand extends Command
     private const BASELINE140 = 'upgrade-baseline-140.json';
 
     private const BASELINE150 = 'upgrade-baseline-150.json';
+
+    private const BASELINE160 = 'upgrade-baseline-160.json';
 
     public function handle(): int
     {
@@ -57,7 +59,9 @@ class UpgradeReplayCommand extends Command
             'assert140' => $this->assert140(),
             'seed150' => $this->seed150(),
             'assert150' => $this->assert150(),
-            default => $this->bail('phase must be guard, seed, assert, seed140, assert140, seed150 or assert150'),
+            'seed160' => $this->seed160(),
+            'assert160' => $this->assert160(),
+            default => $this->bail('phase must be guard, seed, assert, seed140, assert140, seed150, assert150, seed160 or assert160'),
         };
     }
 
@@ -465,5 +469,102 @@ class UpgradeReplayCommand extends Command
         $this->error($message);
 
         return self::FAILURE;
+    }
+
+    private function seed160(): int
+    {
+        if (Schema::hasTable('functions') || Schema::hasTable('function_revisions') || Schema::hasTable('function_invocations')) {
+            return $this->bail('seed160 ran against a schema that already has 1.6.0 functions tables — not a real 1.5.0 baseline.');
+        }
+        if (! Schema::hasTable('lifecycle_hooks')) {
+            return $this->bail('seed160 ran against a schema that is not 1.5.0 (lifecycle schema missing).');
+        }
+
+        $app = App::factory()->create(['name' => 'Legacy App 1.5.0']);
+        $owner = AppUser::factory()->create(['app_id' => $app->id, 'email' => 'owner@legacy150.test', 'name' => 'Legacy Owner']);
+        $appKey = AppKey::factory()->create(['app_id' => $app->id]);
+        $collection = Collection::factory()->create(['app_id' => $app->id, 'name' => 'legacy150_notes']);
+        $record = Record::factory()->create([
+            'app_id' => $app->id, 'collection_id' => $collection->id,
+            'data' => ['title' => 'Legacy 1.5.0 Record', 'content' => 'survives 1.6.0 upgrade'],
+        ]);
+
+        // An existing 1.5.0 lifecycle hook — must be untouched by the 1.6.0 functions delta.
+        $url = 'https://legacy150.example.com/hook';
+        $hook = \App\Models\LifecycleHook::create([
+            'app_id' => $app->id, 'collection_id' => null, 'event' => 'afterCreate', 'phase' => 'after',
+            'url' => $url, 'url_hash' => hash('sha256', $url),
+            'signing_secret' => ['secret' => bin2hex(random_bytes(32))], 'secret_version' => 1,
+            'active' => true, 'priority' => 0,
+        ]);
+
+        $baseline = [
+            'app_id' => $app->id, 'owner_id' => $owner->id, 'app_key_id' => $appKey->id, 'app_key_hash' => $appKey->key_hash,
+            'collection_id' => $collection->id, 'record_id' => $record->id, 'hook_id' => $hook->id,
+            'counts' => [
+                'hooks' => \App\Models\LifecycleHook::where('app_id', $app->id)->count(),
+                'records' => Record::where('app_id', $app->id)->count(),
+            ],
+        ];
+        Storage::disk('local')->put(self::BASELINE160, json_encode($baseline, JSON_PRETTY_PRINT));
+
+        $this->info('seeded 1.5.0 baseline: '.json_encode($baseline['counts']));
+
+        return self::SUCCESS;
+    }
+
+    private function assert160(): int
+    {
+        $b = json_decode((string) Storage::disk('local')->get(self::BASELINE160), true);
+        if (! is_array($b)) {
+            return $this->bail('1.6.0 baseline snapshot missing — seed160 phase did not run.');
+        }
+
+        $checks = [];
+
+        // 1. Existing 1.5.0 data survives the upgrade unchanged.
+        $checks['app survives'] = App::whereKey($b['app_id'])->where('name', 'Legacy App 1.5.0')->exists();
+        $checks['owner survives'] = AppUser::whereKey($b['owner_id'])->where('email', 'owner@legacy150.test')->exists();
+        $checks['api key survives'] = AppKey::whereKey($b['app_key_id'])->where('key_hash', $b['app_key_hash'])->exists();
+        $checks['collection survives'] = Collection::whereKey($b['collection_id'])->exists();
+        $record = Record::find($b['record_id']);
+        $checks['record + data survive'] = $record !== null && ($record->data['title'] ?? null) === 'Legacy 1.5.0 Record';
+
+        // 2. The existing lifecycle hook is untouched (the 1.6.0 functions delta never touches lifecycle).
+        $hook = \App\Models\LifecycleHook::find($b['hook_id']);
+        $checks['lifecycle hook survives + still active'] = $hook !== null && (bool) $hook->active === true;
+        $checks['lifecycle hook counts unchanged'] = \App\Models\LifecycleHook::where('app_id', $b['app_id'])->count() === $b['counts']['hooks'];
+
+        // 3. The functions schema is now present and additive.
+        $checks['functions created'] = Schema::hasTable('functions');
+        $checks['function_revisions created'] = Schema::hasTable('function_revisions');
+        $checks['function_secrets created'] = Schema::hasTable('function_secrets');
+        $checks['function_invocations created'] = Schema::hasTable('function_invocations');
+        $checks['functions have invoke_auth column'] = Schema::hasColumn('functions', 'invoke_auth');
+        $checks['revisions have digest column'] = Schema::hasColumn('function_revisions', 'digest');
+
+        // 4. Functions are inert after the upgrade: nothing exists until an operator creates one, so an
+        //    upgraded install runs NO code and makes no unsolicited execution.
+        $checks['no functions created by upgrade'] = \App\Models\MoziaFunction::count() === 0;
+        $checks['no revisions created by upgrade'] = \App\Models\FunctionRevision::count() === 0;
+        $checks['no invocations created by upgrade'] = \App\Models\FunctionInvocation::count() === 0;
+
+        // 5. Functions foreign keys are present on every engine.
+        $checks['function app_id FK present'] = $this->hasForeignKey('functions', 'app_id');
+        $checks['revision function_id FK present'] = $this->hasForeignKey('function_revisions', 'function_id');
+        $checks['invocation app_id FK present'] = $this->hasForeignKey('function_invocations', 'app_id');
+
+        $failed = array_keys(array_filter($checks, fn ($ok) => ! $ok));
+        foreach ($checks as $name => $ok) {
+            $this->line(($ok ? '  <info>OK</info>   ' : '  <error>FAIL</error> ').$name);
+        }
+
+        if ($failed !== []) {
+            return $this->bail('1.6.0 upgrade assertions failed: '.implode('; ', $failed));
+        }
+
+        $this->info('All '.count($checks).' 1.6.0 upgrade-replay assertions passed.');
+
+        return self::SUCCESS;
     }
 }
