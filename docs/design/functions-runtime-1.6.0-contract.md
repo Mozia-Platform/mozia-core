@@ -193,13 +193,23 @@ the legacy `api.hooks.*` cloud_hooks routes + in-process gate are LEFT UNTOUCHED
   shows "Starting gVisor…", and `--network none` is enforced (a Deno `fetch` fails `NET_DENIED`, and the
   sandbox has no external interface). This demonstrates the hostile-code boundary the
   `GvisorContainerProvider` relies on actually contains our workload.
-- **REMAINING GENUINE LIMITATION (reported, not worked around):** the full `docker run --runtime=runsc`
-  path with ALL of the provider's hardening flags (`--read-only`, `--tmpfs noexec`, `--pids-limit`,
-  `--memory`, `--cap-drop ALL`, `--user 65534`, no docker socket, `docker cp` artifact) end-to-end
-  through the PHP provider, plus a **pinned seccomp profile** and a production platform (systrap/KVM
-  rather than ptrace), still requires a Linux host with dockerd+runsc (this macOS host runs it only
-  inside a privileged container). Those docker-level flags are unit-tested in `buildCreateArgs`; the
-  end-to-end provider run + seccomp pin is the operator/CI gate on Linux. No unsafe fallback is used.
+- **gVisor provider END-TO-END qualified (updated 2026-12-18):** the ACTUAL PHP `GvisorContainerProvider`
+  was exercised against a real **dockerd with the runsc runtime registered and real cgroups** (the
+  function containers are NOT privileged and do NOT use `--ignore-cgroups`). Through `provider->execute()`:
+  a compute function **succeeded** ({sum:42}), network was **DENIED**, a filesystem write was **DENIED**,
+  the wall-clock **timeout killed** the run, and the **memory limit OOM-killed** it (exit 137). Probing
+  the provider's exact flags confirmed **uid=65534** (non-root), **kernel=4.19.0-gvisor** (gVisor sentry,
+  not the host), **docker socket ABSENT**, and **rootfs READONLY**. Two real bugs were found and fixed
+  doing this: the image-entrypoint override (distroless wraps deno in `/tini -- /bin/deno`, so the
+  command had been `deno deno run …`) and staging the artifact in an **ephemeral anonymous volume at /fn**
+  (a `docker cp` to a `--read-only` rootfs fails). `buildCreateArgs` is now unit-tested (4 cases).
+- **REMAINING GENUINE LIMITATION (reported, not worked around):** the qualification host used runsc's
+  **ptrace** platform inside a privileged Docker-in-Docker wrapper (this macOS host has no nested KVM).
+  A production acceptance still needs a **Linux host with dockerd+runsc on a production platform
+  (systrap or KVM)** and a **pinned seccomp profile** (the provider wires `seccomp_profile`; Docker's
+  default applies otherwise), plus confirming cross-execution/orphan cleanup at scale. The OOM case is
+  reported as a RUNTIME_ERROR (exit 137) rather than OOM — a minor classification note. No unsafe
+  fallback is used; the provider stays fail-closed until an operator proves its host.
 
 ## 10. Config (`config/mozia.php` → `functions`)
 
