@@ -90,6 +90,9 @@ final class GvisorContainerProvider implements IsolationProvider
             '--cap-drop', 'ALL',
             '--security-opt', 'no-new-privileges',
             '--workdir', '/fn',
+            // Label every sandbox so the orphan sweep can reclaim containers a crashed worker left
+            // behind (the per-run cleanup in execute()'s finally is skipped if the worker is SIGKILLed).
+            '--label', 'mozia.sandbox=1',
             // Override the image entrypoint to the deno binary so the command below is `<deno> run …`
             // regardless of the image's own ENTRYPOINT (e.g. denoland/deno:distroless wraps deno in
             // /tini -- /bin/deno; without this override the command would become `deno deno run …`).
@@ -120,6 +123,80 @@ final class GvisorContainerProvider implements IsolationProvider
         $args[] = basename($request->entrypoint);
 
         return $args;
+    }
+
+    /**
+     * Reclaim orphaned sandbox containers a crashed worker left behind (worker-crash orphan recovery).
+     * Removes every exited mozia.sandbox container, and any still-running/created one older than
+     * $olderThanSeconds (a sandbox is short-lived, so an old one is an orphan). Best-effort; returns the
+     * number removed. Safe to run on a schedule; does nothing when the gVisor runtime is not in use.
+     */
+    public function pruneOrphans(int $olderThanSeconds = 120): int
+    {
+        $docker = $this->cfg['docker_binary'];
+        $removed = 0;
+
+        // 1. Exited sandboxes: always safe to reclaim (a completed run is removed in execute()'s finally;
+        //    an exited one still present is an orphan).
+        $exited = $this->dockerIds([$docker, 'ps', '-aq', '--filter', 'label=mozia.sandbox=1', '--filter', 'status=exited']);
+        foreach ($exited as $id) {
+            if ($this->dockerRm($docker, $id)) {
+                $removed++;
+            }
+        }
+
+        // 2. Still-running/created sandboxes older than the grace window: an orphan from a SIGKILLed worker.
+        $cutoff = time() - max(5, $olderThanSeconds);
+        foreach ($this->dockerIds([$docker, 'ps', '-aq', '--filter', 'label=mozia.sandbox=1']) as $id) {
+            $created = $this->containerCreatedAt($docker, $id);
+            if ($created !== null && $created <= $cutoff && $this->dockerRm($docker, $id)) {
+                $removed++;
+            }
+        }
+
+        return $removed;
+    }
+
+    /** @param array<int,string> $cmd @return array<int,string> */
+    private function dockerIds(array $cmd): array
+    {
+        try {
+            $p = new Process($cmd);
+            $p->setTimeout(20);
+            $p->run();
+            $out = trim($p->getOutput());
+
+            return $out === '' ? [] : array_values(array_filter(explode("\n", $out)));
+        } catch (Throwable) {
+            return [];
+        }
+    }
+
+    private function containerCreatedAt(string $docker, string $id): ?int
+    {
+        try {
+            $p = new Process([$docker, 'inspect', '-f', '{{.Created}}', $id]);
+            $p->setTimeout(10);
+            $p->run();
+            $ts = strtotime(trim($p->getOutput()));
+
+            return $ts === false ? null : $ts;
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    private function dockerRm(string $docker, string $id): bool
+    {
+        try {
+            $p = new Process([$docker, 'rm', '-f', '-v', $id]);
+            $p->setTimeout(15);
+            $p->run();
+
+            return $p->isSuccessful();
+        } catch (Throwable) {
+            return false;
+        }
     }
 
     public function execute(ExecutionRequest $request): ExecutionResult

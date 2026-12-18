@@ -101,4 +101,10 @@ if (config('mozia.functions.available', false) && config('mozia.functions.dispat
         ->everyMinute()
         ->withoutOverlapping()
         ->onOneServer();
+
+    // Worker-crash orphan recovery: reclaim sandbox containers/dirs a SIGKILLed worker left behind.
+    Schedule::command('mozia:function-prune-sandboxes')
+        ->everyFiveMinutes()
+        ->withoutOverlapping()
+        ->onOneServer();
 }
