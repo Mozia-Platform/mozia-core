@@ -1,0 +1,113 @@
+<?php
+
+namespace App\Models;
+
+use App\Casts\EncryptedPluginConfig;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\SoftDeletes;
+use Modules\Apps\app\Models\App;
+
+/**
+ * An app-scoped OSS Functions Runtime function (Core 1.6.0). The code lives in immutable
+ * FunctionRevisions; this row holds config and the pointer to the active revision. Executed
+ * OUT-OF-PROCESS in an isolated sandbox — never in the Laravel process. The non-secret `env` map is
+ * encrypted at rest; real secrets live in function_secrets. Class is `MoziaFunction` because
+ * `Function` is a reserved word; the table is `functions`.
+ *
+ * @property int $id
+ * @property int $app_id
+ * @property string $name
+ * @property string $runtime
+ * @property int|null $active_revision_id
+ * @property int $timeout_ms
+ * @property int $memory_mb
+ * @property int $max_concurrency
+ * @property string $invoke_auth
+ * @property bool $allow_net
+ * @property bool $active
+ */
+class MoziaFunction extends Model
+{
+    use HasFactory;
+    use SoftDeletes;
+
+    protected $table = 'functions';
+
+    protected $fillable = [
+        'app_id', 'name', 'runtime', 'description', 'active_revision_id', 'env', 'allow_env',
+        'timeout_ms', 'memory_mb', 'max_concurrency', 'invoke_auth', 'allow_net', 'active',
+        'created_by_type', 'created_by_id',
+    ];
+
+    /** The encrypted env map never appears in array/JSON output. */
+    protected $hidden = ['env'];
+
+    protected function casts(): array
+    {
+        return [
+            'active_revision_id' => 'integer',
+            'allow_env' => 'array',
+            'timeout_ms' => 'integer',
+            'memory_mb' => 'integer',
+            'max_concurrency' => 'integer',
+            'allow_net' => 'boolean',
+            'active' => 'boolean',
+            'env' => EncryptedPluginConfig::class,
+        ];
+    }
+
+    public function app(): BelongsTo
+    {
+        return $this->belongsTo(App::class);
+    }
+
+    public function revisions(): HasMany
+    {
+        return $this->hasMany(FunctionRevision::class, 'function_id');
+    }
+
+    public function activeRevision(): BelongsTo
+    {
+        return $this->belongsTo(FunctionRevision::class, 'active_revision_id');
+    }
+
+    public function secrets(): HasMany
+    {
+        return $this->hasMany(FunctionSecret::class, 'function_id');
+    }
+
+    public function invocations(): HasMany
+    {
+        return $this->hasMany(FunctionInvocation::class, 'function_id');
+    }
+
+    /** The invoke_auth set (server|dashboard|app_user). */
+    public function invokeAuthSet(): array
+    {
+        return array_values(array_filter(explode(',', (string) $this->invoke_auth)));
+    }
+
+    /** Safe metadata for API/dashboard — never source or secrets. */
+    public function safeMetadata(): array
+    {
+        return [
+            'id' => $this->id,
+            'name' => $this->name,
+            'runtime' => $this->runtime,
+            'description' => $this->description,
+            'active' => $this->active,
+            'active_revision_id' => $this->active_revision_id,
+            'timeout_ms' => $this->timeout_ms,
+            'memory_mb' => $this->memory_mb,
+            'max_concurrency' => $this->max_concurrency,
+            'invoke_auth' => $this->invokeAuthSet(),
+            'allow_net' => $this->allow_net,
+            'allow_env' => $this->allow_env ?? [],
+            'created_at' => $this->created_at,
+            'updated_at' => $this->updated_at,
+        ];
+    }
+}

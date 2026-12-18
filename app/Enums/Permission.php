@@ -82,6 +82,13 @@ enum Permission: string
     // Cloud Code definitions (execution remains disabled)
     case CloudCodeManage = 'cloud-code.manage';
 
+    // OSS Functions Runtime (Core 1.6.0). Manage governs function CRUD, revision deploy/activate and
+    // secrets; read governs listing functions and invocation history; invoke governs running a
+    // function from a Dashboard session. Distinct from the functions.* API-key capabilities.
+    case FunctionsManage = 'functions.manage';
+    case FunctionsRead = 'functions.read';
+    case FunctionsInvoke = 'functions.invoke';
+
     // Plugins
     case PluginRead = 'plugin.read';
     case PluginManage = 'plugin.manage';
@@ -140,6 +147,9 @@ enum Permission: string
             self::WebhooksRead->value => true,
             self::LifecycleHooksManage->value => true,
             self::LifecycleHooksRead->value => true,
+            self::FunctionsManage->value => true,
+            self::FunctionsRead->value => true,
+            self::FunctionsInvoke->value => true,
         ];
     }
 
@@ -158,6 +168,7 @@ enum Permission: string
             self::PushRead->value => true,
             self::WebhooksRead->value => true,
             self::LifecycleHooksRead->value => true,
+            self::FunctionsRead->value => true,
         ];
     }
 
@@ -239,6 +250,11 @@ enum Permission: string
             'Lifecycle hooks' => [
                 self::LifecycleHooksManage->value => 'Create, edit, activate, rotate secrets, and test lifecycle hooks',
                 self::LifecycleHooksRead->value => 'View lifecycle hooks and execution history',
+            ],
+            'Functions' => [
+                self::FunctionsManage->value => 'Create, edit, deploy revisions, activate, and manage secrets for functions',
+                self::FunctionsRead->value => 'View functions and invocation history',
+                self::FunctionsInvoke->value => 'Invoke functions from the Dashboard',
             ],
             'Cloud Code' => [
                 self::CloudCodeManage->value => 'Manage stored Cloud Function and hook definitions',

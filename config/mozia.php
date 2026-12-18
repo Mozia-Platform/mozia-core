@@ -116,6 +116,42 @@ return [
         'history_retention_days' => (int) env('MOZIA_LIFECYCLE_HISTORY_RETENTION_DAYS', 30),
     ],
 
+    // OSS Functions Runtime (Core 1.6.0, BETA). Executes JavaScript OUT-OF-PROCESS in an isolated
+    // sandbox — never in the Laravel process. SEPARATE subsystem from the disabled in-process
+    // 'cloud_code' below. FAIL-CLOSED by default: without a configured, healthy, hostile-code-safe
+    // isolation provider the runtime refuses to execute. See docs/design/functions-runtime-1.6.0-contract.md.
+    'functions' => [
+        'available' => (bool) env('MOZIA_FUNCTIONS_AVAILABLE', false), // BETA: off by default
+        // Require a provider whose isHostileCodeSafe() is true (gVisor/Firecracker). Default true.
+        'require_hardened_isolation' => (bool) env('MOZIA_FUNCTIONS_REQUIRE_HARDENED_ISOLATION', true),
+        // Second explicit opt-in to run a non-hostile-safe provider (trusted code / local dev only).
+        'allow_unsafe_provider' => (bool) env('MOZIA_FUNCTIONS_ALLOW_UNSAFE_PROVIDER', false),
+        'provider' => env('MOZIA_FUNCTIONS_PROVIDER', 'deno-subprocess'), // deno-subprocess|gvisor-container
+        'deno_binary' => env('MOZIA_FUNCTIONS_DENO_BINARY', 'deno'),
+        'gvisor' => [
+            'runtime' => env('MOZIA_FUNCTIONS_GVISOR_RUNTIME', 'runsc'),
+            'image' => env('MOZIA_FUNCTIONS_GVISOR_IMAGE', 'denoland/deno:distroless-2.7.11'),
+            'docker_binary' => env('MOZIA_FUNCTIONS_DOCKER_BINARY', 'docker'),
+            'cpus' => env('MOZIA_FUNCTIONS_GVISOR_CPUS', '1'),
+        ],
+        'max_depth' => (int) env('MOZIA_FUNCTIONS_MAX_DEPTH', 3),       // recursion guard (fn→invoke→fn)
+        'default_timeout_ms' => (int) env('MOZIA_FUNCTIONS_DEFAULT_TIMEOUT_MS', 5000),
+        'max_timeout_ms' => (int) env('MOZIA_FUNCTIONS_MAX_TIMEOUT_MS', 60000),
+        'default_memory_mb' => (int) env('MOZIA_FUNCTIONS_DEFAULT_MEMORY_MB', 128),
+        'max_memory_mb' => (int) env('MOZIA_FUNCTIONS_MAX_MEMORY_MB', 512),
+        'max_concurrency' => (int) env('MOZIA_FUNCTIONS_MAX_CONCURRENCY', 5),
+        'max_output_bytes' => (int) env('MOZIA_FUNCTIONS_MAX_OUTPUT_BYTES', 262144),
+        'max_log_bytes' => (int) env('MOZIA_FUNCTIONS_MAX_LOG_BYTES', 65536),
+        'max_source_bytes' => (int) env('MOZIA_FUNCTIONS_MAX_SOURCE_BYTES', 1048576),
+        'mozia_token_ttl' => (int) env('MOZIA_FUNCTIONS_MOZIA_TOKEN_TTL', 120), // s — scoped Core access
+        'sync_max_wait_ms' => (int) env('MOZIA_FUNCTIONS_SYNC_MAX_WAIT_MS', 30000),
+        'dispatch_schedule' => (bool) env('MOZIA_FUNCTIONS_DISPATCH_SCHEDULE', true),
+        'max_attempts' => (int) env('MOZIA_FUNCTIONS_MAX_ATTEMPTS', 3), // transient isolation errors only
+        'base_backoff' => (int) env('MOZIA_FUNCTIONS_BASE_BACKOFF', 10),
+        'max_backoff' => (int) env('MOZIA_FUNCTIONS_MAX_BACKOFF', 600),
+        'history_retention_days' => (int) env('MOZIA_FUNCTIONS_HISTORY_RETENTION_DAYS', 30),
+    ],
+
     'cloud_code' => [
         'default_timeout' => 30,
         'default_memory_limit' => 128,
