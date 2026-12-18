@@ -3,6 +3,7 @@
 namespace App\Services\Functions\Isolation;
 
 use Symfony\Component\Process\Exception\ProcessTimedOutException;
+use Symfony\Component\Process\InputStream;
 use Symfony\Component\Process\Process;
 use Throwable;
 
@@ -64,49 +65,31 @@ final class DenoSubprocessProvider implements IsolationProvider
         }
 
         $cmd = $this->buildCommand($request);
+        $envelope = $this->envelope($request);
 
-        $envelope = json_encode([
-            'input' => $request->input,
-            'env' => $request->env,
-            'secrets' => $request->secrets,
-            'context' => [
-                'correlationId' => $request->correlationId,
-                'depth' => $request->depth,
-                'mozia' => $request->moziaToken !== null
-                    ? ['token' => $request->moziaToken, 'apiBase' => $request->env['MOZIA_API_BASE'] ?? null]
-                    : null,
-            ],
-        ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-
-        $process = new Process($cmd, $request->artifactDir, $this->sanitizedProcessEnv(), $envelope);
+        $input = new InputStream();
+        $process = new Process($cmd, $request->artifactDir, $this->sanitizedProcessEnv(), $input);
         // Hard wall-clock ceiling; add a small grace over the function's own budget.
         $process->setTimeout(max(1.0, ($request->limits->timeoutMs / 1000) + 1.0));
 
         $cap = max(1024, $request->limits->maxOutputBytes);
-        $stdout = '';
-        $stderr = '';
-        $truncated = false;
 
         try {
-            $process->run(function (string $type, string $buffer) use (&$stdout, &$stderr, &$truncated, $cap, $process): void {
-                if ($type === Process::OUT) {
-                    $stdout .= $buffer;
-                } else {
-                    $stderr .= $buffer;
-                }
-                if (strlen($stdout) + strlen($stderr) > $cap) {
-                    $truncated = true;
-                    $process->stop(0); // SIGKILL — do not let a function flood output
-                }
-            });
+            $session = (new BrokerSession)->run(
+                $process,
+                $input,
+                $envelope,
+                is_callable($request->broker) ? $request->broker : null,
+                $cap,
+            );
         } catch (ProcessTimedOutException) {
             return new ExecutionResult(
                 status: ExecutionResult::TIMEOUT,
                 exitCode: null,
                 result: null,
-                logs: $this->boundLogs($stderr.$stdout, $cap),
+                logs: '',
                 durationMs: $this->ms($started),
-                truncated: $truncated,
+                truncated: true,
                 errorCode: 'FUNCTION_TIMEOUT',
                 errorMessage: 'execution exceeded '.$request->limits->timeoutMs.'ms',
             );
@@ -114,7 +97,26 @@ final class DenoSubprocessProvider implements IsolationProvider
             return $this->isolationError('process error: '.$e->getMessage(), $started);
         }
 
-        return $this->interpret($process, $stdout, $stderr, $truncated, $started, $request);
+        return (new DenoResultParser)->interpretFramed(
+            $session['exit'], $session['frame'], $session['logs'], $session['truncated'],
+            $this->ms($started), $request->limits->memoryMb, $cap,
+        );
+    }
+
+    /** One-line JSON envelope delivered as the first STDIN line (secrets never reach argv/env). */
+    private function envelope(ExecutionRequest $request): string
+    {
+        return (string) json_encode([
+            'input' => $request->input,
+            'env' => $request->env,
+            'secrets' => $request->secrets,
+            'context' => [
+                'correlationId' => $request->correlationId,
+                'depth' => $request->depth,
+                // The function reaches Core via the stdio broker (context.mozia), not the network.
+                'mozia' => $request->broker !== null ? ['broker' => true] : null,
+            ],
+        ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     }
 
     /** @return array<int, string> */
@@ -153,22 +155,6 @@ final class DenoSubprocessProvider implements IsolationProvider
             'NO_COLOR' => '1',
             'DENO_NO_UPDATE_CHECK' => '1',
         ];
-    }
-
-    private function interpret(Process $process, string $stdout, string $stderr, bool $truncated, float $started, ExecutionRequest $request): ExecutionResult
-    {
-        return (new DenoResultParser)->interpret(
-            $process->getExitCode(), $stdout, $stderr, $truncated, $this->ms($started),
-            $request->limits->memoryMb, $request->limits->maxOutputBytes,
-        );
-    }
-
-    private function boundLogs(string $logs, int $cap): string
-    {
-        $logs = trim($logs);
-        $max = max(1024, $cap);
-
-        return strlen($logs) > $max ? substr($logs, 0, $max)."\n…[truncated]" : $logs;
     }
 
     private function isolationError(string $message, float $started): ExecutionResult

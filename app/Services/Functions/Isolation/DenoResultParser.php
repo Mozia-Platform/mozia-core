@@ -14,9 +14,22 @@ final class DenoResultParser
     public function interpret(?int $exit, string $stdout, string $stderr, bool $truncated, int $durationMs, int $memoryMb, int $cap): ExecutionResult
     {
         [$frame, $residual] = $this->extractFrame($stdout);
-        $logs = $this->boundLogs($residual.$stderr, $cap);
 
-        if ($frame === null && $this->looksLikeOom($stderr)) {
+        return $this->interpretFramed($exit, $frame, $residual.$stderr, $truncated, $durationMs, $memoryMb, $cap);
+    }
+
+    /**
+     * Classify a run whose RESULT frame (if any) and combined logs were already separated by the
+     * BrokerSession (Core 1.6.0 bidirectional transport). `$logs` is the full log text; OOM detection
+     * runs against it when no frame was produced.
+     *
+     * @param  array<string,mixed>|null  $frame
+     */
+    public function interpretFramed(?int $exit, ?array $frame, string $logs, bool $truncated, int $durationMs, int $memoryMb, int $cap): ExecutionResult
+    {
+        $logs = $this->boundLogs($logs, $cap);
+
+        if ($frame === null && $this->looksLikeOom($logs)) {
             return new ExecutionResult(ExecutionResult::OOM, $exit, null, $logs, $durationMs, $truncated,
                 'FUNCTION_OOM', 'exceeded memory limit of '.$memoryMb.'MB');
         }

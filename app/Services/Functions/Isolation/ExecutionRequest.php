@@ -30,5 +30,13 @@ final readonly class ExecutionRequest
         public ?string $moziaToken,
         public string $correlationId,
         public int $depth = 0,
+        /**
+         * The in-process function->Core broker for this invocation, or null when the function has no
+         * scoped Core access. Signature: fn(string $op, array $args): array{ok:bool,data?:mixed,
+         * error?:array}. The provider hands it to the BrokerSession; it never reaches the sandbox.
+         *
+         * @var (callable(string, array<string,mixed>): array{ok:bool,data?:mixed,error?:array<string,mixed>})|null
+         */
+        public mixed $broker = null,
     ) {}
 }

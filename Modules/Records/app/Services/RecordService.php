@@ -60,6 +60,14 @@ class RecordService
     ) {}
 
     /**
+     * When set, seeds the lifecycle-hook recursion depth for writes driven OFF the HTTP request path
+     * (Core 1.6.0 — the Functions broker: a function at depth D writing a record must start any hook it
+     * triggers at depth D, so a function -> write -> hook -> function loop stays bounded by max_depth).
+     * Null = derive depth from the request's signed Mozia-Hook-Depth header, as before.
+     */
+    public ?int $hookDepthOverride = null;
+
+    /**
      * Build the per-write lifecycle-hook context (Core 1.5.0). The recursion depth is taken from the
      * inbound Mozia-Hook-Depth header — a record write driven by a hook endpoint echoes it — so the
      * engine can refuse unbounded hook→write→hook loops. The actor is a compact, non-sensitive
@@ -67,6 +75,19 @@ class RecordService
      */
     protected function makeHookContext(?PrincipalDTO $principal): \App\Services\LifecycleHooks\HookContext
     {
+        // A broker-driven write (no HTTP request) seeds depth explicitly; trust it (server-set, not client).
+        if ($this->hookDepthOverride !== null) {
+            $actor = [];
+            if ($principal !== null) {
+                $actor = array_filter([
+                    'type' => $principal->isAppUser() ? 'app_user' : 'key',
+                    'id' => $principal->isAppUser() ? $principal->appUserId : null,
+                ], static fn ($v) => $v !== null);
+            }
+
+            return \App\Services\LifecycleHooks\HookContext::fresh($actor, max(0, $this->hookDepthOverride));
+        }
+
         $depth = 0;
         try {
             $header = request()?->header(\App\Services\LifecycleHooks\LifecycleHookRequest::HEADER_DEPTH);

@@ -5,6 +5,7 @@ namespace App\Services\Functions;
 use App\Models\FunctionInvocation;
 use App\Models\FunctionRevision;
 use App\Models\MoziaFunction;
+use App\Services\Functions\Broker\FunctionCoreBroker;
 use App\Services\Functions\Isolation\ExecutionLimits;
 use App\Services\Functions\Isolation\ExecutionRequest;
 use App\Services\Functions\Isolation\ExecutionResult;
@@ -24,9 +25,13 @@ use Throwable;
  */
 final class FunctionInvoker
 {
+    /** Capabilities the scoped Core broker grants a function that opts into Core access (contract §7). */
+    private const CORE_CAPS = ['records.read', 'records.write'];
+
     public function __construct(
         private readonly FunctionIsolationGate $gate,
         private readonly ScopedMoziaTokenMinter $tokens,
+        private readonly FunctionCoreBroker $broker,
         private readonly Config $config,
     ) {}
 
@@ -58,7 +63,7 @@ final class FunctionInvoker
                 pids: 64,
             );
 
-            [$net, $env, $token] = $this->buildAccess($function, $invocation);
+            [$net, $env, $token, $broker] = $this->buildAccess($function, $invocation);
 
             $request = new ExecutionRequest(
                 artifactDir: $dir,
@@ -71,6 +76,7 @@ final class FunctionInvoker
                 moziaToken: $token,
                 correlationId: (string) $invocation->correlation_id,
                 depth: (int) $invocation->depth,
+                broker: $broker,
             );
 
             return $decision->provider->execute($request);
@@ -84,7 +90,15 @@ final class FunctionInvoker
         }
     }
 
-    /** @return array{0: NetworkPolicy, 1: array<string,string>, 2: ?string} */
+    /**
+     * Resolve the function's non-secret env plus, when it opts into scoped Core access, the in-process
+     * broker that gives it record read/write for its own app. Core access travels over the stdio broker,
+     * NOT the network: the sandbox stays default-deny on the network under every provider (contract §7;
+     * `allow_net=true` is the 1.6.0 opt-in for scoped Core access, not raw internet egress). A short-lived
+     * scoped token is still minted and threaded for audit/redaction, but the broker is the channel.
+     *
+     * @return array{0: NetworkPolicy, 1: array<string,string>, 2: ?string, 3: ?callable}
+     */
     private function buildAccess(MoziaFunction $function, FunctionInvocation $invocation): array
     {
         $env = [];
@@ -95,18 +109,14 @@ final class FunctionInvoker
         }
 
         if (! $function->allow_net) {
-            return [NetworkPolicy::denyAll(), $env, null];
+            return [NetworkPolicy::denyAll(), $env, null, null];
         }
 
-        $apiBase = rtrim((string) $this->config->get('app.url', ''), '/');
-        $host = parse_url($apiBase, PHP_URL_HOST);
-        $port = parse_url($apiBase, PHP_URL_PORT);
-        $allow = $host ? [$port ? "$host:$port" : $host] : [];
-
         $token = $this->tokens->mint($function, $invocation);
-        $env['MOZIA_API_BASE'] = $apiBase;
+        $broker = $this->broker->for($function, $invocation, self::CORE_CAPS);
 
-        return [new NetworkPolicy(false, $allow), $env, $token];
+        // Network stays fully denied; the function reaches Core only through the broker.
+        return [NetworkPolicy::denyAll(), $env, $token, $broker];
     }
 
     /** @return array<string, string> */

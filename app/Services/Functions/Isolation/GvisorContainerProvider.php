@@ -3,6 +3,7 @@
 namespace App\Services\Functions\Isolation;
 
 use Symfony\Component\Process\Exception\ProcessTimedOutException;
+use Symfony\Component\Process\InputStream;
 use Symfony\Component\Process\Process;
 use Throwable;
 
@@ -143,41 +144,38 @@ final class GvisorContainerProvider implements IsolationProvider
                 return $this->isoErr('artifact copy failed: '.trim($cp->getErrorOutput()), $started);
             }
 
-            $envelope = json_encode([
+            $envelope = (string) json_encode([
                 'input' => $request->input,
                 'env' => $request->env,
                 'secrets' => $request->secrets,
                 'context' => [
                     'correlationId' => $request->correlationId,
                     'depth' => $request->depth,
-                    'mozia' => $request->moziaToken !== null ? ['token' => $request->moziaToken] : null,
+                    // Core access travels over the stdio broker, never the (network=none) container net.
+                    'mozia' => $request->broker !== null ? ['broker' => true] : null,
                 ],
             ], JSON_UNESCAPED_SLASHES);
 
-            $run = new Process([$docker, 'start', '--attach', '--interactive', $name], null, null, $envelope);
+            $cap = max(1024, $request->limits->maxOutputBytes);
+            $input = new InputStream();
+            $run = new Process([$docker, 'start', '--attach', '--interactive', $name], null, null, $input);
             $run->setTimeout(max(1.0, ($request->limits->timeoutMs / 1000) + 2.0));
 
-            $cap = max(1024, $request->limits->maxOutputBytes);
-            $stdout = '';
-            $stderr = '';
-            $truncated = false;
             try {
-                $run->run(function (string $type, string $buf) use (&$stdout, &$stderr, &$truncated, $cap, $run): void {
-                    $type === Process::OUT ? $stdout .= $buf : $stderr .= $buf;
-                    if (strlen($stdout) + strlen($stderr) > $cap) {
-                        $truncated = true;
-                        $run->stop(0);
-                    }
-                });
+                $session = (new BrokerSession)->run(
+                    $run, $input, $envelope,
+                    is_callable($request->broker) ? $request->broker : null,
+                    $cap,
+                );
             } catch (ProcessTimedOutException) {
                 return new ExecutionResult(ExecutionResult::TIMEOUT, null, null,
-                    $this->bound($stderr.$stdout, $cap), $this->ms($started), $truncated,
+                    '', $this->ms($started), true,
                     'FUNCTION_TIMEOUT', 'execution exceeded '.$request->limits->timeoutMs.'ms');
             }
 
-            return (new DenoResultParser)->interpret(
-                $run->getExitCode(), $stdout, $stderr, $truncated, $this->ms($started),
-                $request->limits->memoryMb, $cap
+            return (new DenoResultParser)->interpretFramed(
+                $session['exit'], $session['frame'], $session['logs'], $session['truncated'],
+                $this->ms($started), $request->limits->memoryMb, $cap
             );
         } catch (Throwable $e) {
             return $this->isoErr('gvisor execute error: '.$e->getMessage(), $started);
@@ -190,13 +188,6 @@ final class GvisorContainerProvider implements IsolationProvider
                 /* best-effort cleanup */
             }
         }
-    }
-
-    private function bound(string $s, int $cap): string
-    {
-        $s = trim($s);
-
-        return strlen($s) > $cap ? substr($s, 0, $cap)."\n…[truncated]" : $s;
     }
 
     private function isoErr(string $m, float $started): ExecutionResult
