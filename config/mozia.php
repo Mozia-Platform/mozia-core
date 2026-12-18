@@ -133,6 +133,8 @@ return [
             'image' => env('MOZIA_FUNCTIONS_GVISOR_IMAGE', 'denoland/deno:distroless-2.7.11'),
             'docker_binary' => env('MOZIA_FUNCTIONS_DOCKER_BINARY', 'docker'),
             'cpus' => env('MOZIA_FUNCTIONS_GVISOR_CPUS', '1'),
+            // Optional stricter seccomp profile path/json; null = Docker's default profile (still applied).
+            'seccomp_profile' => env('MOZIA_FUNCTIONS_GVISOR_SECCOMP_PROFILE'),
         ],
         'max_depth' => (int) env('MOZIA_FUNCTIONS_MAX_DEPTH', 3),       // recursion guard (fn→invoke→fn)
         'default_timeout_ms' => (int) env('MOZIA_FUNCTIONS_DEFAULT_TIMEOUT_MS', 5000),

@@ -21,7 +21,7 @@ use Throwable;
 final class GvisorContainerProvider implements IsolationProvider
 {
     /**
-     * @param  array{runtime:string,image:string,docker_binary:string,cpus:string}  $cfg
+     * @param  array{runtime:string,image:string,docker_binary:string,cpus:string,seccomp_profile?:?string}  $cfg
      */
     public function __construct(
         private readonly array $cfg,
@@ -85,6 +85,14 @@ final class GvisorContainerProvider implements IsolationProvider
             '--security-opt', 'no-new-privileges',
             '--workdir', '/fn',
         ];
+
+        // Seccomp: Docker applies its DEFAULT seccomp profile when no flag is given (and runsc
+        // intercepts syscalls in userspace besides). An operator may pin a stricter profile.
+        $seccomp = $this->cfg['seccomp_profile'] ?? null;
+        if (is_string($seccomp) && $seccomp !== '') {
+            $args[] = '--security-opt';
+            $args[] = 'seccomp='.$seccomp;
+        }
 
         // Scoped egress is enforced at Core (the token) + an operator-side egress proxy; the container
         // itself stays network=none in 1.6.0 unless the operator wires an allowlisted side-channel.

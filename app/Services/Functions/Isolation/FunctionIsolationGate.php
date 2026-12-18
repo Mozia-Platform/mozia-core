@@ -76,6 +76,7 @@ final class FunctionIsolationGate
                     'image' => (string) $this->config->get('mozia.functions.gvisor.image', 'denoland/deno:distroless-2.7.11'),
                     'docker_binary' => (string) $this->config->get('mozia.functions.gvisor.docker_binary', 'docker'),
                     'cpus' => (string) $this->config->get('mozia.functions.gvisor.cpus', '1'),
+                    'seccomp_profile' => $this->config->get('mozia.functions.gvisor.seccomp_profile'),
                 ],
                 $bootstrap,
             ),

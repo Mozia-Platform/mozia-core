@@ -209,6 +209,29 @@ the legacy `api.hooks.*` cloud_hooks routes + in-process gate are LEFT UNTOUCHED
 ],
 ```
 
+## 10a. 1.6.0 BETA status — designed vs wired (honesty, per independent security review)
+
+The independent security review (2026-12-18) verdict: **safe to integrate as BETA, fail-closed, off by
+default; no critical/high findings.** These contract capabilities are DESIGNED but **NOT WIRED** in the
+1.6.0 BETA — they grant nothing today (all fail-safe) and MUST NOT be advertised as functional until a
+follow-up wires them:
+
+- **Scoped Mozia access (§7):** the token is minted and injected, but no Core guard verifies `mzfn_`
+  tokens yet, so a function's calls back to Core get 401. `allow_net` therefore grants raw egress only
+  (and under the gVisor provider, `--network none` blocks even that). Treat function→Core access as
+  NON-FUNCTIONAL in 1.6.0.
+- **`app_user` invoke (§5):** the invoke route is under `mozia.api-key` only, so an app-user session
+  cannot reach it — `app_user` in `invoke_auth` is inert. Invocation is server-key / dashboard only.
+- **Lifecycle→function integration (§8) + recursion depth (§5):** no caller sets `depth` and no
+  after-hook enqueues a function, so the depth guard is correct but unexercised beyond 0, and §8 is not
+  implemented. Functions cannot invoke functions in 1.6.0.
+
+**Must-fix before any non-BETA / Linux-production enablement:** qualify the gVisor provider end-to-end
+on a Linux/runsc host (the only real hostile-code boundary) and pin a seccomp profile
+(`functions.gvisor.seccomp_profile`; Docker's default profile applies otherwise). **Operator note:** the
+`deno-subprocess` provider bounds the V8 old heap only (not ArrayBuffers/typed arrays/RSS); it is for
+TRUSTED authors under the two explicit opt-ins and is not a hostile-code boundary.
+
 ## 11. Preflight (carry 1.5.0 lessons)
 
 Register the four new tables in `tests/Concerns/UsesSqliteTestDatabase::createCoreTestSchema()`;
