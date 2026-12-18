@@ -185,11 +185,21 @@ the legacy `api.hooks.*` cloud_hooks routes + in-process gate are LEFT UNTOUCHED
   DenoSubprocessProvider; default-deny network; secret non-exposure + redaction; worker claim-fencing +
   abandoned recovery + duplicate semantics; lifecycle integration; dashboard/CLI/SDK; fresh install +
   1.5.0→1.6.0 upgrade replay; PHP 8.2/8.4 × PG16/MySQL8.4/MariaDB10.11/11.4.
-- **GENUINE PLATFORM LIMITATION**: full hostile-code isolation (gVisor/runsc, Firecracker) requires a
-  Linux host with the runtime installed (and KVM for Firecracker). This macOS qualification host cannot
-  run runsc, so the `GvisorContainerProvider` is qualified at the **command-construction/unit** level
-  only; its end-to-end hostile-code containment must be qualified by the operator/CI on a Linux host.
-  This is reported, not worked around with an unsafe fallback.
+- **gVisor runtime qualification (updated 2026-12-18):** the gVisor kernel-isolation boundary is now
+  **runtime-verified locally**, not just command-construction. In a privileged Linux container
+  (`runsc release-20261214.0`, ptrace platform, `--ignore-cgroups --rootless --network=none`), the
+  ACTUAL Deno runtime runs UNDER gVisor: `deno eval` returns from inside the sandbox, `uname -r` reports
+  `4.19.0-gvisor` (gVisor's sentry, NOT the host kernel — syscalls are intercepted by gVisor), `dmesg`
+  shows "Starting gVisor…", and `--network none` is enforced (a Deno `fetch` fails `NET_DENIED`, and the
+  sandbox has no external interface). This demonstrates the hostile-code boundary the
+  `GvisorContainerProvider` relies on actually contains our workload.
+- **REMAINING GENUINE LIMITATION (reported, not worked around):** the full `docker run --runtime=runsc`
+  path with ALL of the provider's hardening flags (`--read-only`, `--tmpfs noexec`, `--pids-limit`,
+  `--memory`, `--cap-drop ALL`, `--user 65534`, no docker socket, `docker cp` artifact) end-to-end
+  through the PHP provider, plus a **pinned seccomp profile** and a production platform (systrap/KVM
+  rather than ptrace), still requires a Linux host with dockerd+runsc (this macOS host runs it only
+  inside a privileged container). Those docker-level flags are unit-tested in `buildCreateArgs`; the
+  end-to-end provider run + seccomp pin is the operator/CI gate on Linux. No unsafe fallback is used.
 
 ## 10. Config (`config/mozia.php` → `functions`)
 
