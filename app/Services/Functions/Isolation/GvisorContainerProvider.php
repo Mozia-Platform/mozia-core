@@ -77,6 +77,11 @@ final class GvisorContainerProvider implements IsolationProvider
             '--network', 'none',                    // default-deny network
             '--user', '65534:65534',                // nobody:nogroup — non-root
             '--read-only',                          // immutable rootfs
+            // Stage the artifact into an EPHEMERAL anonymous volume at /fn: the rootfs stays read-only
+            // (docker cp cannot write a read-only rootfs), while /fn holds the immutable artifact. The
+            // function runs deno with --deny-write, so it cannot modify /fn; the volume is removed with
+            // the container (docker rm -f -v). No host bind-mount is used.
+            '--mount', 'type=volume,destination=/fn',
             '--tmpfs', '/tmp:rw,noexec,nosuid,size='.max(8, (int) ($request->limits->memoryMb / 4)).'m',
             '--pids-limit', (string) max(8, $request->limits->pids),
             '--memory', $request->limits->memoryMb.'m',
@@ -85,6 +90,10 @@ final class GvisorContainerProvider implements IsolationProvider
             '--cap-drop', 'ALL',
             '--security-opt', 'no-new-privileges',
             '--workdir', '/fn',
+            // Override the image entrypoint to the deno binary so the command below is `<deno> run …`
+            // regardless of the image's own ENTRYPOINT (e.g. denoland/deno:distroless wraps deno in
+            // /tini -- /bin/deno; without this override the command would become `deno deno run …`).
+            '--entrypoint', ($this->cfg['deno_entrypoint'] ?? 'deno'),
         ];
 
         // Seccomp: Docker applies its DEFAULT seccomp profile when no flag is given (and runsc
@@ -100,8 +109,7 @@ final class GvisorContainerProvider implements IsolationProvider
         // (allow_net with gVisor+none is intentionally conservative; documented in operations.)
 
         $args[] = $this->cfg['image'];
-        // Entry: deno run, deny-all, run the staged bootstrap against the entrypoint.
-        $args[] = 'deno';
+        // Command (the --entrypoint above is the deno binary): run deny-all against the staged bootstrap.
         $args[] = 'run';
         $args[] = '--no-prompt';
         foreach (['--deny-read', '--deny-write', '--deny-env', '--deny-run', '--deny-ffi', '--deny-sys', '--deny-net'] as $flag) {
@@ -180,7 +188,7 @@ final class GvisorContainerProvider implements IsolationProvider
         } catch (Throwable $e) {
             return $this->isoErr('gvisor execute error: '.$e->getMessage(), $started);
         } finally {
-            $rm = new Process([$docker, 'rm', '-f', $name]);
+            $rm = new Process([$docker, 'rm', '-f', '-v', $name]);
             $rm->setTimeout(15);
             try {
                 $rm->run();

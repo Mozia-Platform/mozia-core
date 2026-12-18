@@ -131,6 +131,9 @@ return [
         'gvisor' => [
             'runtime' => env('MOZIA_FUNCTIONS_GVISOR_RUNTIME', 'runsc'),
             'image' => env('MOZIA_FUNCTIONS_GVISOR_IMAGE', 'denoland/deno:distroless-2.7.11'),
+            // The deno binary used as the container entrypoint (the image's own ENTRYPOINT is overridden
+            // so the command is always `<deno> run …`). 'deno' resolves on PATH in the default image.
+            'deno_entrypoint' => env('MOZIA_FUNCTIONS_GVISOR_DENO_ENTRYPOINT', 'deno'),
             'docker_binary' => env('MOZIA_FUNCTIONS_DOCKER_BINARY', 'docker'),
             'cpus' => env('MOZIA_FUNCTIONS_GVISOR_CPUS', '1'),
             // Optional stricter seccomp profile path/json; null = Docker's default profile (still applied).
