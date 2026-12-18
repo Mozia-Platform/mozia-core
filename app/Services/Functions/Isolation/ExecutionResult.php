@@ -7,10 +7,15 @@ namespace App\Services\Functions\Isolation;
 final readonly class ExecutionResult
 {
     public const SUCCEEDED = 'succeeded';
+
     public const FAILED = 'failed';
+
     public const TIMEOUT = 'timeout';
+
     public const OOM = 'oom';
+
     public const REJECTED = 'rejected';
+
     public const ISOLATION_ERROR = 'isolation_error';
 
     public function __construct(

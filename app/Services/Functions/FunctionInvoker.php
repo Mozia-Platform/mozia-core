@@ -114,11 +114,9 @@ final class FunctionInvoker
     {
         $secrets = [];
         foreach ($function->secrets()->get() as $secret) {
-            $value = $secret->value; // decrypted by the cast, in-worker only
-            if (is_string($value)) {
+            $value = $secret->value; // decrypted by the 'encrypted' cast, in-worker only
+            if (is_string($value) && $value !== '') {
                 $secrets[$secret->name] = $value;
-            } elseif (is_array($value) && array_key_exists('value', $value)) {
-                $secrets[$secret->name] = (string) $value['value'];
             }
         }
 

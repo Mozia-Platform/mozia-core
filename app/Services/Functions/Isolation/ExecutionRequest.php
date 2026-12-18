@@ -9,8 +9,8 @@ namespace App\Services\Functions\Isolation;
  * must never place them on an argv the OS process table would expose.
  *
  * @property array<string, mixed> $input
- * @property array<string, string> $env       non-secret declared env
- * @property array<string, string> $secrets   decrypted secrets (env names -> values)
+ * @property array<string, string> $env non-secret declared env
+ * @property array<string, string> $secrets decrypted secrets (env names -> values)
  */
 final readonly class ExecutionRequest
 {

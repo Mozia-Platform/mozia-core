@@ -77,6 +77,11 @@ const ALLOWED = [
             null,
             'Opt-in (MOZIA_TLS_E2E=true) live TLS certificate-validation acceptance needing a controlled HTTPS receiver + test CA not run in the standard backend job; engine-agnostic transport behaviour (shared with webhooks), exercised in the acceptance phase.',
         ],
+        [
+            'tests/Feature/Functions/FunctionsExecutionTest.php',
+            null,
+            'Opt-in (MOZIA_FUNCTIONS_E2E=true) full-path Functions Runtime execution against the Deno sandbox; needs the deno binary which the standard backend job does not provide, and running tenant code is an acceptance concern. Engine-agnostic (the control plane is covered by FunctionsControlPlaneTest on every engine).',
+        ],
     ],
     'pgsql' => COMPOSITE_FK_MYSQL_FAMILY,
     'mysql' => [FIELD_INDEX_SYNC, COMPOSITE_FK_PG],

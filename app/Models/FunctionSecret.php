@@ -2,7 +2,6 @@
 
 namespace App\Models;
 
-use App\Casts\EncryptedPluginConfig;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -31,7 +30,7 @@ class FunctionSecret extends Model
     {
         return [
             'secret_version' => 'integer',
-            'value' => EncryptedPluginConfig::class,
+            'value' => 'encrypted', // scalar secret, encrypted at rest with APP_KEY; write-only via API
         ];
     }
 
