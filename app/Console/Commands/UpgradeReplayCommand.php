@@ -544,6 +544,8 @@ class UpgradeReplayCommand extends Command
         $checks['revisions have digest column'] = Schema::hasColumn('function_revisions', 'digest');
         // M3/M4 additive columns (per-function app-user policy; lifecycle→function target).
         $checks['functions have app_user_access column'] = Schema::hasColumn('functions', 'app_user_access');
+        $checks['functions have execution_identity column'] = Schema::hasColumn('functions', 'execution_identity');
+        $checks['functions have service_grants column'] = Schema::hasColumn('functions', 'service_grants');
         $checks['lifecycle_hooks have target_kind column'] = Schema::hasColumn('lifecycle_hooks', 'target_kind');
         $checks['lifecycle_hooks have target_function_id column'] = Schema::hasColumn('lifecycle_hooks', 'target_function_id');
         // The lifecycle hook delta is additive: pre-existing url hooks default to the 'url' target kind.

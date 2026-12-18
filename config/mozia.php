@@ -149,6 +149,12 @@ return [
         // Per-invocation ceiling on function→Core broker (context.mozia) calls. Bounds the DB/worker
         // amplification one authorized invocation can drive; over-budget calls fail terminally.
         'max_broker_calls' => (int) env('MOZIA_FUNCTIONS_MAX_BROKER_CALLS', 200),
+        // Cumulative broker response bytes per invocation (bounds DB read amplification).
+        'max_broker_bytes' => (int) env('MOZIA_FUNCTIONS_MAX_BROKER_BYTES', 4194304), // 4 MiB
+        // Min secret length so EVERY stored secret is redactable from logs (the redactor floors at 4).
+        'min_secret_bytes' => (int) env('MOZIA_FUNCTIONS_MIN_SECRET_BYTES', 4),
+        // Max function-target lifecycle hooks fanned out from one write (× max_depth bounds the chain).
+        'max_lifecycle_fanout' => (int) env('MOZIA_FUNCTIONS_MAX_LIFECYCLE_FANOUT', 10),
         'sync_max_wait_ms' => (int) env('MOZIA_FUNCTIONS_SYNC_MAX_WAIT_MS', 30000),
         'dispatch_schedule' => (bool) env('MOZIA_FUNCTIONS_DISPATCH_SCHEDULE', true),
         'max_attempts' => (int) env('MOZIA_FUNCTIONS_MAX_ATTEMPTS', 3), // transient isolation errors only

@@ -270,6 +270,8 @@ trait UsesSqliteTestDatabase
             $table->unsignedInteger('max_concurrency')->default(5);
             $table->string('invoke_auth')->default('server');
             $table->json('app_user_access')->nullable();
+            $table->string('execution_identity')->default('caller');
+            $table->json('service_grants')->nullable();
             $table->boolean('allow_net')->default(false);
             $table->boolean('active')->default(false);
             $table->string('created_by_type')->nullable();

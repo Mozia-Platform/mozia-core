@@ -25,9 +25,6 @@ use Throwable;
  */
 final class FunctionInvoker
 {
-    /** Capabilities the scoped Core broker grants a function that opts into Core access (contract §7). */
-    private const CORE_CAPS = ['records.read', 'records.write'];
-
     public function __construct(
         private readonly FunctionIsolationGate $gate,
         private readonly ScopedMoziaTokenMinter $tokens,
@@ -113,7 +110,9 @@ final class FunctionInvoker
         }
 
         $token = $this->tokens->mint($function, $invocation);
-        $broker = $this->broker->for($function, $invocation, self::CORE_CAPS);
+        // The broker derives its execution identity (caller-scoped vs service-scoped) from the function
+        // config + the recorded caller; it returns null when there is no identity to act as.
+        $broker = $this->broker->for($function, $invocation);
 
         // Network stays fully denied; the function reaches Core only through the broker.
         return [NetworkPolicy::denyAll(), $env, $token, $broker];

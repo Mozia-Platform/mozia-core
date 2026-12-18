@@ -100,3 +100,22 @@ it('still lets a server key invoke a server function and denies it an app_user-o
     $this->postJson("/api/apps/{$this->fnApp->id}/functions/{$appUserOnly}/invoke", ['input' => []], ['X-Mozia-Api-Key' => $this->key])
         ->assertStatus(403); // a server key may not invoke an app_user-only function
 });
+
+it('refuses a public client key (no session) from invoking a function', function (): void {
+    $pub = 'mz_pub_'.bin2hex(random_bytes(16));
+    AppKey::factory()->create([
+        'app_id' => $this->fnApp->id, 'key_value' => $pub,
+        'key_hash' => AppKey::hashKeyValue($pub), 'key_type' => AppKeyType::ClientKey, 'is_revoked' => false,
+    ]);
+    $id = makeFn($this->fnApp, $this->key, ['invoke_auth' => ['app_user']]);
+
+    // A public client key lacks functions.invoke; the app-auth capability gate denies it (403).
+    $this->postJson("/api/apps/{$this->fnApp->id}/functions/{$id}/invoke", ['input' => []], ['X-Mozia-App-Key' => $pub])
+        ->assertStatus(403);
+});
+
+it('rejects a service_grants value outside records.read/write', function (): void {
+    $this->postJson("/api/apps/{$this->fnApp->id}/functions", [
+        'name' => 'svc', 'execution_identity' => 'service', 'service_grants' => ['cloud-code.manage'],
+    ], ['X-Mozia-Api-Key' => $this->key])->assertStatus(422);
+});

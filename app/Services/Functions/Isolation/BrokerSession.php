@@ -43,9 +43,11 @@ final class BrokerSession
     public function run(Process $process, InputStream $input, string $envelope, ?callable $broker, int $maxOutputBytes): array
     {
         $cap = max(1024, $maxOutputBytes);
-        // Per-invocation broker-call budget: bounds how much DB/worker load one invocation can drive.
+        // Per-invocation broker budgets: bound how much DB/worker load and I/O one invocation can drive.
         $budget = (int) config('mozia.functions.max_broker_calls', 200);
+        $byteBudget = (int) config('mozia.functions.max_broker_bytes', 4194304);
         $calls = 0;
+        $brokerBytes = 0;
 
         $process->start();
         $input->write($envelope."\n");
@@ -72,12 +74,12 @@ final class BrokerSession
                     continue;
                 }
                 if (str_starts_with($line, self::RPC)) {
-                    if (++$calls > $budget) {
-                        $this->denyRpc($line, $input, 'FUNCTIONS_BROKER_BUDGET', 'broker call budget exceeded for this invocation');
+                    if (++$calls > $budget || $brokerBytes >= $byteBudget) {
+                        $this->denyRpc($line, $input, 'FUNCTIONS_BROKER_BUDGET', 'broker call/byte budget exceeded for this invocation');
 
                         continue;
                     }
-                    $this->handleRpc($line, $broker, $input);
+                    $brokerBytes += $this->handleRpc($line, $broker, $input);
 
                     continue;
                 }
@@ -152,11 +154,12 @@ final class BrokerSession
     /**
      * @param  (callable(string, array<string,mixed>): array{ok:bool,data?:mixed,error?:array<string,mixed>})|null  $broker
      */
-    private function handleRpc(string $line, ?callable $broker, InputStream $input): void
+    /** @return int bytes of the response payload written back (for the cumulative byte budget) */
+    private function handleRpc(string $line, ?callable $broker, InputStream $input): int
     {
         $msg = json_decode(substr($line, strlen(self::RPC)), true);
         if (! is_array($msg) || ! isset($msg['id'])) {
-            return;
+            return 0;
         }
         $id = $msg['id'];
         $op = is_string($msg['op'] ?? null) ? $msg['op'] : '';
@@ -173,11 +176,14 @@ final class BrokerSession
             }
         }
 
+        $payload = self::RPC.json_encode($resp, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)."\n";
         try {
-            $input->write(self::RPC.json_encode($resp, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)."\n");
+            $input->write($payload);
         } catch (\Throwable) {
             /* child gone */
         }
+
+        return strlen($payload);
     }
 
     /** Answer an over-budget RPC with a terminal error without invoking the broker. */

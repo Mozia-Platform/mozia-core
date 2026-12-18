@@ -60,7 +60,11 @@ class FunctionInvocation extends Model
     }
 
     /** Safe view for API/dashboard — result is already bounded; logs already redacted at write time. */
-    public function safeView(bool $includeBody = false): array
+    /**
+     * @param  bool  $includeBody  include the result body (sync responses)
+     * @param  bool  $includeDiagnostics  include logs + error_message (owner/admin only; NOT an app user)
+     */
+    public function safeView(bool $includeBody = false, bool $includeDiagnostics = true): array
     {
         $base = [
             'id' => $this->id,
@@ -83,8 +87,12 @@ class FunctionInvocation extends Model
 
         if ($includeBody) {
             $base['result'] = $this->result !== null ? json_decode((string) $this->result, true) : null;
-            $base['logs'] = $this->logs;
-            $base['error_message'] = $this->error_message;
+            // Logs and the raw error message are operator/author diagnostics — never shown to an app
+            // user (they can carry internal detail about other records the function touched).
+            if ($includeDiagnostics) {
+                $base['logs'] = $this->logs;
+                $base['error_message'] = $this->error_message;
+            }
         }
 
         return $base;

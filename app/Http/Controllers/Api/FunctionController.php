@@ -67,6 +67,9 @@ class FunctionController extends Controller
             'app_user_access' => ['nullable', 'array'],
             'app_user_access.app_user_ids' => ['nullable', 'array'],
             'app_user_access.app_user_ids.*' => ['integer'],
+            'execution_identity' => ['nullable', 'string', 'in:caller,service'],
+            'service_grants' => ['nullable', 'array'],
+            'service_grants.*' => ['string', 'in:records.read,records.write'],
             'allow_net' => ['nullable', 'boolean'],
             'allow_env' => ['nullable', 'array'],
             'env' => ['nullable', 'array'],
@@ -105,6 +108,9 @@ class FunctionController extends Controller
             'app_user_access' => ['sometimes', 'nullable', 'array'],
             'app_user_access.app_user_ids' => ['nullable', 'array'],
             'app_user_access.app_user_ids.*' => ['integer'],
+            'execution_identity' => ['sometimes', 'string', 'in:caller,service'],
+            'service_grants' => ['sometimes', 'nullable', 'array'],
+            'service_grants.*' => ['string', 'in:records.read,records.write'],
             'allow_net' => ['sometimes', 'boolean'],
             'allow_env' => ['sometimes', 'array'],
             'env' => ['sometimes', 'array'],
@@ -237,9 +243,13 @@ class FunctionController extends Controller
             ? $this->dispatcher->dispatchSync($function, $data['input'] ?? null, $meta)
             : $this->dispatcher->dispatchAsync($function, $data['input'] ?? null, $meta);
 
-        $status = $mode === 'sync' ? ($invocation->status->isSuccess() ? 200 : 200) : 202;
+        $status = $mode === 'sync' ? 200 : 202;
 
-        return response()->json(['success' => true, 'data' => $invocation->safeView($mode === 'sync')], $status);
+        // An app-user caller sees the result but NOT diagnostics (logs / raw error) — those are
+        // author/operator-only and may carry internal detail about records the function touched.
+        $includeDiagnostics = ! ($principal instanceof PrincipalDTO && $principal->isAppUser());
+
+        return response()->json(['success' => true, 'data' => $invocation->safeView($mode === 'sync', $includeDiagnostics)], $status);
     }
 
     /** GET /api/apps/{app}/functions/{function}/invocations */

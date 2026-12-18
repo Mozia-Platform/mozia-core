@@ -18,22 +18,29 @@ use Modules\Records\app\Services\RecordAuthorizationService;
 use Modules\Records\app\Services\RecordService;
 
 /**
- * The in-process function->Core broker (Core 1.6.0, contract §7 — M2).
+ * The in-process function->Core broker (Core 1.6.0, contract §7 — M2 + execution identity).
  *
  * A sandboxed function reaches Core ONLY through this broker, over the stdio BrokerSession — never over
- * the network (the sandbox keeps default-deny net / network=none). For one invocation it builds a
- * short-lived, explicitly-scoped principal and performs record operations through the SAME RecordService
- * and authorization the public API uses, so tenant isolation, record ACLs, field ACLs and capability
- * checks are preserved exactly.
+ * the network. Each op runs through the SAME RecordService + authorization the public API uses, so
+ * tenant isolation, record ACLs, field ACLs and capability checks are preserved exactly.
  *
- * The principal is a NON-MASTER, non-persisted secret key scoped to the function's app and narrowed to
- * the token's capabilities (records.read / records.write) — never the master key, never cross-app, never
- * management. Writes carry the function's execution depth into any lifecycle hooks they trigger, so a
- * function -> write -> hook -> function loop is bounded by functions.max_depth.
+ * EXECUTION IDENTITY (never the master key, never ACL-bypass, never cross-app):
+ *  - **caller-scoped** (default): the broker acts AS the invoking principal.
+ *      • an app-user caller  -> an app-user principal: record ops are restricted to what THAT app user
+ *        may read/write (collection app-user gate + per-record ACL). An app-user invocation therefore
+ *        CANNOT implicitly elevate to a broad server-key identity.
+ *      • a server/app-key or dashboard caller -> a NON-MASTER, app-scoped key principal (records.read/
+ *        write) — the caller's own server-level reach, clamped below master.
+ *      • a system trigger with no caller identity (lifecycle_hook / schedule) -> NO Core access.
+ *  - **service-scoped** (explicit, admin-authorized): only when a manage-capable principal set
+ *    `execution_identity=service` with a narrow `service_grants` (subset of records.read/write). The
+ *    broker then acts as a NON-MASTER key narrowed to exactly those grants, regardless of caller. This
+ *    is the ONLY way an app-user invocation can reach beyond the caller's own records, and it is an
+ *    explicit owner decision.
  *
- * Deliberately bounded in 1.6.0 BETA: list is newest-first with limit/skip (no arbitrary field filter,
- * which would need the hidden-field-query guard); get/create/update/delete address records by id and
- * collections by name within the owning app.
+ * The identity is derived SERVER-SIDE from the function config + the invocation's recorded caller —
+ * never from anything the tenant code provides. Writes carry the function's execution depth into any
+ * lifecycle hooks they trigger (bounded by functions.max_depth).
  */
 final class FunctionCoreBroker
 {
@@ -46,30 +53,31 @@ final class FunctionCoreBroker
     ) {}
 
     /**
-     * Build the per-invocation broker closure handed to the BrokerSession, or return null when the
-     * function has no granted capabilities (the session then answers every call with access-disabled).
+     * Build the per-invocation broker closure, or null when the function has no effective Core access
+     * (no grants, or a caller-scoped function invoked by a system trigger with no caller identity).
      *
-     * @param  array<int,string>  $tokenCaps  e.g. ['records.read','records.write']
      * @return (callable(string, array<string,mixed>): array{ok:bool,data?:mixed,error?:array<string,mixed>})|null
      */
-    public function for(MoziaFunction $function, FunctionInvocation $invocation, array $tokenCaps): ?callable
+    public function for(MoziaFunction $function, FunctionInvocation $invocation): ?callable
     {
-        $scopes = $this->scopesFor($tokenCaps);
-        if ($scopes === []) {
+        if (! $function->allow_net) {
             return null;
         }
-
         $app = App::find($function->app_id);
         if ($app === null) {
             return null;
         }
 
-        $principal = $this->principalFor($app, $scopes);
+        $identity = $this->resolveIdentity($function, $invocation, $app);
+        if ($identity === null) {
+            return null; // no execution identity -> no Core access (fail-safe)
+        }
+        [$principal, $isAppUser] = $identity;
         $depth = (int) $invocation->depth;
 
-        return function (string $op, array $args) use ($app, $principal, $depth): array {
+        return function (string $op, array $args) use ($app, $principal, $isAppUser, $depth): array {
             try {
-                return ['ok' => true, 'data' => $this->dispatch($app, $principal, $depth, $op, $args)];
+                return ['ok' => true, 'data' => $this->dispatch($app, $principal, $isAppUser, $depth, $op, $args)];
             } catch (FunctionBrokerException $e) {
                 return ['ok' => false, 'error' => ['code' => $e->errorCode, 'message' => $e->getMessage()]];
             } catch (\Throwable) {
@@ -79,27 +87,70 @@ final class FunctionCoreBroker
     }
 
     /**
+     * Resolve the effective (principal, isAppUser) for this invocation, or null for no access.
+     *
+     * @return array{0: PrincipalDTO, 1: bool}|null
+     */
+    private function resolveIdentity(MoziaFunction $function, FunctionInvocation $invocation, App $app): ?array
+    {
+        if ($function->isServiceScoped()) {
+            // Explicit, admin-authorized service identity: a non-master key narrowed to the granted caps.
+            $scopes = $this->scopesFor($function->serviceGrants());
+
+            return $scopes === [] ? null : [$this->keyPrincipal($app, $scopes), false];
+        }
+
+        // Caller-scoped: act as the recorded caller.
+        $callerType = (string) $invocation->caller_type;
+        $callerId = $invocation->caller_id;
+
+        if ($callerType === 'app_user' && $callerId !== null && ctype_digit((string) $callerId)) {
+            $principal = new PrincipalDTO(
+                type: 'app_user',
+                appId: (int) $app->id,
+                appUserId: (int) $callerId,
+            );
+
+            return [$principal, true];
+        }
+
+        if ($callerType === 'key' || $callerType === 'dashboard_user') {
+            // The caller's own server-level reach, clamped below master.
+            return [$this->keyPrincipal($app, $this->scopesFor(['records.read', 'records.write'])), false];
+        }
+
+        // A system trigger (lifecycle_hook / schedule / unknown) has no caller identity to scope to.
+        return null;
+    }
+
+    /**
      * @param  array<string,mixed>  $args
      * @return mixed
      */
-    private function dispatch(App $app, PrincipalDTO $principal, int $depth, string $op, array $args)
+    private function dispatch(App $app, PrincipalDTO $principal, bool $isAppUser, int $depth, string $op, array $args)
     {
         $collection = $this->resolveCollection($app, $args);
 
         return match ($op) {
-            'records.list' => $this->list($app, $principal, $collection, $args),
-            'records.get' => $this->get($app, $principal, $collection, $args),
-            'records.create' => $this->create($app, $principal, $collection, $depth, $args),
-            'records.update' => $this->update($app, $principal, $collection, $depth, $args),
-            'records.delete' => $this->delete($app, $principal, $collection, $depth, $args),
+            'records.list' => $this->list($app, $principal, $isAppUser, $collection, $args),
+            'records.get' => $this->get($app, $principal, $isAppUser, $collection, $args),
+            'records.create' => $this->create($app, $principal, $isAppUser, $collection, $depth, $args),
+            'records.update' => $this->update($app, $principal, $isAppUser, $collection, $depth, $args),
+            'records.delete' => $this->delete($app, $principal, $isAppUser, $collection, $depth, $args),
             default => throw new FunctionBrokerException('UNKNOWN_OP', "unknown broker op: {$op}"),
         };
     }
 
     /** @param array<string,mixed> $args */
-    private function list(App $app, PrincipalDTO $principal, Collection $collection, array $args): array
+    private function list(App $app, PrincipalDTO $principal, bool $isAppUser, Collection $collection, array $args): array
     {
-        $this->requireCap($principal, 'records.read');
+        if ($isAppUser) {
+            if (! $this->authz->canList($principal, $app, $collection)) {
+                throw new FunctionBrokerException('FORBIDDEN', 'not permitted to list this collection');
+            }
+        } else {
+            $this->requireCap($principal, 'records.read');
+        }
 
         $limit = max(1, min(self::MAX_LIST_LIMIT, (int) ($args['limit'] ?? 25)));
         $skip = max(0, (int) ($args['skip'] ?? 0));
@@ -124,13 +175,15 @@ final class FunctionCoreBroker
     }
 
     /** @param array<string,mixed> $args */
-    private function get(App $app, PrincipalDTO $principal, Collection $collection, array $args): array
+    private function get(App $app, PrincipalDTO $principal, bool $isAppUser, Collection $collection, array $args): array
     {
-        $this->requireCap($principal, 'records.read');
         $record = $this->findRecord($app, $collection, $args);
 
-        // Key read ACL: a non-master key sees only records carrying no `read` grant (same as the API).
-        if (! $this->authz->canKeyRead($principal, $app, $collection, $record)) {
+        $allowed = $isAppUser
+            ? $this->authz->canRead($principal, $app, $collection, $record)
+            : ($this->hasCap($principal, 'records.read') && $this->authz->canKeyRead($principal, $app, $collection, $record));
+
+        if (! $allowed) {
             throw new FunctionBrokerException('NOT_FOUND', 'record not found');
         }
 
@@ -138,9 +191,15 @@ final class FunctionCoreBroker
     }
 
     /** @param array<string,mixed> $args */
-    private function create(App $app, PrincipalDTO $principal, Collection $collection, int $depth, array $args): array
+    private function create(App $app, PrincipalDTO $principal, bool $isAppUser, Collection $collection, int $depth, array $args): array
     {
-        $this->requireCap($principal, 'records.create');
+        if ($isAppUser) {
+            if (! $this->authz->canCreate($principal, $app, $collection)) {
+                throw new FunctionBrokerException('FORBIDDEN', 'not permitted to create in this collection');
+            }
+        } else {
+            $this->requireCap($principal, 'records.create');
+        }
         $data = $this->dataArg($args);
 
         $record = $this->withHookDepth($depth, fn (): Record => $this->records->create(
@@ -148,17 +207,23 @@ final class FunctionCoreBroker
             $collection,
             ['data' => $data],
             principal: $principal,
-            authorize: fn (Collection $locked): ?PrincipalDTO => $this->reauthorize($principal, $app, $locked, 'records.create'),
+            authorize: fn (Collection $locked): ?PrincipalDTO => $this->reauthorizeWrite($principal, $isAppUser, $app, $locked, null, 'records.create'),
         ));
 
         return $this->view($record, $app, $principal);
     }
 
     /** @param array<string,mixed> $args */
-    private function update(App $app, PrincipalDTO $principal, Collection $collection, int $depth, array $args): array
+    private function update(App $app, PrincipalDTO $principal, bool $isAppUser, Collection $collection, int $depth, array $args): array
     {
-        $this->requireCap($principal, 'records.update');
         $record = $this->findRecord($app, $collection, $args);
+        if ($isAppUser) {
+            if (! $this->authz->canUpdate($principal, $app, $collection, $record)) {
+                throw new FunctionBrokerException('NOT_FOUND', 'record not found');
+            }
+        } else {
+            $this->requireCap($principal, 'records.update');
+        }
         $data = $this->dataArg($args);
 
         $updated = $this->withHookDepth($depth, fn (): Record => $this->records->update(
@@ -167,64 +232,64 @@ final class FunctionCoreBroker
             app: $app,
             collection: $collection,
             principal: $principal,
-            authorize: fn (Collection $locked, ?Record $current): ?PrincipalDTO => $this->reauthorize($principal, $app, $locked, 'records.update'),
+            authorize: fn (Collection $locked, ?Record $current): ?PrincipalDTO => $this->reauthorizeWrite($principal, $isAppUser, $app, $locked, $current, 'records.update'),
         ));
 
         return $this->view($updated, $app, $principal);
     }
 
     /** @param array<string,mixed> $args */
-    private function delete(App $app, PrincipalDTO $principal, Collection $collection, int $depth, array $args): array
+    private function delete(App $app, PrincipalDTO $principal, bool $isAppUser, Collection $collection, int $depth, array $args): array
     {
-        $this->requireCap($principal, 'records.delete');
         $record = $this->findRecord($app, $collection, $args);
+        if ($isAppUser) {
+            if (! $this->authz->canDelete($principal, $app, $collection, $record)) {
+                throw new FunctionBrokerException('NOT_FOUND', 'record not found');
+            }
+        } else {
+            $this->requireCap($principal, 'records.delete');
+        }
         $id = (int) $record->id;
 
         $this->withHookDepth($depth, fn () => $this->records->delete(
             $record,
             principal: $principal,
-            authorize: fn (Collection $locked, ?Record $current): ?PrincipalDTO => $this->reauthorize($principal, $app, $locked, 'records.delete'),
+            authorize: fn (Collection $locked, ?Record $current): ?PrincipalDTO => $this->reauthorizeWrite($principal, $isAppUser, $app, $locked, $current, 'records.delete'),
         ));
 
         return ['id' => $id, 'deleted' => true];
     }
 
-    // ---- principal + authorization ----
+    // ---- principals ----
 
     /**
      * A non-persisted secret key principal scoped to the app and narrowed to exactly these capabilities.
-     * Secret (not public) so it reaches the app's collections as a server credential; non-master so
+     * Secret (not public) so it reaches the app's collections as a server credential; NON-master so
      * record/field ACLs still apply.
      *
      * @param  array<int,string>  $scopes
      */
-    private function principalFor(App $app, array $scopes): PrincipalDTO
+    private function keyPrincipal(App $app, array $scopes): PrincipalDTO
     {
         $appKey = new AppKey;
         $appKey->app_id = $app->id;
-        $appKey->key_type = AppKeyType::Write; // secret, non-master; narrowed by scopes below
+        $appKey->key_type = AppKeyType::Write;
         $appKey->scopes = $scopes;
         $appKey->is_revoked = false;
         $appKey->expires_at = null;
 
-        return new PrincipalDTO(
-            type: 'key',
-            appId: (int) $app->id,
-            appKey: $appKey,
-            scopes: $scopes,
-            isMasterKey: false,
-        );
+        return new PrincipalDTO(type: 'key', appId: (int) $app->id, appKey: $appKey, scopes: $scopes, isMasterKey: false);
     }
 
-    /** @param array<int,string> $tokenCaps @return array<int,string> */
-    private function scopesFor(array $tokenCaps): array
+    /** @param array<int,string> $caps @return array<int,string> */
+    private function scopesFor(array $caps): array
     {
         $scopes = [];
-        if (in_array('records.read', $tokenCaps, true)) {
+        if (in_array('records.read', $caps, true)) {
             $scopes[] = 'records.read';
             $scopes[] = 'collections.read';
         }
-        if (in_array('records.write', $tokenCaps, true)) {
+        if (in_array('records.write', $caps, true)) {
             $scopes[] = 'records.create';
             $scopes[] = 'records.update';
             $scopes[] = 'records.delete';
@@ -233,20 +298,37 @@ final class FunctionCoreBroker
         return array_values(array_unique($scopes));
     }
 
+    private function hasCap(PrincipalDTO $principal, string $cap): bool
+    {
+        return $principal->appKey !== null && $this->capabilities->allowsCapability($principal->appKey, $cap);
+    }
+
     private function requireCap(PrincipalDTO $principal, string $cap): void
     {
-        if ($principal->appKey === null || ! $this->capabilities->allowsCapability($principal->appKey, $cap)) {
+        if (! $this->hasCap($principal, $cap)) {
             throw new FunctionBrokerException('FORBIDDEN', "this function may not perform {$cap}");
         }
     }
 
-    /** Re-check the capability + tenancy on the locked collection, inside the write transaction. */
-    private function reauthorize(PrincipalDTO $principal, App $app, Collection $locked, string $cap): PrincipalDTO
+    /** Re-check authorization on the locked collection/record inside the write transaction. */
+    private function reauthorizeWrite(PrincipalDTO $principal, bool $isAppUser, App $app, Collection $locked, ?Record $current, string $cap): PrincipalDTO
     {
         if ($locked->app_id !== $app->id) {
             throw new FunctionBrokerException('NOT_FOUND', 'collection not found');
         }
-        $this->requireCap($principal, $cap);
+        if ($isAppUser) {
+            $ok = match ($cap) {
+                'records.create' => $this->authz->canCreate($principal, $app, $locked),
+                'records.update' => $current !== null && $this->authz->canUpdate($principal, $app, $locked, $current),
+                'records.delete' => $current !== null && $this->authz->canDelete($principal, $app, $locked, $current),
+                default => false,
+            };
+            if (! $ok) {
+                throw new FunctionBrokerException('FORBIDDEN', 'not permitted');
+            }
+        } else {
+            $this->requireCap($principal, $cap);
+        }
 
         return $principal;
     }

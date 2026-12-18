@@ -79,6 +79,7 @@ const ALLOWED = [
         ],
         [
             'tests/Feature/Functions/FunctionsExecutionTest.php',
+            'tests/Feature/Functions/FunctionsExecutionIdentityTest.php',
             null,
             'Opt-in (MOZIA_FUNCTIONS_E2E=true) full-path Functions Runtime execution against the Deno sandbox; needs the deno binary which the standard backend job does not provide, and running tenant code is an acceptance concern. Engine-agnostic (the control plane is covered by FunctionsControlPlaneTest on every engine).',
         ],

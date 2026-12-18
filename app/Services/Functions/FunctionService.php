@@ -128,6 +128,12 @@ final class FunctionService
         if ($name === '' || ! preg_match('/^[A-Z][A-Z0-9_]{0,63}$/', $name)) {
             throw new FunctionException('INVALID_SECRET_NAME', 'Secret names must be UPPER_SNAKE_CASE (env-var style).');
         }
+        // Enforce a minimum length so EVERY stored secret is above the log-redaction floor and can be
+        // redacted from captured output. (A function can still deliberately return its own secret.)
+        $min = (int) $this->config->get('mozia.functions.min_secret_bytes', 4);
+        if (strlen($value) < $min) {
+            throw new FunctionException('SECRET_TOO_SHORT', "A secret must be at least {$min} characters so it can be redacted from logs.");
+        }
 
         $existing = FunctionSecret::query()->where('function_id', $function->id)->where('name', $name)->first();
         $version = $existing !== null ? (int) $existing->secret_version + 1 : 1;
@@ -175,6 +181,15 @@ final class FunctionService
         if (array_key_exists('invoke_auth', $attrs)) {
             $raw = is_array($attrs['invoke_auth']) ? $attrs['invoke_auth'] : [$attrs['invoke_auth']];
             $out['invoke_auth'] = implode(',', FunctionInvokeAuth::sanitize($raw));
+        }
+        if (array_key_exists('execution_identity', $attrs)) {
+            $id = is_string($attrs['execution_identity']) ? $attrs['execution_identity'] : 'caller';
+            $out['execution_identity'] = in_array($id, ['caller', 'service'], true) ? $id : 'caller';
+        }
+        if (array_key_exists('service_grants', $attrs)) {
+            // Narrow, explicit grants for a service-scoped function: a subset of records.read/write only.
+            $raw = is_array($attrs['service_grants']) ? $attrs['service_grants'] : [];
+            $out['service_grants'] = array_values(array_intersect(['records.read', 'records.write'], $raw));
         }
         if (array_key_exists('app_user_access', $attrs)) {
             // Per-function app-user allow-list (M3). null = any app user of the app; otherwise a list of

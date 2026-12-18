@@ -141,6 +141,10 @@ class AfterHookDispatcher
             'actor' => $ctx->actor,
         ];
 
+        // Bound fan-out WIDTH per write; combined with max_depth this bounds the whole async chain.
+        $maxFanout = (int) config('mozia.functions.max_lifecycle_fanout', 10);
+        $hooks = $hooks->take(max(1, $maxFanout));
+
         foreach ($hooks as $hook) {
             $function = MoziaFunction::query()
                 ->whereKey($hook->target_function_id)

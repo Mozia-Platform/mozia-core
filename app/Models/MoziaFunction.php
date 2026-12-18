@@ -38,7 +38,8 @@ class MoziaFunction extends Model
 
     protected $fillable = [
         'app_id', 'name', 'runtime', 'description', 'active_revision_id', 'env', 'allow_env',
-        'timeout_ms', 'memory_mb', 'max_concurrency', 'invoke_auth', 'app_user_access', 'allow_net', 'active',
+        'timeout_ms', 'memory_mb', 'max_concurrency', 'invoke_auth', 'app_user_access',
+        'execution_identity', 'service_grants', 'allow_net', 'active',
         'created_by_type', 'created_by_id',
     ];
 
@@ -51,6 +52,7 @@ class MoziaFunction extends Model
             'active_revision_id' => 'integer',
             'allow_env' => 'array',
             'app_user_access' => 'array',
+            'service_grants' => 'array',
             'timeout_ms' => 'integer',
             'memory_mb' => 'integer',
             'max_concurrency' => 'integer',
@@ -121,6 +123,25 @@ class MoziaFunction extends Model
         return in_array((int) $principal->appUserId, $allowed, true);
     }
 
+    /** Whether this function runs with an explicit, admin-granted SERVICE identity (vs caller-scoped). */
+    public function isServiceScoped(): bool
+    {
+        return $this->execution_identity === 'service';
+    }
+
+    /**
+     * The granted service capabilities (subset of records.read / records.write) — only meaningful when
+     * execution_identity is `service`. Empty = no Core access even for a service-scoped function.
+     *
+     * @return array<int,string>
+     */
+    public function serviceGrants(): array
+    {
+        $grants = is_array($this->service_grants) ? $this->service_grants : [];
+
+        return array_values(array_intersect(['records.read', 'records.write'], $grants));
+    }
+
     /** Safe metadata for API/dashboard — never source or secrets. */
     public function safeMetadata(): array
     {
@@ -136,6 +157,8 @@ class MoziaFunction extends Model
             'max_concurrency' => $this->max_concurrency,
             'invoke_auth' => $this->invokeAuthSet(),
             'app_user_access' => $this->app_user_access,
+            'execution_identity' => $this->execution_identity ?? 'caller',
+            'service_grants' => $this->serviceGrants(),
             'allow_net' => $this->allow_net,
             'allow_env' => $this->allow_env ?? [],
             'created_at' => $this->created_at,
