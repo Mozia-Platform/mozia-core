@@ -144,6 +144,30 @@ the legacy `api.hooks.*` cloud_hooks routes + in-process gate are LEFT UNTOUCHED
 - **Recursion guard**: invocations carry `depth`; an invocation triggered from within a running
   function carries `depth+1`; at `depth >= functions.max_depth` the invocation is `rejected`.
 
+## 5a. Execution identity (the Core broker acts with an EXPLICIT identity)
+
+A function's Core-broker operations run under an identity derived SERVER-SIDE from the function config +
+the invocation's recorded caller (`function_invocations.caller_type/caller_id`, set from the
+authenticated principal at dispatch — never from tenant code). Never the master key, never ACL-bypass.
+
+- **`execution_identity = caller`** (default): the broker acts AS the invoker.
+  - an **app-user** caller → an app-user principal; every record op is authorized through
+    `RecordAuthorizationService` (collection app-user gate + `Record::canPrincipalRead/Write` + protected
+    write). An app-user invocation therefore CANNOT reach beyond that user's own ACLs — no implicit
+    elevation to a server-key identity.
+  - a **server/app-key or dashboard** caller → a NON-master, app-scoped key principal (the caller's own
+    server-level reach, clamped below master).
+  - a **system trigger** (lifecycle_hook / schedule) with no caller → NO Core access.
+- **`execution_identity = service`**: an explicit, MANAGE-authorized identity (set only through the
+  manage-gated control plane) with narrow `service_grants` (a subset of `records.read` / `records.write`).
+  The broker acts as a non-master key narrowed to those grants regardless of caller — the ONLY way an
+  app-user-invoked function reaches beyond the caller, and an explicit owner decision.
+
+Budgets bound one invocation: `max_broker_calls` (200) and `max_broker_bytes` (4 MiB). Secrets must be
+≥ `min_secret_bytes` (4) so every stored secret is redactable. App-user invocation responses expose the
+result but NOT logs/raw errors (author/operator diagnostics); the invocation history/show endpoints are
+server/dashboard only.
+
 ## 6. Execution flow
 
 - **Async** (`mode=async` or trigger=lifecycle_hook/schedule): controller inserts a `function_invocations`
