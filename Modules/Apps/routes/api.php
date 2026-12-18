@@ -155,7 +155,7 @@ Route::middleware(['mozia.api-key', 'mozia.scope'])->prefix('apps')->group(funct
     Route::post('/{app}/functions/{function}/deactivate', [FunctionController::class, 'deactivate'])->name('api.functions.deactivate');
     Route::put('/{app}/functions/{function}/secrets/{name}', [FunctionController::class, 'setSecret'])->name('api.functions.secrets.set');
     Route::delete('/{app}/functions/{function}/secrets/{name}', [FunctionController::class, 'deleteSecret'])->name('api.functions.secrets.delete');
-    Route::post('/{app}/functions/{function}/invoke', [FunctionController::class, 'invoke'])->name('api.functions.invoke');
+    // NOTE: invoke is registered under the mozia.app-auth stack below (one route, all principal types).
     Route::get('/{app}/functions/{function}/invocations', [FunctionController::class, 'invocations'])->name('api.functions.invocations.index');
     Route::get('/{app}/functions/{function}/invocations/{invocation}', [FunctionController::class, 'invocation'])->name('api.functions.invocations.show');
 
@@ -187,4 +187,11 @@ Route::middleware(['mozia.throttle-unauthenticated', 'mozia.app-auth', 'mozia.sc
     Route::post('/me/installation', [\Modules\Apps\app\Http\Controllers\SelfInstallationController::class, 'store'])->name('api.me.installation.store');
     Route::patch('/me/installation', [\Modules\Apps\app\Http\Controllers\SelfInstallationController::class, 'update'])->name('api.me.installation.update');
     Route::delete('/me/installation', [\Modules\Apps\app\Http\Controllers\SelfInstallationController::class, 'destroy'])->name('api.me.installation.destroy');
+
+    // Functions Runtime (Core 1.6.0): the ONE invoke route, under the app-user session stack which
+    // authenticates all principal types — server/app keys (capability `functions.invoke`, enforced by
+    // AuthenticateAppUser via the registry), dashboard sessions (Sanctum), and app users (session
+    // token). Per-principal authorization (incl. the M3 app-user opt-in + per-function allow-list) is
+    // enforced in FunctionController::authorizeInvoke. Never public. (Same pattern as the record routes.)
+    Route::post('/functions/{function}/invoke', [FunctionController::class, 'invoke'])->name('api.functions.invoke');
 });

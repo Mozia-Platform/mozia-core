@@ -64,6 +64,9 @@ class FunctionController extends Controller
             'max_concurrency' => ['nullable', 'integer', 'min:1'],
             'invoke_auth' => ['nullable', 'array'],
             'invoke_auth.*' => ['string', 'in:server,dashboard,app_user'],
+            'app_user_access' => ['nullable', 'array'],
+            'app_user_access.app_user_ids' => ['nullable', 'array'],
+            'app_user_access.app_user_ids.*' => ['integer'],
             'allow_net' => ['nullable', 'boolean'],
             'allow_env' => ['nullable', 'array'],
             'env' => ['nullable', 'array'],
@@ -99,6 +102,9 @@ class FunctionController extends Controller
             'max_concurrency' => ['sometimes', 'integer', 'min:1'],
             'invoke_auth' => ['sometimes', 'array'],
             'invoke_auth.*' => ['string', 'in:server,dashboard,app_user'],
+            'app_user_access' => ['sometimes', 'nullable', 'array'],
+            'app_user_access.app_user_ids' => ['nullable', 'array'],
+            'app_user_access.app_user_ids.*' => ['integer'],
             'allow_net' => ['sometimes', 'boolean'],
             'allow_env' => ['sometimes', 'array'],
             'env' => ['sometimes', 'array'],
@@ -294,9 +300,10 @@ class FunctionController extends Controller
         }
 
         if ($principal instanceof PrincipalDTO && $principal->isAppUser()) {
-            // App-user caller: only if the function opts in. (Capability middleware does not cover
-            // app-user sessions, so this is the gate.)
-            if (! in_array('app_user', $allowed, true)) {
+            // App-user caller (Core 1.6.0 M3): the function must opt into `app_user`, the caller must
+            // belong to this app (tenant isolation), and pass the per-function allow-list. Capability
+            // middleware does not cover app-user sessions, so this is THE gate. Never public.
+            if (! $function->appUserCanInvoke($principal, $app)) {
                 abort(403, 'This function does not allow app-user invocation.');
             }
 

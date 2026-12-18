@@ -2,8 +2,11 @@
 
 namespace App\Services\LifecycleHooks;
 
+use App\Enums\LifecycleHookEvent;
+use App\Enums\LifecycleHookPhase;
 use App\Models\LifecycleHook;
 use App\Models\LifecycleHookExecution;
+use App\Models\MoziaFunction;
 use App\Services\Webhooks\Signing\WebhookSigner;
 use App\Services\Webhooks\Transport\WebhookTransport;
 use App\Services\Webhooks\Transport\WebhookTransportResponse;
@@ -39,7 +42,12 @@ class LifecycleHookService
      */
     public function create(App $app, array $data, ?PrincipalDTO $principal = null): array
     {
-        $this->transport->assertDestinationAllowed($data['url']);
+        $isFunction = ($data['target_kind'] ?? LifecycleHook::TARGET_URL) === LifecycleHook::TARGET_FUNCTION;
+        if ($isFunction) {
+            $fnId = $this->resolveFunctionTarget($app, $data, (string) $data['event']);
+        } else {
+            $this->transport->assertDestinationAllowed($data['url']);
+        }
 
         $secret = $this->signer->generateSecret();
 
@@ -47,7 +55,11 @@ class LifecycleHookService
         $hook->app_id = $app->id;
         $hook->collection_id = $data['collection_id'] ?? null;
         $hook->event = $data['event'];
-        $hook->url = $data['url'];
+        // A function target stores a non-delivered sentinel URL (url is NOT NULL + part of the unique
+        // index); it is never fetched. The after-dispatcher routes it to the function instead.
+        $hook->target_kind = $isFunction ? LifecycleHook::TARGET_FUNCTION : LifecycleHook::TARGET_URL;
+        $hook->target_function_id = $isFunction ? $fnId : null;
+        $hook->url = $isFunction ? 'mozia-function:'.$fnId : $data['url'];
         $hook->signing_secret = [self::SECRET_KEY => $secret];
         $hook->secret_version = 1;
         $hook->active = array_key_exists('active', $data) ? (bool) $data['active'] : true;
@@ -103,6 +115,28 @@ class LifecycleHookService
         $hook->save();
 
         return $hook;
+    }
+
+    /**
+     * Validate a function target: the function must belong to this app, and the event must be an AFTER
+     * event (a synchronous before-hook→function is deferred in 1.6.0). Returns the function id.
+     *
+     * @param  array<string,mixed>  $data
+     */
+    private function resolveFunctionTarget(App $app, array $data, string $event): int
+    {
+        $fnId = (int) ($data['target_function_id'] ?? 0);
+        $function = $fnId > 0
+            ? MoziaFunction::query()->whereKey($fnId)->where('app_id', $app->id)->first()
+            : null;
+        if ($function === null) {
+            throw new \InvalidArgumentException('The target function does not belong to this app.');
+        }
+        if (LifecycleHookEvent::from($event)->phase() !== LifecycleHookPhase::After) {
+            throw new \InvalidArgumentException('A function target is only supported on an after-event (before-hook→function is deferred in 1.6.0).');
+        }
+
+        return (int) $function->id;
     }
 
     public function activate(LifecycleHook $hook): LifecycleHook

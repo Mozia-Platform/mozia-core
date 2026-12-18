@@ -38,7 +38,7 @@ class MoziaFunction extends Model
 
     protected $fillable = [
         'app_id', 'name', 'runtime', 'description', 'active_revision_id', 'env', 'allow_env',
-        'timeout_ms', 'memory_mb', 'max_concurrency', 'invoke_auth', 'allow_net', 'active',
+        'timeout_ms', 'memory_mb', 'max_concurrency', 'invoke_auth', 'app_user_access', 'allow_net', 'active',
         'created_by_type', 'created_by_id',
     ];
 
@@ -50,6 +50,7 @@ class MoziaFunction extends Model
         return [
             'active_revision_id' => 'integer',
             'allow_env' => 'array',
+            'app_user_access' => 'array',
             'timeout_ms' => 'integer',
             'memory_mb' => 'integer',
             'max_concurrency' => 'integer',
@@ -90,6 +91,36 @@ class MoziaFunction extends Model
         return array_values(array_filter(explode(',', (string) $this->invoke_auth)));
     }
 
+    /**
+     * Whether an authenticated app-user principal may invoke this function (Core 1.6.0 M3).
+     *
+     * The coarse opt-in is `invoke_auth` containing `app_user`; this adds tenant isolation (the app user
+     * must belong to this function's app) and the optional per-function allow-list `app_user_access`
+     * (null = any app user of the app). Public/unauthenticated callers never reach here.
+     */
+    public function appUserCanInvoke(\App\Support\PrincipalDTO $principal, App $app): bool
+    {
+        if (! $principal->isAppUser() || $principal->appUserId === null) {
+            return false;
+        }
+        // Tenant isolation: the principal, the function and the route app must be the same app.
+        if ($principal->appId !== (int) $app->id || (int) $this->app_id !== (int) $app->id) {
+            return false;
+        }
+        if (! in_array('app_user', $this->invokeAuthSet(), true)) {
+            return false;
+        }
+
+        $policy = $this->app_user_access;
+        if (! is_array($policy) || ! isset($policy['app_user_ids']) || ! is_array($policy['app_user_ids'])) {
+            return true; // no allow-list => any authenticated app user of the app
+        }
+
+        $allowed = array_map('intval', $policy['app_user_ids']);
+
+        return in_array((int) $principal->appUserId, $allowed, true);
+    }
+
     /** Safe metadata for API/dashboard — never source or secrets. */
     public function safeMetadata(): array
     {
@@ -104,6 +135,7 @@ class MoziaFunction extends Model
             'memory_mb' => $this->memory_mb,
             'max_concurrency' => $this->max_concurrency,
             'invoke_auth' => $this->invokeAuthSet(),
+            'app_user_access' => $this->app_user_access,
             'allow_net' => $this->allow_net,
             'allow_env' => $this->allow_env ?? [],
             'created_at' => $this->created_at,

@@ -34,7 +34,10 @@ class StoreLifecycleHookRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'url' => ['required', 'string', 'max:2048', 'url', 'starts_with:https://', $this->destinationRule()],
+            // A function target (Core 1.6.0 M4) needs no URL; a URL target requires an https destination.
+            'target_kind' => ['sometimes', 'string', Rule::in(['url', 'function'])],
+            'target_function_id' => ['required_if:target_kind,function', 'nullable', 'integer', $this->functionRule()],
+            'url' => ['required_unless:target_kind,function', 'nullable', 'string', 'max:2048', 'url', 'starts_with:https://', $this->destinationRule()],
             'event' => ['required', 'string', Rule::in(LifecycleHookEvent::values())],
             'collection_id' => ['nullable', 'integer', $this->collectionRule()],
             'priority' => ['sometimes', 'integer', 'min:-32768', 'max:32767'],
@@ -56,7 +59,35 @@ class StoreLifecycleHookRequest extends FormRequest
             if ($this->boolean('transform_allowed') && ! LifecycleHookEvent::from($event)->isBefore()) {
                 $validator->errors()->add('transform_allowed', 'Only a before event may transform the write payload.');
             }
+
+            // A function target is after-only (sync before-hook→function is deferred in 1.6.0).
+            if ($this->input('target_kind') === 'function' && LifecycleHookEvent::from($event)->isBefore()) {
+                $validator->errors()->add('target_kind', 'A function target is only supported on an after event.');
+            }
         });
+    }
+
+    protected function functionRule(): ValidationRule
+    {
+        $app = $this->route('app');
+        $appId = $app instanceof App ? $app->id : (is_numeric($app) ? (int) $app : null);
+
+        return new class($appId) implements ValidationRule
+        {
+            public function __construct(private readonly ?int $appId) {}
+
+            public function validate(string $attribute, mixed $value, \Closure $fail): void
+            {
+                if ($value === null || $value === '') {
+                    return;
+                }
+                $belongs = $this->appId !== null
+                    && \App\Models\MoziaFunction::query()->whereKey($value)->where('app_id', $this->appId)->exists();
+                if (! $belongs) {
+                    $fail('The selected function does not belong to this application.');
+                }
+            }
+        };
     }
 
     protected function destinationRule(): ValidationRule

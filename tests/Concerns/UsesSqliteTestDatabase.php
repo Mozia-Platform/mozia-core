@@ -186,6 +186,8 @@ trait UsesSqliteTestDatabase
             $table->string('event');
             $table->string('phase');
             $table->string('url', 2048);
+            $table->string('target_kind')->default('url');
+            $table->unsignedBigInteger('target_function_id')->nullable();
             $table->char('url_hash', 64);
             $table->text('signing_secret');
             $table->unsignedInteger('secret_version')->default(1);
@@ -267,6 +269,7 @@ trait UsesSqliteTestDatabase
             $table->unsignedInteger('memory_mb')->default(128);
             $table->unsignedInteger('max_concurrency')->default(5);
             $table->string('invoke_auth')->default('server');
+            $table->json('app_user_access')->nullable();
             $table->boolean('allow_net')->default(false);
             $table->boolean('active')->default(false);
             $table->string('created_by_type')->nullable();

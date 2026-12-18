@@ -176,6 +176,17 @@ final class FunctionService
             $raw = is_array($attrs['invoke_auth']) ? $attrs['invoke_auth'] : [$attrs['invoke_auth']];
             $out['invoke_auth'] = implode(',', FunctionInvokeAuth::sanitize($raw));
         }
+        if (array_key_exists('app_user_access', $attrs)) {
+            // Per-function app-user allow-list (M3). null = any app user of the app; otherwise a list of
+            // app-user ids. Any other shape is dropped to null (deny-list-only policy, never public).
+            $policy = $attrs['app_user_access'];
+            if (is_array($policy) && isset($policy['app_user_ids']) && is_array($policy['app_user_ids'])) {
+                $ids = array_values(array_unique(array_map('intval', array_filter($policy['app_user_ids'], 'is_numeric'))));
+                $out['app_user_access'] = $ids === [] ? null : ['app_user_ids' => $ids];
+            } else {
+                $out['app_user_access'] = null;
+            }
+        }
         if (array_key_exists('allow_net', $attrs)) {
             $out['allow_net'] = (bool) $attrs['allow_net'];
         }

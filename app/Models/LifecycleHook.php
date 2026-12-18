@@ -32,10 +32,16 @@ class LifecycleHook extends Model
     use HasFactory;
 
     protected $fillable = [
-        'app_id', 'collection_id', 'event', 'phase', 'url', 'signing_secret',
-        'secret_version', 'active', 'priority', 'timeout_ms', 'transform_allowed',
+        'app_id', 'collection_id', 'event', 'phase', 'url', 'target_kind', 'target_function_id',
+        'signing_secret', 'secret_version', 'active', 'priority', 'timeout_ms', 'transform_allowed',
         'description', 'created_by_type', 'created_by_id',
     ];
+
+    /** A lifecycle hook that targets a URL (the default/original kind). */
+    public const TARGET_URL = 'url';
+
+    /** A lifecycle hook that targets a function (Core 1.6.0 M4; after-events only). */
+    public const TARGET_FUNCTION = 'function';
 
     /** The signing secret never appears in array/JSON output. */
     protected $hidden = ['signing_secret'];
@@ -48,6 +54,7 @@ class LifecycleHook extends Model
             'timeout_ms' => 'integer',
             'secret_version' => 'integer',
             'transform_allowed' => 'boolean',
+            'target_function_id' => 'integer',
             'signing_secret' => EncryptedPluginConfig::class,
         ];
     }
@@ -55,6 +62,17 @@ class LifecycleHook extends Model
     public function app(): BelongsTo
     {
         return $this->belongsTo(App::class);
+    }
+
+    /** Whether this hook invokes a function (Core 1.6.0 M4) rather than delivering to a URL. */
+    public function isFunctionTarget(): bool
+    {
+        return $this->target_kind === self::TARGET_FUNCTION && $this->target_function_id !== null;
+    }
+
+    public function functionTarget(): BelongsTo
+    {
+        return $this->belongsTo(MoziaFunction::class, 'target_function_id');
     }
 
     public function collection(): BelongsTo
@@ -120,7 +138,10 @@ class LifecycleHook extends Model
             'collection_id' => $this->collection_id,
             'event' => $this->event,
             'phase' => $this->phase,
-            'url' => $this->url,
+            'target_kind' => $this->target_kind,
+            'target_function_id' => $this->target_function_id,
+            // A function target stores a non-delivered sentinel in `url`; never expose it as a URL.
+            'url' => $this->isFunctionTarget() ? null : $this->url,
             'active' => (bool) $this->active,
             'priority' => (int) $this->priority,
             'timeout_ms' => $this->timeout_ms,
