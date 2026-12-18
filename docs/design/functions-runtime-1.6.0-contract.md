@@ -241,6 +241,13 @@ server/dashboard only.
   and the workload **validated** under it. Minor note: a cgroup OOM-kill surfaces as RUNTIME_ERROR
   (exit 137), not OOM, in the parser. The gVisor provider is therefore production-profile qualified on
   systrap; an operator still pins the runsc release + seccomp profile + image digest for their host.
+- **Pre-release acceptance confirmed (2026-12-18, systrap VM):** **concurrent cross-tenant isolation**
+  (two OVERLAPPING sandboxes with distinct secrets each kept its own — no leak); **CPU/process limits**
+  applied to each sandbox (HostConfig PidsLimit=64, Memory=128M, NanoCpus=1; cgroup v2; the memory
+  OOM-kill proves cgroup enforcement is live, and `--deny-run` closes the fork vector); **worker-crash
+  orphan recovery** via `GvisorContainerProvider::pruneOrphans()` + the scheduled
+  `mozia:function-prune-sandboxes` (every 5 min) reclaiming labeled (`mozia.sandbox=1`) orphaned
+  containers a SIGKILLed worker left behind (verified 2 orphans → 0).
 
 ## 10. Config (`config/mozia.php` → `functions`)
 
