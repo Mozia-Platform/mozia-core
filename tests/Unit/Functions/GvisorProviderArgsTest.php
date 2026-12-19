@@ -24,7 +24,7 @@ function gvisorRequest(): ExecutionRequest
     return new ExecutionRequest(
         artifactDir: '/tmp/art', entrypoint: 'main.js', input: [], env: [], secrets: [],
         limits: new ExecutionLimits(timeoutMs: 5000, memoryMb: 128, maxOutputBytes: 262144, pids: 64),
-        net: NetworkPolicy::denyAll(), moziaToken: null, correlationId: 'c', depth: 0,
+        net: NetworkPolicy::denyAll(), correlationId: 'c', depth: 0,
     );
 }
 

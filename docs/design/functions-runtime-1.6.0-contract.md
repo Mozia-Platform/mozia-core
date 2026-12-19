@@ -189,10 +189,12 @@ server/dashboard only.
 - Env (`functions.env`, non-secret) + secrets (`function_secrets`, encrypted) injected into the sandbox
   as environment variables (`--allow-env` names only). Secrets are write-only via API; never returned,
   never logged, redacted from output.
-- When a function declares `allow_net=true` for Core access, the control plane mints a **short-lived
-  (TTL `functions.mozia_token_ttl`, default 120s), explicitly-scoped** Mozia token bound to app+function+
-  invocation (NOT the master key, NOT DB creds), injected as `MOZIA_TOKEN`; net egress is allowlisted to
-  the Core API host only. Everything else default-deny.
+- When a function declares `allow_net=true` for Core access, it reaches its own app's records through the
+  **in-process stdio broker** (`context.mozia`) — see §10a. The sandbox stays default-deny on the network
+  under every provider; there is **no injected `MOZIA_TOKEN` and no net egress to the Core API**. (The
+  original design minted a scoped `mzfn_` bearer token; the shipped 1.6.0 runtime never delivered it to
+  the sandbox and never verified it, so **1.6.1 removed the inert minter** — the broker has always been the
+  sole Core-access channel.)
 
 ## 8. Lifecycle Hooks integration (safe subset)
 
@@ -262,7 +264,6 @@ server/dashboard only.
     'default_timeout_ms' => 5000, 'max_timeout_ms' => 60000,
     'default_memory_mb' => 128, 'max_memory_mb' => 512,
     'max_output_bytes' => 262144, 'max_log_bytes' => 65536,
-    'mozia_token_ttl' => 120,
     'dispatch_schedule' => (bool) env('MOZIA_FUNCTIONS_DISPATCH_SCHEDULE', true),
 ],
 ```
@@ -277,10 +278,9 @@ qualified** (commits 99eb8ef M2, 1e084ba M3+M4, e6a48b4 tests), each with explic
   delete}`, carried over the sandbox's stdio (BrokerSession) — the sandbox keeps default-deny net under
   every provider. The host performs each op via the existing RecordService + RecordAuthorizationService
   as a NON-MASTER, app-scoped key principal narrowed to `records.read`/`records.write`; tenant isolation,
-  record read-ACLs, field ACLs and capability checks are preserved. A short-lived scoped token is still
-  minted for audit/redaction, but the broker — NOT raw egress — is the channel (no Core `mzfn_` HTTP
-  guard is used). BETA bounds: records only (list newest-first with limit/skip, no arbitrary field
-  filter); no raw internet egress in 1.6.0.
+  record read-ACLs, field ACLs and capability checks are preserved. The broker is the sole channel — no
+  bearer token and no raw egress (the never-delivered `mzfn_` minter was removed in 1.6.1). BETA bounds:
+  records only (list newest-first with limit/skip, no arbitrary field filter); no raw internet egress.
 - **`app_user` invoke (§5) — WIRED.** The ONE invoke route now lives under the `mozia.app-auth` stack,
   which authenticates server/app keys (capability `functions.invoke`), dashboard sessions and app users.
   An app user may invoke only a function that opts into `app_user` AND passes the per-function access

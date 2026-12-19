@@ -148,7 +148,6 @@ return [
         'max_output_bytes' => (int) env('MOZIA_FUNCTIONS_MAX_OUTPUT_BYTES', 262144),
         'max_log_bytes' => (int) env('MOZIA_FUNCTIONS_MAX_LOG_BYTES', 65536),
         'max_source_bytes' => (int) env('MOZIA_FUNCTIONS_MAX_SOURCE_BYTES', 1048576),
-        'mozia_token_ttl' => (int) env('MOZIA_FUNCTIONS_MOZIA_TOKEN_TTL', 120), // s — scoped Core access
         // Per-invocation ceiling on function→Core broker (context.mozia) calls. Bounds the DB/worker
         // amplification one authorized invocation can drive; over-budget calls fail terminally.
         'max_broker_calls' => (int) env('MOZIA_FUNCTIONS_MAX_BROKER_CALLS', 200),

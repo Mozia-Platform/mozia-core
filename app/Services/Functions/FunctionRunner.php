@@ -189,9 +189,6 @@ final class FunctionRunner
             }
         }
 
-        // Also strip any scoped Mozia access token the function may have logged (prefix mzfn_).
-        $text = preg_replace('/mzfn_[A-Za-z0-9_\-\.]{8,}/', '[REDACTED:MOZIA_TOKEN]', $text);
-
         return $text;
     }
 
