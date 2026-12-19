@@ -314,3 +314,68 @@ test('DevTools enabled in production are a warning, and fine in development', fu
     [, $checks] = dcsRun();
     expect($checks['devtools']['state'])->toBe('WARN');
 });
+
+/**
+ * Functions Runtime (BETA) timeout invariant. The claim fence prevents a second EXECUTION, but the queue
+ * re-reservation window (`retry_after`) and the worker `--timeout` are operator-owned: if they are not
+ * above the max function wall-clock the runtime cannot reliably complete an async invocation.
+ */
+test('the functions row is DISABLED while the runtime is off', function (): void {
+    config(['mozia.functions.available' => false]);
+    [, $checks] = dcsRun();
+
+    expect($checks['functions']['state'])->toBe('DISABLED')
+        ->and(dcsCriticals($checks))->toBe(dcsEngineCriticals());
+});
+
+test('functions on with a retry_after above the max execution passes', function (): void {
+    config([
+        'mozia.functions.available' => true,
+        'mozia.functions.max_timeout_ms' => 60000, // 60s
+        'queue.default' => 'database',
+        'queue.connections.database.retry_after' => 90, // > 60s
+    ]);
+    [, $checks] = dcsRun();
+
+    expect($checks['functions']['state'])->toBe('OK')
+        ->and($checks['functions']['detail'])->toContain('queue:work --timeout')
+        ->and(dcsCriticals($checks))->toBe(dcsEngineCriticals());
+});
+
+test('a retry_after at or below the max execution warns (and fails in production)', function (): void {
+    config([
+        'mozia.functions.available' => true,
+        'mozia.functions.max_timeout_ms' => 120000, // 120s — operator raised it past the default
+        'queue.default' => 'database',
+        'queue.connections.database.retry_after' => 90, // <= 120s: the queue re-dispatches a running job
+    ]);
+    [, $checks] = dcsRun();
+
+    expect($checks['functions']['state'])->toBe('WARN')
+        ->and($checks['functions']['detail'])->toContain('120s');
+
+    // Same misconfiguration in production is a critical failure: the capability cannot be served.
+    dcsHealthyProduction();
+    config([
+        'mozia.functions.available' => true,
+        'mozia.functions.max_timeout_ms' => 120000,
+        'queue.default' => 'database',
+        'queue.connections.database.retry_after' => 90,
+    ]);
+    [$code, $checks] = dcsRun();
+
+    expect($checks['functions']['state'])->toBe('FAIL')
+        ->and($checks['functions']['severity'])->toBe('critical')
+        ->and($code)->toBe(1);
+});
+
+test('functions on a sync queue warns that async invocations run inline', function (): void {
+    config([
+        'mozia.functions.available' => true,
+        'queue.default' => 'sync',
+    ]);
+    [, $checks] = dcsRun();
+
+    expect($checks['functions']['state'])->toBe('WARN')
+        ->and($checks['functions']['detail'])->toContain('sync');
+});

@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\CloudHook;
 use App\Models\User;
+use App\Services\Functions\FunctionRunner;
 use App\Support\Database\Dialect\Capabilities;
 use App\Support\Database\Dialect\DialectResolver;
 use App\Support\Database\Dialect\Engine;
@@ -85,6 +86,7 @@ class DeploymentCheckCommand extends Command
             $this->checkSampleAccounts($databaseUp),
             $this->checkRealtime($realtime),
             $this->checkPush(),
+            $this->checkFunctions(),
             $this->checkCloudCode($databaseUp),
             $this->checkPayments(),
             $this->checkBilling(),
@@ -408,6 +410,50 @@ class DeploymentCheckCommand extends Command
         return $configured !== []
             ? $this->check('push', 'WARN', 'Push credentials are set, but push delivery is not available in Core 1.0 and nothing uses them. Sending answers 501 PUSH_UNAVAILABLE.')
             : $this->check('push', 'DISABLED', 'Not included in Core 1.0. Sending answers 501 PUSH_UNAVAILABLE; device installations are still stored.');
+    }
+
+    /**
+     * Functions Runtime (BETA) timeout invariant.
+     *
+     * An async invocation runs under three independent clocks: the function's own wall-clock budget
+     * (`max_timeout_ms`, operator-tunable with no ceiling), the queue's re-reservation window
+     * (`retry_after`), and the worker's own `--timeout` (a CLI flag, not config). FunctionRunner floors
+     * its claim fence and the reconciler/prune windows at `reclaimFloorSeconds()` so a still-running
+     * invocation is never re-claimed (no silent double execution) — that part is internal and always
+     * consistent. What Core cannot enforce is the two operator-owned clocks: if `retry_after` is not
+     * greater than the max execution time the queue re-dispatches a running job (thrash; the fence still
+     * blocks a second execution), and if the worker `--timeout` is below it the worker is killed
+     * mid-invocation so it can never succeed. This states the invariant and fails only when a running
+     * deployment has `retry_after` set below the ceiling.
+     */
+    protected function checkFunctions(): array
+    {
+        if (! config('mozia.functions.available')) {
+            return $this->check('functions', 'DISABLED', 'Functions Runtime is off (BETA; MOZIA_FUNCTIONS_AVAILABLE=false). No invocation runs.');
+        }
+
+        $maxExecSec = (int) ceil(max(0, (int) config('mozia.functions.max_timeout_ms', 60000)) / 1000);
+        $floor = FunctionRunner::reclaimFloorSeconds();
+        $connection = (string) config('queue.default');
+
+        if ($connection === 'sync') {
+            return $this->check('functions', 'WARN', "Functions Runtime is on but the queue is 'sync': async invocations run inline in the request path and a long one (up to {$maxExecSec}s) blocks it. Use a real queue connection and a worker for async functions.");
+        }
+
+        // sqs has no retry_after (it uses the queue's visibility timeout at AWS, not readable here).
+        $retryAfter = config("queue.connections.{$connection}.retry_after");
+
+        if (is_int($retryAfter) && $retryAfter <= $maxExecSec) {
+            $detail = "queue '{$connection}' retry_after is {$retryAfter}s but a function may run up to {$maxExecSec}s (MOZIA_FUNCTIONS_MAX_TIMEOUT_MS). Raise retry_after and `queue:work --timeout` above {$maxExecSec}s. The claim fence ({$floor}s) prevents a second execution, but a retry_after at or below the execution time thrashes the queue and a worker --timeout below it kills the invocation mid-run so it can never succeed.";
+
+            return $this->isProduction()
+                ? $this->check('functions', 'FAIL', $detail)
+                : $this->check('functions', 'WARN', $detail);
+        }
+
+        $retryText = is_int($retryAfter) ? "queue '{$connection}' retry_after {$retryAfter}s" : "queue '{$connection}' (driver visibility timeout)";
+
+        return $this->check('functions', 'OK', "Functions Runtime is on (BETA). Max execution {$maxExecSec}s; {$retryText} and the reclaim floor {$floor}s exceed it. Ensure `queue:work --timeout` ≥ {$maxExecSec}s and that the scheduler runs for mozia:function-invoke-dispatch and mozia:function-prune-sandboxes.");
     }
 
     protected function checkCloudCode(bool $databaseUp): array
