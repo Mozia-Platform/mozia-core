@@ -1,5 +1,51 @@
 # Changelog
 
+## 1.6.1
+
+Maintenance release for the **Functions Runtime** (still **BETA**, off by default). No new features; no
+schema change; no API or response-shape change. All currently-BETA features remain BETA.
+
+- **Functions async timeout invariant surfaced in `mozia:deployment-check`.** A function's wall-clock
+  budget (`max_timeout_ms`, operator-tunable with no ceiling) also runs under two operator-owned clocks
+  Core cannot enforce at runtime: the queue's `retry_after` and the worker `--timeout`. The internal
+  claim fence (`reclaimFloorSeconds = ceil(max_timeout_ms/1000)+60`, shared by the runner, the dispatch
+  reconciler, and the sandbox prune) already prevents a second *execution* when they are too low. The
+  new `functions` deployment-check row reports the state and **fails in production** when `retry_after`
+  is at or below the max execution time, naming the exact seconds and the `queue:work --timeout`
+  requirement. It is explicit that the remaining risk is queue thrash / a worker killing the invocation
+  mid-run, **not** double execution. At-least-once delivery is unchanged — it is not duplicate-free.
+- **Removed the inert scoped-token minter.** The `mzfn_` bearer token minted for `allow_net` functions
+  was never delivered to the sandbox and never verified; the in-process stdio broker has always been the
+  sole function→Core channel (and it enforces the resolved execution identity). The dead minter stamped
+  a fixed broad capability set regardless of identity — a latent escalation footgun if ever wired to a
+  verifier — so it, its `functions.mozia_token_ttl` config key, and the unreachable `mzfn_` log
+  redaction were removed. No behavior change; the broker path is unchanged and still covered by the
+  gated Functions E2E.
+- **Docs/SDK consistency.** The security/operations docs and the internal contract now state the broker
+  is the only Core-access channel (no bearer token). `@mozia/js` 0.8.1 drops response fields Core never
+  returns (type-only; no runtime change).
+
+> **Known follow-up (next stabilization task, not fixed here):** a worker killed *between* claiming an
+> invocation and recording its result (e.g. a `--timeout`/SIGKILL on an over-long run) is re-dispatched
+> by the reconciler with no attempts cutoff on that crash-before-record path (`max_attempts` bounds only
+> retryable isolation faults). The out-of-process, byte-capped sandbox and the claim fence bound the
+> blast radius, but a reliably worker-killing function can be retried indefinitely. Tracked for a focused
+> retry-exhaustion fix.
+
+## 1.6.0
+
+**OSS Functions Runtime (BETA, off by default, fail-closed).** Executes JavaScript **out of process**
+in an isolated sandbox — never in the Laravel process, and separate from the still-disabled in-process
+CloudCode. Disabled unless `MOZIA_FUNCTIONS_AVAILABLE=true`, and even then fail-closed: without a
+healthy hostile-code-safe isolation provider (gVisor/`runsc` on Linux) every invocation is rejected,
+unless an operator takes two explicit opt-ins to run the unsafe `deno-subprocess` provider for trusted
+code. Scoped Core access (`allow_net`) travels over an in-process stdio broker (`context.mozia`), never
+the network, under an explicit execution identity (caller-scoped is clamped to the invoker's own ACLs;
+service-scoped is manage-authorized). Sync and async (claim-fenced worker + dispatch reconciler +
+sandbox orphan sweep) invocation, write-only encrypted secrets, bounded output/logs/broker calls, and a
+lifecycle-hook→function target (after-events). Additive upgrade from 1.5.0 (four new tables); rollback
+is destructive — back up first. See the Functions Runtime docs. **BETA; not claimed production-stable.**
+
 ## 1.5.0
 
 Lifecycle Hooks (self-hosted, HMAC-signed external HTTP before/after record hooks):
