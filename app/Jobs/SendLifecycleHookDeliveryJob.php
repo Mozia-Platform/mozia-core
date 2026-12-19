@@ -40,6 +40,14 @@ class SendLifecycleHookDeliveryJob implements ShouldQueue
 
     private const STALE_SECONDS = 300;
 
+    /**
+     * Terminal reason for a delivery abandoned past its attempt budget: a worker was killed between
+     * claim and the fenced result write, so the receiver's outcome is UNKNOWN (the request may have
+     * been sent and accepted). Distinct from `retries_exhausted`, which records attempts that each
+     * produced a definite retryable response. Never implies the request was NOT delivered.
+     */
+    private const REASON_EXHAUSTED_UNKNOWN = 'retry_exhausted_outcome_unknown';
+
     public int $tries;
 
     public function __construct(public int $deliveryId)
@@ -85,6 +93,24 @@ class SendLifecycleHookDeliveryJob implements ShouldQueue
 
         $delivery = LifecycleHookDelivery::query()->with('hook')->find($this->deliveryId);
         if ($delivery === null) {
+            return;
+        }
+
+        // Persistent attempt limit across worker crashes. The claim incremented `attempts`; if it now
+        // EXCEEDS the budget, prior attempts were abandoned (a worker killed between claim and the fenced
+        // write) and the reconciler kept re-dispatching the stale Processing row. Terminalize under our
+        // fence instead of sending again, so a hook endpoint whose delivery reliably kills the worker
+        // cannot be re-dispatched without bound. An abandoned attempt may already have sent the request,
+        // so the receiver's outcome is UNKNOWN — recorded distinctly from a confirmed failure, never as
+        // duplicate-free. Only the fence holder terminalizes; the reconciler never does.
+        if ((int) $delivery->attempts > $maxAttempts) {
+            $this->fencedFinish($token, LifecycleHookDelivery::STATUS_FAILED, self::REASON_EXHAUSTED_UNKNOWN, [
+                'last_attempt_at' => now(),
+            ]);
+            if ($delivery->hook !== null) {
+                $this->recordExecution($delivery, $delivery->hook, 'failed', null, (int) $delivery->attempts, self::REASON_EXHAUSTED_UNKNOWN);
+            }
+
             return;
         }
 

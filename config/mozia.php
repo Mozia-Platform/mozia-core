@@ -159,7 +159,7 @@ return [
         'max_lifecycle_fanout' => (int) env('MOZIA_FUNCTIONS_MAX_LIFECYCLE_FANOUT', 10),
         'sync_max_wait_ms' => (int) env('MOZIA_FUNCTIONS_SYNC_MAX_WAIT_MS', 30000),
         'dispatch_schedule' => (bool) env('MOZIA_FUNCTIONS_DISPATCH_SCHEDULE', true),
-        'max_attempts' => (int) env('MOZIA_FUNCTIONS_MAX_ATTEMPTS', 3), // transient isolation errors only
+        'max_attempts' => (int) env('MOZIA_FUNCTIONS_MAX_ATTEMPTS', 3), // bounds transient isolation-fault retries AND crash-before-record re-dispatch (floored at 1)
         'base_backoff' => (int) env('MOZIA_FUNCTIONS_BASE_BACKOFF', 10),
         'max_backoff' => (int) env('MOZIA_FUNCTIONS_MAX_BACKOFF', 600),
         'history_retention_days' => (int) env('MOZIA_FUNCTIONS_HISTORY_RETENTION_DAYS', 30),

@@ -44,6 +44,14 @@ class SendWebhookDeliveryJob implements ShouldQueue
     /** Seconds after which an in-flight claim is considered abandoned (matches the reconciler). */
     private const STALE_SECONDS = 300;
 
+    /**
+     * Terminal reason for a delivery abandoned past its attempt budget: a worker was killed between
+     * claim and the fenced result write, so the receiver's outcome is UNKNOWN (the request may have
+     * been sent and accepted). Distinct from `retries_exhausted`, which records attempts that each
+     * produced a definite retryable response. Never implies the request was NOT delivered.
+     */
+    private const REASON_EXHAUSTED_UNKNOWN = 'retry_exhausted_outcome_unknown';
+
     public int $tries;
 
     public function __construct(public int $deliveryId)
@@ -95,6 +103,21 @@ class SendWebhookDeliveryJob implements ShouldQueue
         // Reload the row we now own, with its event and subscription.
         $delivery = WebhookDelivery::query()->with(['event', 'subscription'])->find($this->deliveryId);
         if ($delivery === null) {
+            return;
+        }
+
+        // Persistent attempt limit across worker crashes. The claim incremented `attempts`; if it now
+        // EXCEEDS the budget, prior attempts were abandoned (a worker killed between claim and the fenced
+        // write) and the reconciler kept re-dispatching the stale Processing row. Terminalize under our
+        // fence instead of sending again, so an endpoint whose delivery reliably kills the worker cannot
+        // be re-dispatched without bound. An abandoned attempt may already have sent the request, so the
+        // receiver's outcome is UNKNOWN — recorded distinctly from a confirmed failure, never as
+        // duplicate-free. Only the fence holder terminalizes; the reconciler never does.
+        if ((int) $delivery->attempts > $maxAttempts) {
+            $this->fencedFinish($token, WebhookDeliveryStatus::Failed, self::REASON_EXHAUSTED_UNKNOWN, [
+                'last_attempt_at' => now(),
+            ]);
+
             return;
         }
 

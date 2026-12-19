@@ -46,6 +46,14 @@ class SendPushNotificationJob implements ShouldQueue
     /** Seconds after which an in-flight claim is considered abandoned (matches the reconciler). */
     private const STALE_SECONDS = 300;
 
+    /**
+     * Terminal reason for a delivery abandoned past its attempt budget: a worker was killed between
+     * claim and the fenced result write, so the provider's outcome is UNKNOWN (the message may have
+     * been accepted). Distinct from `retries_exhausted`, which records attempts that each produced a
+     * definite retryable response. Never implies the message was NOT delivered.
+     */
+    private const REASON_EXHAUSTED_UNKNOWN = 'retry_exhausted_outcome_unknown';
+
     public int $tries = self::MAX_ATTEMPTS + 1;
 
     public function __construct(public int $deliveryId) {}
@@ -96,6 +104,19 @@ class SendPushNotificationJob implements ShouldQueue
         // Reload the row we now own, with relations.
         $delivery = NotificationDelivery::query()->with(['notification', 'installation'])->find($this->deliveryId);
         if ($delivery === null) {
+            return;
+        }
+
+        // Persistent attempt limit across worker crashes. The claim incremented `attempts`; if it now
+        // EXCEEDS the budget, prior attempts were abandoned (a worker killed between claim and the fenced
+        // write) and the reconciler kept re-dispatching the stale Processing row. Terminalize under our
+        // fence instead of sending again, so a delivery whose send reliably kills the worker cannot be
+        // re-dispatched without bound. An abandoned attempt may already have reached the provider, so the
+        // outcome is UNKNOWN — recorded distinctly from a confirmed failure, never as duplicate-free.
+        // Only the fence holder terminalizes; the reconciler never does.
+        if ((int) $delivery->attempts > self::MAX_ATTEMPTS) {
+            $this->fencedFinish($token, PushDeliveryStatus::Failed, self::REASON_EXHAUSTED_UNKNOWN);
+
             return;
         }
 
@@ -170,11 +191,15 @@ class SendPushNotificationJob implements ShouldQueue
                         $this->release($delay);
                     }
                 } else {
-                    // Exhausted. Record ambiguity honestly for Unknown; a true failure otherwise.
-                    $final = $result->outcome === PushProviderOutcome::Unknown
-                        ? PushDeliveryStatus::OutcomeUnknown
-                        : PushDeliveryStatus::Failed;
-                    $this->fencedFinish($token, $final, $result->reason ?? 'retries_exhausted');
+                    // Exhausted — terminal (we stop retrying). Record the outcome honestly: an Unknown
+                    // last result means the provider MAY have accepted the message, so it is recorded as
+                    // an unknown outcome, distinct from a confirmed failure. Both are terminal: the old
+                    // code set the NON-terminal OutcomeUnknown here, which the reconciler then re-dispatched
+                    // without bound. Duplicate delivery is possible and documented; never exactly-once.
+                    $reason = $result->outcome === PushProviderOutcome::Unknown
+                        ? self::REASON_EXHAUSTED_UNKNOWN
+                        : ($result->reason ?? 'retries_exhausted');
+                    $this->fencedFinish($token, PushDeliveryStatus::Failed, $reason);
                 }
                 break;
         }

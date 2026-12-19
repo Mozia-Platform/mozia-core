@@ -84,6 +84,24 @@ final class FunctionRunner
             return;
         }
 
+        // Persistent attempt limit across worker crashes. The claim above incremented `attempts`. If it
+        // now EXCEEDS the budget, earlier attempts were abandoned — a worker killed between claim and
+        // the fenced record write (queue:work --timeout SIGALRM, OOM, SIGKILL) — and the reconciler kept
+        // re-dispatching the stale Processing row. Terminalize under our own fence instead of executing
+        // again, so an invocation that reliably kills its worker cannot be re-dispatched without bound.
+        // The outcome of the abandoned attempt(s) is UNKNOWN: the sandbox may already have run and
+        // produced broker side effects (at-least-once; duplicate execution is possible and documented),
+        // so this is recorded as RETRY_EXHAUSTED, distinct from a confirmed clean failure — never as
+        // exactly-once or duplicate-free. Only the fence holder terminalizes; the reconciler never does,
+        // so a still-active (non-stale) attempt is untouched.
+        $maxAttempts = max(1, (int) $this->config->get('mozia.functions.max_attempts', 3));
+        if ((int) $invocation->attempts > $maxAttempts) {
+            $this->finish($invocationId, $token, FunctionInvocationStatus::Failed, null,
+                'RETRY_EXHAUSTED', 'retry budget exhausted after abandoned attempt(s); outcome unknown', '', null, 0);
+
+            return;
+        }
+
         $function = MoziaFunction::query()->find($invocation->function_id);
         if ($function === null || ! $function->active) {
             $this->finish($invocationId, $token, FunctionInvocationStatus::Rejected, null,
@@ -114,8 +132,9 @@ final class FunctionRunner
 
     private function record(FunctionInvocation $invocation, string $token, MoziaFunction $function, ExecutionResult $result): void
     {
-        // Retry ONLY a transient isolation fault, bounded by max_attempts.
-        $maxAttempts = (int) $this->config->get('mozia.functions.max_attempts', 3);
+        // Retry ONLY a transient isolation fault, bounded by max_attempts (floored at 1 so an empty
+        // operator override cannot disable execution — mirrors the claim-time guard above).
+        $maxAttempts = max(1, (int) $this->config->get('mozia.functions.max_attempts', 3));
         if ($result->isRetryable() && (int) $invocation->attempts < $maxAttempts) {
             $delay = $this->backoffSeconds((int) $invocation->attempts);
             $this->fencedUpdate($invocation->id, $token, [
