@@ -28,6 +28,29 @@ final class FunctionRunner
         private readonly Config $config,
     ) {}
 
+    /**
+     * The floor, in seconds, for any "this in-flight claim is abandoned" window — the reconciler
+     * stale window, THIS claim's stale window, and the sandbox prune grace. It must always exceed the
+     * longest possible execution, or a still-running invocation gets re-claimed (silent DOUBLE run of
+     * non-idempotent code) and its live sandbox container gets `docker rm -f`'d mid-run. `max_timeout_ms`
+     * is operator-tunable with no hard ceiling, so the windows DERIVE a safe floor from it (+60s for
+     * sandbox startup/teardown + queue latency) rather than trusting three independently-set constants.
+     * At the default 60s timeout this returns 120s, so the shipped windows (120/300) are unchanged.
+     */
+    public static function reclaimFloorSeconds(?Config $config = null): int
+    {
+        $maxTimeoutMs = (int) ($config
+            ? $config->get('mozia.functions.max_timeout_ms', 60000)
+            : config('mozia.functions.max_timeout_ms', 60000));
+
+        return (int) ceil(max(0, $maxTimeoutMs) / 1000) + 60;
+    }
+
+    private function staleSeconds(): int
+    {
+        return max(self::STALE_SECONDS, self::reclaimFloorSeconds($this->config));
+    }
+
     public function run(int $invocationId): void
     {
         $token = 'fn:'.gethostname().':'.getmypid().':'.Str::uuid();
@@ -42,7 +65,7 @@ final class FunctionRunner
             ->where(function ($q) use ($now): void {
                 $q->where('status', '!=', FunctionInvocationStatus::Processing->value)
                     ->orWhereNull('claimed_at')
-                    ->orWhere('claimed_at', '<=', $now->copy()->subSeconds(self::STALE_SECONDS));
+                    ->orWhere('claimed_at', '<=', $now->copy()->subSeconds($this->staleSeconds()));
             })
             ->update([
                 'status' => FunctionInvocationStatus::Processing->value,

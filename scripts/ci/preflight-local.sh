@@ -98,30 +98,43 @@ section "Core: frontend lint / types / format"
 ( cd "$CORE_DIR" && npx --no-install eslint . --max-warnings=0 ) >"$TMP/eslint.txt" 2>&1 && ok "eslint . (0 warnings)" || bad "eslint failed — see $TMP/eslint.txt"
 ( cd "$CORE_DIR" && npm run format:check ) >"$TMP/format.txt" 2>&1 && ok "prettier format:check" || bad "prettier format:check failed — see $TMP/format.txt"
 
-section "Core: SQLite test-mirror drift + suite + skip-policy"
+section "Core: SQLite test-mirror drift (targeted) + skip-policy"
 if [ "$FAST" = 1 ]; then
-  warn "--fast: skipped the test suite + assert-skips (run without --fast before any release push)"
+  warn "--fast: skipped the mirror + skip-policy checks (run without --fast before any release push)"
 else
-  JUNIT="$TMP/junit.xml"
-  ( cd "$CORE_DIR" && DB_CONNECTION=sqlite DB_DATABASE=':memory:' CACHE_STORE=array QUEUE_CONNECTION=sync \
-      php -d memory_limit=2G vendor/bin/pest --log-junit "$JUNIT" ) >"$TMP/pest.txt" 2>&1
-  pest_rc=$?
-  if grep -qiE "no such table|SQLSTATE.*no such" "$TMP/pest.txt"; then
-    bad "SQLite mirror DRIFT: a write-path table is missing from UsesSqliteTestDatabase::createCoreTestSchema (grep 'no such table' in $TMP/pest.txt)"
-  else
-    ok "SQLite mirror: no missing-table errors"
-  fi
-  if [ $pest_rc -eq 0 ]; then ok "Pest suite (sqlite) green"
-  else warn "Pest suite (sqlite) had failures — inspect $TMP/pest.txt (engine-gated \$regex/\$and skips are expected; realtime needs no broadcaster locally)"; fi
-  if [ -f "$JUNIT" ]; then
-    if ( cd "$CORE_DIR" && php scripts/ci/assert-skips.php "$JUNIT" pgsql ) >"$TMP/skips.txt" 2>&1; then
-      ok "assert-skips (pgsql): 0 disallowed skips"
+  # (1) Mirror drift — run ONLY the tests that use the hand-rolled sqlite mirror
+  # (UsesSqliteTestDatabase). A new write-path table/column missing from createCoreTestSchema surfaces
+  # here. The FULL sqlite suite is NOT a drift signal: many Core tests legitimately do not run on sqlite
+  # (the canonical engines are pgsql/mysql/mariadb), so grepping the whole run gives false positives.
+  MIRROR_TESTS=$(cd "$CORE_DIR" && grep -rln "UsesSqliteTestDatabase" tests --include="*.php" 2>/dev/null \
+                   | grep -v "Concerns/UsesSqliteTestDatabase" | tr '\n' ' ')
+  if [ -n "$MIRROR_TESTS" ]; then
+    ( cd "$CORE_DIR" && DB_CONNECTION=sqlite DB_DATABASE=':memory:' CACHE_STORE=array QUEUE_CONNECTION=sync \
+        php -d memory_limit=2G vendor/bin/pest $MIRROR_TESTS ) >"$TMP/mirror.txt" 2>&1
+    if grep -qiE "no such table|no such column|has no column" "$TMP/mirror.txt"; then
+      bad "SQLite mirror DRIFT: a write-path table/column is missing from UsesSqliteTestDatabase::createCoreTestSchema — see $TMP/mirror.txt"
+    elif grep -qE "Tests:.*(failed|error)" "$TMP/mirror.txt"; then
+      bad "SQLite mirror-consumer tests FAILED (possible mirror drift) — see $TMP/mirror.txt"
     else
-      bad "assert-skips FAILED: a skipped test is not in ALLOWED (or an ALLOWED entry is malformed) — see $TMP/skips.txt"
+      ok "SQLite mirror consumers pass (no table/column drift)"
     fi
   else
-    bad "no JUnit produced; cannot run the skip-policy gate"
+    warn "no UsesSqliteTestDatabase consumer tests found — mirror drift not checkable"
   fi
+
+  # (2) Skip-policy — assert-skips over a REAL JUnit. The env-gated acceptance skips (MOZIA_*_E2E) are
+  # engine-independent, so a sqlite junit's SKIP SET matches CI's; sqlite test FAILURES are irrelevant to
+  # this gate (assert-skips reads only <skipped/> cases). This is the check that caught nothing on 1.6.0
+  # because a malformed ALLOWED tuple slipped a visual review — run it, do not eyeball the edit.
+  JUNIT="$TMP/junit.xml"
+  ( cd "$CORE_DIR" && DB_CONNECTION=sqlite DB_DATABASE=':memory:' CACHE_STORE=array QUEUE_CONNECTION=sync \
+      php -d memory_limit=2G vendor/bin/pest --log-junit "$JUNIT" ) >"$TMP/pest.txt" 2>&1 || true
+  if [ -f "$JUNIT" ] && ( cd "$CORE_DIR" && php scripts/ci/assert-skips.php "$JUNIT" pgsql ) >"$TMP/skips.txt" 2>&1; then
+    ok "assert-skips (pgsql skip set): 0 disallowed skips"
+  else
+    bad "assert-skips FAILED or no JUnit — a skipped test is not in ALLOWED, or an ALLOWED entry is malformed — see $TMP/skips.txt"
+  fi
+  warn "backend PASS/FAIL is authoritative only on CI (pgsql/mysql/mariadb) + its redis cache; the local sqlite suite here feeds ONLY the mirror + skip-set checks, not a green/red verdict"
 fi
 
 # ============================================================================

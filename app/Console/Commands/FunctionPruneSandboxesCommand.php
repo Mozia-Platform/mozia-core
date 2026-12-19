@@ -21,7 +21,9 @@ class FunctionPruneSandboxesCommand extends Command
 
     public function handle(): int
     {
-        $older = max(5, (int) $this->option('older-than'));
+        // Floor the grace at the longest possible execution (derives from max_timeout_ms) so the sweep
+        // never `docker rm -f`'s a sandbox container that is still legitimately running a long function.
+        $older = max(5, (int) $this->option('older-than'), \App\Services\Functions\FunctionRunner::reclaimFloorSeconds());
         $removed = 0;
 
         // 1. gVisor containers (only meaningful when the gVisor provider is configured/used).

@@ -203,6 +203,7 @@ trait UsesSqliteTestDatabase
             $table->unique(['app_id', 'collection_id', 'event', 'url_hash'], 'lifecycle_hooks_unique_target');
             $table->index(['app_id', 'collection_id', 'event', 'active'], 'lifecycle_hooks_lookup');
             $table->index(['app_id', 'phase', 'active']);
+            $table->index(['app_id', 'target_kind'], 'lifecycle_hooks_target_kind');
         });
 
         Schema::create('lifecycle_hook_executions', function (Blueprint $table): void {

@@ -29,7 +29,10 @@ class FunctionInvokeDispatchCommand extends Command
         }
 
         $limit = (int) $this->option('limit');
-        $staleBefore = now()->subSeconds((int) $this->option('stale'));
+        // Never abandon an in-flight claim sooner than a function could still be legitimately running
+        // (derives from max_timeout_ms), so a slow invocation is not re-dispatched into a double run.
+        $stale = max((int) $this->option('stale'), \App\Services\Functions\FunctionRunner::reclaimFloorSeconds());
+        $staleBefore = now()->subSeconds($stale);
 
         $ids = FunctionInvocation::query()
             ->where('mode', 'async')
