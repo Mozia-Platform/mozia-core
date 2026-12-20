@@ -101,10 +101,19 @@ section "Core: frontend codegen (Wayfinder) — MUST precede types/eslint/format
 # missing on 1.6.0/1.6.1/1.6.2 and wasted a verification pass chasing phantom "preflight failures" on
 # a PHP-only candidate. It is now permanent and runs unconditionally (not gated by --fast).
 if [ -f "$CORE_DIR/artisan" ]; then
-  [ -f "$CORE_DIR/.env" ] || ( cd "$CORE_DIR" && cp .env.example .env ) >/dev/null 2>&1
-  ( cd "$CORE_DIR" && php artisan key:generate --force ) >"$TMP/keygen.txt" 2>&1 || true
+  # NEVER overwrite existing environment config. Only create .env from the example when it is ABSENT,
+  # and only generate an APP_KEY when one is not already set, so a developer's own .env (keys, DB,
+  # provider config) is left exactly as-is. key:generate --force is scoped to the no-key case only.
+  CREATED_ENV=0
+  if [ ! -f "$CORE_DIR/.env" ]; then
+    cp "$CORE_DIR/.env.example" "$CORE_DIR/.env" 2>/dev/null && CREATED_ENV=1
+  fi
+  if ! grep -qE '^APP_KEY=.+' "$CORE_DIR/.env" 2>/dev/null; then
+    ( cd "$CORE_DIR" && php artisan key:generate --force ) >"$TMP/keygen.txt" 2>&1 || true
+  fi
+  [ "$CREATED_ENV" = 1 ] && warn "created a .env from .env.example (none existed); an existing .env is never modified"
   if ( cd "$CORE_DIR" && php artisan wayfinder:generate --with-form ) >"$TMP/wayfinder.txt" 2>&1; then
-    ok "wayfinder:generate --with-form (generated @/routes + @/actions — matches CI order)"
+    ok "wayfinder:generate --with-form (generated @/routes + @/actions — matches CI order; existing .env untouched)"
   else
     bad "wayfinder:generate FAILED — @/routes/@/actions absent; local tsc/eslint below will report FALSE TS2307/import-order failures — see $TMP/wayfinder.txt"
   fi
