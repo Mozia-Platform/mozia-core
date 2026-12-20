@@ -84,6 +84,18 @@ it('refuses a second level of inheritance (parent already inherits)', function (
     ]);
 })->throws(ValidationException::class);
 
+it('refuses a parent relation whose on_delete is nullify (unsupported deletion semantics)', function (): void {
+    [$app, , ] = apvFixture();
+    // A nullify parent could orphan children into an unreadable, un-revocable state; only restrict
+    // (keep the parent) and cascade (remove the children with it) have defined inheritance semantics.
+    $schema = ['fields' => [
+        ['name' => 'conversation_id', 'type' => 'relation', 'target_collection' => 'conversations', 'mode' => 'one', 'required' => true, 'on_delete' => 'nullify'],
+    ]];
+    (new CollectionAccessPolicyValidator)->validate($app, $schema, [
+        'version' => 1, 'parent' => ['field' => 'conversation_id'],
+    ]);
+})->throws(ValidationException::class);
+
 it('refuses manage:creator_and_acl until delegation is implemented (review F4 footgun)', function (): void {
     [$app, , $schema] = apvFixture();
     (new CollectionAccessPolicyValidator)->validate($app, $schema, [
