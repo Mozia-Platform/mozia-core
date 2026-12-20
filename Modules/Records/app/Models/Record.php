@@ -130,6 +130,51 @@ class Record extends Model
     }
 
     /**
+     * ADR 0001 §2.4 — the NARROWING term for an inheriting child, evaluated for an app-user
+     * principal. The parent term (read of the parent record) is mandatory and is applied by
+     * RecordAccess; this only decides whether the child's OWN acl.read further restricts the
+     * reader. The creator shortcut counts ONLY here, where it can never outlive the parent term.
+     *
+     *  - no grant list on read (absent / null / {} / {"parent": true}) → true (parent decides);
+     *  - a grant list present → the app user must be in `app_users` OR be the child's creator;
+     *  - a malformed (non-object) read → the creator only.
+     *
+     * Every grant key is counted (not only app_users), so a legacy child readable only by
+     * dashboard_users does not silently become readable to every parent member.
+     */
+    public function narrowsToAppUser(PrincipalDTO $principal): bool
+    {
+        $read = $this->acl['read'] ?? null;
+
+        if ($read === null) {
+            return true;
+        }
+
+        if (is_array($read)) {
+            $hasGrantList = false;
+            foreach (['app_users', 'dashboard_users', 'users', 'roles'] as $grantKey) {
+                if (array_key_exists($grantKey, $read)) {
+                    $hasGrantList = true;
+                    break;
+                }
+            }
+            if (! $hasGrantList) {
+                return true;
+            }
+
+            if ($principal->appUserId === null) {
+                return false;
+            }
+
+            return $this->created_by === $principal->appUserId
+                || in_array($principal->appUserId, self::appUserIdsIn($read), true);
+        }
+
+        // Malformed (scalar) read: the child's creator only.
+        return $principal->appUserId !== null && $this->created_by === $principal->appUserId;
+    }
+
+    /**
      * App-user ids named by one half of an ACL.
      *
      * Only the explicit `app_users` key counts. The legacy bare `users` key grants
@@ -141,6 +186,12 @@ class Record extends Model
     protected static function appUserIdsIn(mixed $side): array
     {
         return self::principalIdsIn($side, 'app_users');
+    }
+
+    /** Public accessor for the app-user ids named by one ACL side (ADR 0001, RecordAccess). */
+    public static function appUserIdsInAcl(mixed $side): array
+    {
+        return self::appUserIdsIn($side);
     }
 
     /**

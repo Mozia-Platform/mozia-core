@@ -219,8 +219,8 @@ final class FunctionCoreBroker
             includeTotal: true,
         );
 
-        $result = $this->records->query($collection, $dto, RecordReadScope::resolve(null, $app, $principal));
-        $result = $this->records->filterByAcl($result, null, $app, $principal);
+        $result = $this->records->query($collection, $dto, RecordReadScope::resolve(null, $app, $principal, $collection));
+        $result = $this->records->filterByAcl($result, null, $app, $principal, $collection);
 
         $items = [];
         foreach ($result['items'] as $record) {

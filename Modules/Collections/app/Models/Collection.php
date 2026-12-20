@@ -19,7 +19,11 @@ class Collection extends Model
         'schema',
         'app_user_permissions',
         'public_key_permissions',
+        'access_policy',
     ];
+
+    /** Per-request memo of the parsed access policy (ADR 0001). */
+    private ?\App\Support\Access\CollectionAccessPolicy $accessPolicyMemo = null;
 
     /**
      * Get the factory for the model.
@@ -39,6 +43,7 @@ class Collection extends Model
     protected $hidden = [
         'app_user_permissions',
         'public_key_permissions',
+        'access_policy',
     ];
 
     protected function casts(): array
@@ -47,7 +52,23 @@ class Collection extends Model
             'schema' => 'array',
             'app_user_permissions' => 'array',
             'public_key_permissions' => 'array',
+            'access_policy' => 'array',
         ];
+    }
+
+    /**
+     * The parsed, memoized access policy (ADR 0001). none() when the column is null
+     * (today's behaviour); deny() when a stored policy is malformed (fail closed).
+     */
+    public function accessPolicy(): \App\Support\Access\CollectionAccessPolicy
+    {
+        if ($this->accessPolicyMemo !== null) {
+            return $this->accessPolicyMemo;
+        }
+
+        $raw = $this->access_policy;
+
+        return $this->accessPolicyMemo = \App\Support\Access\CollectionAccessPolicy::fromStored(is_array($raw) ? $raw : null);
     }
 
     /**

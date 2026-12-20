@@ -14,6 +14,9 @@ use App\Exceptions\QuotaExceededException;
 use App\Models\CloudHook;
 use App\Models\User;
 use App\Services\CloudCode\HookExecutor;
+use App\Support\Access\CollectionAccessPolicy;
+use App\Support\Access\ParentAccessCache;
+use App\Support\Access\RecordAccess;
 use App\Support\AppContext;
 use App\Support\PrincipalDTO;
 use App\Support\Query\QueryDTO;
@@ -170,7 +173,7 @@ class RecordService
      * @param  array{items: EloquentCollection, total: int, next_cursor?: string|null, prev_cursor?: string|null}  $result
      * @return array{items: EloquentCollection, total: int, next_cursor?: string|null, prev_cursor?: string|null}
      */
-    public function filterByAcl(array $result, ?User $user, App $app, ?PrincipalDTO $principal = null): array
+    public function filterByAcl(array $result, ?User $user, App $app, ?PrincipalDTO $principal = null, ?Collection $collection = null): array
     {
         if ($user !== null) {
             $filtered = $result['items']->filter(fn (Record $record) => $record->canUserRead($user, $app));
@@ -184,6 +187,29 @@ class RecordService
             }
 
             if ($principal->isAppUser()) {
+                // ADR 0001 — on an inheriting collection a child's read derives from its parent's
+                // CURRENT ACL (so a removed member loses access with no child rewrite). This model
+                // filter is the engine-independent backstop; it drives correctness on every engine.
+                $policy = $collection?->accessPolicy();
+                if ($collection !== null && $policy !== null && $policy->isActive() && $policy->hasParent()) {
+                    $access = app(RecordAccess::class);
+                    $parents = new ParentAccessCache;
+                    $parentIds = [];
+                    foreach ($result['items'] as $record) {
+                        $pid = CollectionAccessPolicy::canonicalParentId(($record->data[$policy->parentField()] ?? null));
+                        if ($pid !== null) {
+                            $parentIds[] = $pid;
+                        }
+                    }
+                    $parents->prefetch($app->id, (int) $policy->parentCollectionId(), $parentIds);
+
+                    $filtered = $result['items']->filter(
+                        fn (Record $record) => $access->canRead($record, $collection, $principal, $app, $parents)
+                    );
+
+                    return $this->buildFilteredResult($result, $filtered);
+                }
+
                 $filtered = $result['items']->filter(fn (Record $record) => $record->canPrincipalRead($principal, $app));
 
                 return $this->buildFilteredResult($result, $filtered);
@@ -289,10 +315,38 @@ class RecordService
         $createdBy = $principal?->isAppUser() ? $principal->appUserId : null;
         $acl = $input['acl'] ?? null;
 
-        // A record created by an app user with no explicit ACL is owner-scoped. An absent
-        // ACL reads as public, so inheriting it here would publish every record the moment
-        // app users could write at all.
-        if ($createdBy !== null && ($acl === null || $acl === [])) {
+        // ADR 0001 — on an inheriting collection the child's read is derived from its parent, so
+        // the F4 owner-only default does NOT apply ("no read grant" means the parent decides). The
+        // client may not choose the child's read ACL under `reject`, and a server-assigned author
+        // field (F2) is filled by Core and may never be forged.
+        $policy = $collection->accessPolicy();
+        $inheriting = $policy->hasParent() && $createdBy !== null;
+
+        if ($inheriting) {
+            if ($policy->childReadAclRejects()) {
+                $clientRead = is_array($acl) ? ($acl['read'] ?? null) : null;
+                if (is_array($clientRead) && self::readGrantNamesSomeone($clientRead)) {
+                    throw ValidationException::withMessages([
+                        'acl.read' => ['This collection inherits read access from its parent; acl.read may not be set here (ACL_INHERITED).'],
+                    ]);
+                }
+                // Store the fail-closed marker: if inheritance is ever switched off the plain rule
+                // makes this owner-only, never public.
+                $rest = is_array($acl) ? array_diff_key($acl, ['read' => true]) : [];
+                $acl = ['read' => ['parent' => true]] + $rest;
+            }
+
+            $authorField = $policy->authorField();
+            if ($authorField !== null) {
+                $sent = $input['data'][$authorField] ?? null;
+                if ($sent !== null && CollectionAccessPolicy::canonicalParentId($sent) !== $createdBy) {
+                    throw ValidationException::withMessages([
+                        "data.{$authorField}" => ["The {$authorField} field is assigned by the server and may not be set by the client (FIELD_SERVER_ASSIGNED)."],
+                    ]);
+                }
+                $input['data'][$authorField] = $createdBy;
+            }
+        } elseif ($createdBy !== null && ($acl === null || $acl === [])) {
             $acl = [
                 'read' => ['app_users' => [$createdBy]],
                 'write' => ['app_users' => [$createdBy]],
@@ -721,6 +775,29 @@ class RecordService
         }
 
         return true;
+    }
+
+    /**
+     * ADR 0001 §2.4 — whether a client-sent `read` names any principal (a non-empty grant list)
+     * or asks for public. Used to reject a client-chosen read ACL on an inheriting child under
+     * `child_read_acl: reject`. A bare `{}` or an all-empty read names nobody and is accepted
+     * (Core replaces it with the `{"parent": true}` marker).
+     *
+     * @param  array<string, mixed>  $read
+     */
+    protected static function readGrantNamesSomeone(array $read): bool
+    {
+        if (($read['public'] ?? null) === true) {
+            return true;
+        }
+
+        foreach (['app_users', 'users', 'dashboard_users', 'roles'] as $list) {
+            if (is_array($read[$list] ?? null) && $read[$list] !== []) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

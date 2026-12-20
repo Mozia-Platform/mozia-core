@@ -51,6 +51,17 @@ class RecordReadScope
 
     public const DASHBOARD_USER = 'dashboard_user';
 
+    /**
+     * ADR 0001 — an app user reading an INHERITING collection. The per-record ACL predicate would
+     * wrongly return only the member's own children (they store the {"parent": true} marker), so SQL
+     * applies NO per-record predicate here: the full candidate set flows to RecordService::filterByAcl,
+     * which decides read(P,R) AND narrowing(P,C) with a request-local ParentAccessCache. Because a
+     * scope object is still present, the result is acl_scoped, so meta.total and cursors are safely
+     * withheld whenever any child is dropped. (The indexed EXISTS-on-parent SQL predicate is the
+     * performance optimization deferred to a follow-up; this path is correct on every engine.)
+     */
+    public const APP_USER_INHERITED = 'app_user_inherited';
+
     protected function __construct(
         public readonly string $kind,
         protected readonly App $app,
@@ -62,7 +73,7 @@ class RecordReadScope
     /**
      * The scope for one caller, chosen exactly as RecordService::filterByAcl chooses its rule.
      */
-    public static function resolve(?User $user, App $app, ?PrincipalDTO $principal = null): static
+    public static function resolve(?User $user, App $app, ?PrincipalDTO $principal = null, ?\Modules\Collections\app\Models\Collection $collection = null): static
     {
         if ($user !== null) {
             return self::forDashboardUser($user, $app);
@@ -74,6 +85,11 @@ class RecordReadScope
             }
 
             if ($principal->isAppUser()) {
+                $policy = $collection?->accessPolicy();
+                if ($policy !== null && $policy->isActive() && $policy->hasParent()) {
+                    return new static(self::APP_USER_INHERITED, $app, principal: $principal);
+                }
+
                 return new static(self::APP_USER, $app, principal: $principal);
             }
 
@@ -126,7 +142,9 @@ class RecordReadScope
      */
     public function apply(Builder $builder): void
     {
-        if ($this->kind === self::FULL) {
+        // FULL reads every row; APP_USER_INHERITED applies no per-record predicate and defers the
+        // whole decision to the policy-aware RecordService::filterByAcl (ADR 0001).
+        if ($this->kind === self::FULL || $this->kind === self::APP_USER_INHERITED) {
             return;
         }
 
@@ -151,6 +169,9 @@ class RecordReadScope
             self::FULL => true,
             self::UNRESTRICTED_ONLY => self::unrestricted($record),
             self::APP_USER => $record->canPrincipalRead($this->principal, $this->app),
+            // Inherited reads are decided by RecordService::filterByAcl, not by allows(); the plain
+            // own-rule here is a harmless lower bound used only by the differential test.
+            self::APP_USER_INHERITED => $record->canPrincipalRead($this->principal, $this->app),
             self::DASHBOARD_USER => $record->canUserRead($this->user, $this->app),
         };
     }

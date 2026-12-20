@@ -73,9 +73,39 @@ class RecordResource extends JsonResource
                 fn (): bool => $principal->appUserId !== null && $principal->appUserId === $this->created_by,
             ),
             'created_by' => $this->when($this->aclIsVisibleTo($principal, $request), fn () => $this->created_by),
+            // ADR 0001 §4 — the server-assigned, reader-visible author, only when the collection's
+            // access_policy opts in. This is the identity readers should trust (F2): a client-written
+            // identity field such as `sender_id` is not authoritative.
+            'author' => $this->when($this->exposesAuthor(), fn () => $this->authorPayload()),
             'created_at' => $this->created_at?->toISOString(),
             'updated_at' => $this->updated_at?->toISOString(),
         ];
+    }
+
+    /** ADR 0001 §4.1 — whether this record's collection exposes a server author. */
+    protected function exposesAuthor(): bool
+    {
+        $collection = \Modules\Collections\app\Models\Collection::find($this->collection_id);
+
+        return $collection !== null && $collection->accessPolicy()->authorExposed();
+    }
+
+    /**
+     * {id, name} of the record's author (created_by), or null for key/dashboard-written records
+     * and records whose author account was deleted. (A batched per-response name lookup is the
+     * documented performance follow-up; correctness is per-row here.)
+     *
+     * @return array{id: int|null, name: string|null}|null
+     */
+    protected function authorPayload(): ?array
+    {
+        if ($this->created_by === null) {
+            return null;
+        }
+
+        $author = \Modules\Apps\app\Models\AppUser::find($this->created_by);
+
+        return ['id' => $this->created_by, 'name' => $author?->name];
     }
 
     protected function includedAsObject(): mixed

@@ -44,6 +44,17 @@ class RecordAuthorizationService
             return false;
         }
 
+        // ADR 0001 — single-record read is policy-aware for app users on inheriting collections,
+        // and a malformed policy fails closed. Non-policy collections keep today's per-record rule.
+        $policy = $collection->accessPolicy();
+        if ($policy->isDeny() && ! $principal->isMasterKey) {
+            return false;
+        }
+        if ($principal->isAppUser() && $policy->hasParent()) {
+            return app(\App\Support\Access\RecordAccess::class)
+                ->canRead($record, $collection, $principal, $app, new \App\Support\Access\ParentAccessCache);
+        }
+
         return $record->canPrincipalRead($principal, $app);
     }
 
@@ -54,6 +65,10 @@ class RecordAuthorizationService
         }
 
         if ($record->app_id !== $app->id || $record->collection_id !== $collection->id) {
+            return false;
+        }
+
+        if (! $this->passesParentWriteGate($principal, $app, $collection, $record)) {
             return false;
         }
 
@@ -70,7 +85,31 @@ class RecordAuthorizationService
             return false;
         }
 
+        if (! $this->passesParentWriteGate($principal, $app, $collection, $record)) {
+            return false;
+        }
+
         return $record->canPrincipalWrite($principal, $app);
+    }
+
+    /**
+     * ADR 0001 §2.5 — a write (update/delete) on an inheriting child additionally requires the
+     * app user to currently hold parent-derived read (so a removed member can no longer edit or
+     * delete even their own messages). A malformed policy fails closed. Non-inheriting collections
+     * and non-app-user principals are unaffected.
+     */
+    protected function passesParentWriteGate(PrincipalDTO $principal, App $app, Collection $collection, Record $record): bool
+    {
+        $policy = $collection->accessPolicy();
+        if ($policy->isDeny() && ! $principal->isMasterKey) {
+            return false;
+        }
+        if ($principal->isAppUser() && $policy->hasParent()) {
+            return app(\App\Support\Access\RecordAccess::class)
+                ->canRead($record, $collection, $principal, $app, new \App\Support\Access\ParentAccessCache);
+        }
+
+        return true;
     }
 
     /**

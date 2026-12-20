@@ -169,9 +169,9 @@ class RecordController extends Controller
         $result = $this->recordService->query(
             $collection,
             $queryDTO,
-            RecordReadScope::resolve($request->user(), $app, $principal),
+            RecordReadScope::resolve($request->user(), $app, $principal, $collection),
         );
-        $result = $this->recordService->filterByAcl($result, $request->user(), $app, $principal);
+        $result = $this->recordService->filterByAcl($result, $request->user(), $app, $principal, $collection);
         $includes = $this->parseIncludes($request);
         $result['items'] = $this->recordService->attachIncludedRelations(
             $result['items'],
