@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.7.0 (candidate — local, unreleased)
+## 1.7.0
 
 **Advanced Record Authorization & Membership Policies.** A generic, opt-in, backward-compatible
 capability: a collection may carry a nullable `access_policy` that derives a child record's read from
