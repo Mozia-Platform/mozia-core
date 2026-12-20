@@ -94,6 +94,9 @@ trait UsesSqliteTestDatabase
             // any cloud change.
             $table->json('app_user_permissions')->nullable();
             $table->json('public_key_permissions')->nullable();
+            // ADR 0001 (1.7.0): the generic parent-derived access policy. Mirrors
+            // 2026_12_20_000001_add_access_policy_to_collections_table.
+            $table->json('access_policy')->nullable();
             $table->timestamps();
 
             $table->unique(['app_id', 'name']);
