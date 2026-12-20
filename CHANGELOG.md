@@ -1,5 +1,42 @@
 # Changelog
 
+## 1.7.0 (candidate — local, unreleased)
+
+**Advanced Record Authorization & Membership Policies.** A generic, opt-in, backward-compatible
+capability: a collection may carry a nullable `access_policy` that derives a child record's read from
+its parent and assigns an immutable author server-side. When `access_policy` is null, behaviour is
+byte-identical to 1.6.2. One additive, reversible migration (nullable `collections.access_policy`); no
+other schema change. The capability is **BETA / opt-in**; all other BETA classifications are unchanged.
+
+- **Parent-derived read.** For an inheriting collection a child's read is `read(P, R) AND narrowing(P, C)`:
+  the parent's CURRENT read rule is mandatory (so revoking a member is ONE write to the parent — no child
+  ACL is rewritten), and the child's own `acl.read` may only further restrict. Enforced on every surface:
+  single read, list/count/cursor, search, `?include=` relation includes, the Functions broker, realtime
+  delivery, and create/update/delete. A malformed policy fails closed.
+- **Server-assigned, immutable authorship.** When the policy names an `author.field`, Core fills it from
+  the authenticated creator and refuses a forged value on create and a changed value on update
+  (`FIELD_SERVER_ASSIGNED`); readers see an authoritative `author {id, name}`. Applies to author-only
+  policies too, not just inheriting ones.
+- **F7 — authorization-aware search / count / pagination.** The inheriting-child read ACL is now a WHERE
+  clause (an EXISTS-on-parent predicate), proven equal to the model decision per engine, so a listing and
+  a search over an inheriting collection count and page over exactly the readable set: `meta.total` is
+  exact, cursors are real, and a parent-granted child the member did not author is found. The existing
+  guard still withholds total/cursors on any SQL↔model disagreement, so completeness never comes at the
+  cost of disclosure.
+- **D14 — dashboard access.** A dashboard user is never given app-user parent-derived membership; the app
+  owner and super admin keep their pre-existing explicit administrative read; a non-owner dashboard member
+  reads an inheriting child only through the child's own ACL — fail closed, no implicit admin bypass.
+- **Deletion / nesting semantics.** Exactly one level of inheritance; a self-referential parent, a parent
+  that itself inherits, and a parent relation whose `on_delete` is `nullify` are all refused at save time.
+  Soft-deleting a parent fails every child closed. `manage: creator_and_acl` delegation is refused until
+  implemented.
+- **Write-side integrity (F1/F2/F3).** Cross-conversation injection, forged sender, and retained-history
+  access after removal are all closed generically in Core — no chat-specific logic. Qualified on
+  PostgreSQL 16, MySQL 8.4, MariaDB 11.4 and MariaDB 10.11.
+
+Closes the Secure Chat F1/F2/F3 security gates generically. The Secure Chat example remains
+publication-gated (private) pending its own harness acceptance and explicit approval.
+
 ## 1.6.2
 
 Maintenance release — **delivery reliability**. No new features; no schema change; no API or
