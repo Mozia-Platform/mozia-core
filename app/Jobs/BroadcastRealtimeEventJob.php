@@ -252,7 +252,48 @@ class BroadcastRealtimeEventJob implements ShouldQueue
             return $user !== null && $record->canUserRead($user, $app);
         }
 
+        // ADR 0001 §3.8 — on an inheriting collection an app user's delivery is decided against the
+        // parent's CURRENT ACL (loaded at dispatch time via a job-local cache), so a member removed
+        // before this job runs stops receiving events, with no per-child rewrite. A malformed policy
+        // fails closed.
+        $policy = $this->policyCollection()?->accessPolicy();
+        if ($principal->isAppUser() && $policy !== null && ! $policy->isNone()) {
+            if ($policy->isDeny()) {
+                return false;
+            }
+            if ($policy->hasParent()) {
+                return app(\App\Support\Access\RecordAccess::class)
+                    ->canRead($record, $this->policyCollection(), $principal, $app, $this->jobParentCache());
+            }
+        }
+
         return $record->canPrincipalRead($principal, $app);
+    }
+
+    /** Memoized collection for this job (current access_policy), loaded once per run. */
+    private ?Collection $policyCollectionMemo = null;
+
+    private bool $policyCollectionLoaded = false;
+
+    private ?\App\Support\Access\ParentAccessCache $parentCacheMemo = null;
+
+    private function policyCollection(): ?Collection
+    {
+        if (! $this->policyCollectionLoaded) {
+            $this->policyCollectionMemo = Collection::query()
+                ->where('app_id', $this->appId)
+                ->whereKey($this->collectionId)
+                ->first();
+            $this->policyCollectionLoaded = true;
+        }
+
+        return $this->policyCollectionMemo;
+    }
+
+    /** Job-local parent cache (ADR §3.1): current parent ACLs, never shared across jobs. */
+    private function jobParentCache(): \App\Support\Access\ParentAccessCache
+    {
+        return $this->parentCacheMemo ??= new \App\Support\Access\ParentAccessCache;
     }
 
     /** @return array<string, mixed> */
