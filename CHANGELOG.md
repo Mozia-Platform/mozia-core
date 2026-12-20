@@ -1,5 +1,42 @@
 # Changelog
 
+## 1.6.2
+
+Maintenance release — **delivery reliability**. No new features; no schema change; no API or
+response-shape change. All currently-BETA features remain BETA. Resolves the retry-exhaustion
+follow-up noted under 1.6.1.
+
+- **Bounded crash-before-record re-dispatch across Functions, Webhooks, Lifecycle Hooks and Push.** A
+  delivery/invocation worker atomically claims its row — incrementing `attempts` — before doing the
+  work, then records the outcome under the same claim fence. A worker killed *between* the claim and
+  that record write (a `queue:work --timeout` SIGALRM, an OOM, a SIGKILL on an over-long run) left a
+  `Processing` row the dispatch reconciler re-dispatched — but the attempt cap was consulted only on
+  the *retryable-result* path, never on this crash-before-record path, so a job that reliably kills its
+  worker could be re-dispatched without bound. Each worker now, immediately after its successful fenced
+  claim, terminalizes **under its own fence** any claim whose post-increment `attempts` exceed
+  `max_attempts`, without executing or sending again. The final legitimate attempt (`attempts == max`)
+  still runs; only the crash-abandoned `(max+1)`-th claim is stopped.
+- **Confirmed failure vs. unknown outcome.** The terminalized outcome is recorded as **unknown**, not
+  as a confirmed failure: an abandoned earlier attempt may already have dispatched the external request
+  (`RETRY_EXHAUSTED` for Functions; `retry_exhausted_outcome_unknown` for webhook / lifecycle / push).
+  This is distinct from a *confirmed* failure reason such as an `http_503` on the final attempt. A
+  terminal `Failed` status does **not** assert the external provider never accepted the delivery.
+  Delivery is still **at-least-once**: duplicate side effects remain possible and documented — this is
+  **not** exactly-once and **not** duplicate-free. The fix bounds the *number of executions*
+  (≤ `max_attempts`); it does not eliminate duplicates.
+- **Push: ambiguous exhaustion is no longer re-dispatched without bound.** When the provider outcome
+  was ambiguous *and* the attempt budget was spent, the delivery was set to the **non-terminal**
+  `OutcomeUnknown` state, which the reconciler treats as due and re-dispatched. It now terminalizes as
+  `Failed` (outcome unknown). The under-budget ambiguous path is unchanged — still retried with backoff.
+- **Operator-override hardening.** An empty `MOZIA_FUNCTIONS_MAX_ATTEMPTS` (→ 0) is now floored to 1, so
+  a blank override cannot make the claim-time guard reject every first attempt.
+- **Reconcilers unchanged (dispatch-only).** Only the fence holder terminalizes a row; a reconciler
+  never does, so a still-active (non-stale) delivery can never be terminalized out from under a live
+  worker. Claim fencing, cancellation, bounded backoff, stale-worker reclaim, authorization, tenant
+  isolation and at-least-once semantics are all preserved.
+
+No SDK or CLI changes accompany this release (`@mozia/js` and `mozia-cli` versions are unchanged).
+
 ## 1.6.1
 
 Maintenance release for the **Functions Runtime** (still **BETA**, off by default). No new features; no
