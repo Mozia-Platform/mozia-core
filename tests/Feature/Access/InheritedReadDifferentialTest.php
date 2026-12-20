@@ -78,6 +78,10 @@ function irdFixture(): array
         'narrow_alice' => ['read' => ['app_users' => [$alice->id]]],
         'narrow_bob' => ['read' => ['app_users' => [$bob->id]]],
         'scalar_read' => ['read' => 'x'],
+        // Record::narrowsToAppUser treats a list-shaped read and an object with no grant key as
+        // "no grant list" → narrows to true. (Independent review finding 1.)
+        'array_read' => ['read' => [1, 2, 3]],
+        'object_no_grant' => ['read' => ['public' => false]],
     ];
 
     $child = function (mixed $conversationId, ?array $acl, ?int $createdBy = null) use ($app, $messages, $alice) {

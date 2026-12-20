@@ -70,9 +70,12 @@ class PostgresInheritedReadSql implements InheritedReadSql
         $narrow = [];
         $narrow[] = '('.$acl->unrestrictedRead($childAcl)->sql.')'; // read null / absent / non-object
         $read = "{$childAcl}->'read'";
-        $narrow[] = "(jsonb_typeof({$read}) = 'object' "
+        // Record::narrowsToAppUser: a read with no grant list narrows to true. A JSON array read has
+        // no string grant keys (array_key_exists('app_users', [1,2,3]) is false), so it narrows to
+        // true just as an object without any of the four grant keys does.
+        $narrow[] = "(jsonb_typeof({$read}) = 'array' OR (jsonb_typeof({$read}) = 'object' "
             ."AND NOT jsonb_exists({$read}, 'app_users') AND NOT jsonb_exists({$read}, 'dashboard_users') "
-            ."AND NOT jsonb_exists({$read}, 'users') AND NOT jsonb_exists({$read}, 'roles'))";
+            ."AND NOT jsonb_exists({$read}, 'users') AND NOT jsonb_exists({$read}, 'roles')))";
         if ($appUserId !== null) {
             $cg = $acl->principalIdGrant($childAcl, 'app_users', $appUserId);
             $narrow[] = '(created_by = ? OR ('.$cg->sql.'))';

@@ -66,11 +66,13 @@ class MySqlFamilyInheritedReadSql implements InheritedReadSql
         $read = "JSON_EXTRACT({$childAcl}, '\$.\"read\"')";
         $narrow = [];
         $narrow[] = '('.$acl->unrestrictedRead($childAcl)->sql.')';
-        $narrow[] = "(CAST(JSON_TYPE({$read}) AS BINARY) = 'OBJECT' "
+        // Record::narrowsToAppUser: a JSON array read (no string grant keys) narrows to true, as does
+        // an object without any of the four grant keys.
+        $narrow[] = "(CAST(JSON_TYPE({$read}) AS BINARY) = 'ARRAY' OR (CAST(JSON_TYPE({$read}) AS BINARY) = 'OBJECT' "
             ."AND JSON_CONTAINS_PATH({$childAcl}, 'one', '\$.\"read\".\"app_users\"') = 0 "
             ."AND JSON_CONTAINS_PATH({$childAcl}, 'one', '\$.\"read\".\"dashboard_users\"') = 0 "
             ."AND JSON_CONTAINS_PATH({$childAcl}, 'one', '\$.\"read\".\"users\"') = 0 "
-            ."AND JSON_CONTAINS_PATH({$childAcl}, 'one', '\$.\"read\".\"roles\"') = 0)";
+            ."AND JSON_CONTAINS_PATH({$childAcl}, 'one', '\$.\"read\".\"roles\"') = 0))";
         if ($appUserId !== null) {
             $cg = $acl->principalIdGrant($childAcl, 'app_users', $appUserId);
             $narrow[] = '(created_by = ? OR ('.$cg->sql.'))';

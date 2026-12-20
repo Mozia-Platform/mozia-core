@@ -322,30 +322,17 @@ class RecordService
         $policy = $collection->accessPolicy();
         $inheriting = $policy->hasParent() && $createdBy !== null;
 
-        if ($inheriting) {
-            if ($policy->childReadAclRejects()) {
-                $clientRead = is_array($acl) ? ($acl['read'] ?? null) : null;
-                if (is_array($clientRead) && self::readGrantNamesSomeone($clientRead)) {
-                    throw ValidationException::withMessages([
-                        'acl.read' => ['This collection inherits read access from its parent; acl.read may not be set here (ACL_INHERITED).'],
-                    ]);
-                }
-                // Store the fail-closed marker: if inheritance is ever switched off the plain rule
-                // makes this owner-only, never public.
-                $rest = is_array($acl) ? array_diff_key($acl, ['read' => true]) : [];
-                $acl = ['read' => ['parent' => true]] + $rest;
+        if ($inheriting && $policy->childReadAclRejects()) {
+            $clientRead = is_array($acl) ? ($acl['read'] ?? null) : null;
+            if (is_array($clientRead) && self::readGrantNamesSomeone($clientRead)) {
+                throw ValidationException::withMessages([
+                    'acl.read' => ['This collection inherits read access from its parent; acl.read may not be set here (ACL_INHERITED).'],
+                ]);
             }
-
-            $authorField = $policy->authorField();
-            if ($authorField !== null) {
-                $sent = $input['data'][$authorField] ?? null;
-                if ($sent !== null && CollectionAccessPolicy::canonicalParentId($sent) !== $createdBy) {
-                    throw ValidationException::withMessages([
-                        "data.{$authorField}" => ["The {$authorField} field is assigned by the server and may not be set by the client (FIELD_SERVER_ASSIGNED)."],
-                    ]);
-                }
-                $input['data'][$authorField] = $createdBy;
-            }
+            // Store the fail-closed marker: if inheritance is ever switched off the plain rule
+            // makes this owner-only, never public.
+            $rest = is_array($acl) ? array_diff_key($acl, ['read' => true]) : [];
+            $acl = ['read' => ['parent' => true]] + $rest;
         } elseif ($createdBy !== null && ($acl === null || $acl === [])) {
             $acl = [
                 'read' => ['app_users' => [$createdBy]],
@@ -364,6 +351,22 @@ class RecordService
             // It is owner-only through created_by, but the stored ACL should say so:
             // it gets the same owner read grant. `write` and `field_access` are kept.
             $acl['read'] = ['app_users' => [$createdBy]];
+        }
+
+        // ADR 0001 — server-assigned authorship. Whenever the policy names an author field and the
+        // creator is an app user, Core fills it from the authoritative created_by and refuses a forged
+        // value (FIELD_SERVER_ASSIGNED). This applies to an author-only policy, not just an inheriting
+        // one, so a collection can pin authorship without parent derivation. (The record's AUTHORITATIVE
+        // author is created_by, exposed by RecordResource; this keeps the denormalised data field honest.)
+        $authorField = $policy->authorField();
+        if ($authorField !== null && $createdBy !== null) {
+            $sent = $input['data'][$authorField] ?? null;
+            if ($sent !== null && CollectionAccessPolicy::canonicalParentId($sent) !== $createdBy) {
+                throw ValidationException::withMessages([
+                    "data.{$authorField}" => ["The {$authorField} field is assigned by the server and may not be set by the client (FIELD_SERVER_ASSIGNED)."],
+                ]);
+            }
+            $input['data'][$authorField] = $createdBy;
         }
 
         $this->assertNoActiveHooks($app, $collection, [
@@ -498,6 +501,19 @@ class RecordService
             if ($incomingParent !== $currentParent) {
                 throw ValidationException::withMessages([
                     "data.{$updatePolicy->parentField()}" => ["The {$updatePolicy->parentField()} field cannot be changed (PARENT_IMMUTABLE)."],
+                ]);
+            }
+        }
+
+        // ADR 0001 — server-assigned authorship is immutable. An app user may not change the author
+        // field on update (it stays pinned to created_by), exactly as a forged value is refused on
+        // create (FIELD_SERVER_ASSIGNED). Keys/master bypass; the same value is accepted as a no-op.
+        if ($updatePolicy !== null && $updatePolicy->authorField() !== null && $principal !== null && $principal->isAppUser()
+            && is_array($input['data'] ?? null) && array_key_exists($updatePolicy->authorField(), $input['data'])) {
+            $sentAuthor = CollectionAccessPolicy::canonicalParentId($input['data'][$updatePolicy->authorField()] ?? null);
+            if ($sentAuthor !== $record->created_by) {
+                throw ValidationException::withMessages([
+                    "data.{$updatePolicy->authorField()}" => ["The {$updatePolicy->authorField()} field is assigned by the server and may not be changed (FIELD_SERVER_ASSIGNED)."],
                 ]);
             }
         }
