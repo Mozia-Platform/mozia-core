@@ -85,7 +85,7 @@ it('refuses a second level of inheritance (parent already inherits)', function (
 })->throws(ValidationException::class);
 
 it('refuses a parent relation whose on_delete is nullify (unsupported deletion semantics)', function (): void {
-    [$app, , ] = apvFixture();
+    [$app] = apvFixture();
     // A nullify parent could orphan children into an unreadable, un-revocable state; only restrict
     // (keep the parent) and cascade (remove the children with it) have defined inheritance semantics.
     $schema = ['fields' => [

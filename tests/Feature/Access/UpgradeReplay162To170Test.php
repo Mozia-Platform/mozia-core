@@ -12,8 +12,8 @@
  * No RefreshDatabase: this test drives the migrator itself, so run it in isolation.
  */
 
-use App\Support\Access\RecordAccess;
 use App\Support\Access\ParentAccessCache;
+use App\Support\Access\RecordAccess;
 use App\Support\PrincipalDTO;
 use App\Support\Query\RecordReadScope;
 use Illuminate\Support\Facades\Artisan;
