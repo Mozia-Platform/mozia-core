@@ -316,15 +316,27 @@ class BroadcastRealtimeEventJob implements ShouldQueue
             $data = $redactor->getFilteredDataForPrincipal($principal, $app);
         }
 
+        $recordPayload = [
+            'id' => $record->id,
+            'data' => $data,
+            'created_at' => $record->created_at?->toISOString(),
+            'updated_at' => $record->updated_at?->toISOString(),
+        ];
+
+        // ADR 0001 — realtime carries the same AUTHORITATIVE author the REST read exposes
+        // (RecordResource), so a subscriber sees the server-assigned author, not a client-forgeable
+        // field. Exposed only when the collection's policy opts in (authorExposed).
+        $policy = $this->policyCollection()?->accessPolicy();
+        if ($policy !== null && $policy->authorExposed()) {
+            $recordPayload['author'] = $record->created_by === null
+                ? null
+                : ['id' => $record->created_by, 'name' => \Modules\Apps\app\Models\AppUser::find($record->created_by)?->name];
+        }
+
         return [
             'type' => $type,
             'collection_id' => $this->collectionId,
-            'record' => [
-                'id' => $record->id,
-                'data' => $data,
-                'created_at' => $record->created_at?->toISOString(),
-                'updated_at' => $record->updated_at?->toISOString(),
-            ],
+            'record' => $recordPayload,
             'timestamp' => now()->toISOString(),
         ];
     }
