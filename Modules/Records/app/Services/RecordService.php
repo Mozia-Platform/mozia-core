@@ -488,6 +488,20 @@ class RecordService
         array $nameableAppUserIds = [],
         ?Closure $authorize = null,
     ): Record {
+        // ADR 0001 §3.6 — on an inheriting collection an app user may NOT move a child to another
+        // parent: the parent field is immutable (422 PARENT_IMMUTABLE). The same value is accepted.
+        $updatePolicy = $collection?->accessPolicy();
+        if ($updatePolicy !== null && $updatePolicy->hasParent() && $principal !== null && $principal->isAppUser()
+            && is_array($input['data'] ?? null) && array_key_exists($updatePolicy->parentField(), $input['data'])) {
+            $currentParent = CollectionAccessPolicy::canonicalParentId($record->data[$updatePolicy->parentField()] ?? null);
+            $incomingParent = CollectionAccessPolicy::canonicalParentId($input['data'][$updatePolicy->parentField()] ?? null);
+            if ($incomingParent !== $currentParent) {
+                throw ValidationException::withMessages([
+                    "data.{$updatePolicy->parentField()}" => ["The {$updatePolicy->parentField()} field cannot be changed (PARENT_IMMUTABLE)."],
+                ]);
+            }
+        }
+
         $snapshot = fn (Record $record): array => [
             'id' => $record->id,
             'collection_id' => $record->collection_id,

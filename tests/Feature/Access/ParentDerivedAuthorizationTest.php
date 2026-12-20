@@ -239,6 +239,33 @@ it('F3 CANDIDATE: the 1.1.1 relation override does NOT reopen injection on an in
         ])->assertStatus(422);
 });
 
+it('F6 CANDIDATE: an app user cannot MOVE a child to another parent (422 PARENT_IMMUTABLE — review F6)', function (): void {
+    $f = pdaFixture(withPolicy: true);
+    $msgId = test()->withHeaders(pdaSession($f['app'], $f['bob']))
+        ->postJson(pdaUrl($f['app'], $f['messages']), [
+            'data' => ['conversation_id' => $f['convoId'], 'body' => 'hi'],
+        ])->assertCreated()->json('data.id');
+
+    // Bob owns a second conversation he can read.
+    $convo2 = test()->withHeaders(pdaSession($f['app'], $f['bob']))
+        ->postJson(pdaUrl($f['app'], $f['conversations']), [
+            'data' => ['title' => 'other'],
+            'acl' => ['read' => ['app_users' => [$f['bob']->id]], 'write' => ['app_users' => [$f['bob']->id]]],
+        ])->json('data.id');
+
+    // Moving the message to another conversation is refused even though Bob reads both.
+    test()->withHeaders(pdaSession($f['app'], $f['bob']))
+        ->patchJson(pdaUrl($f['app'], $f['messages'], $msgId), [
+            'data' => ['conversation_id' => $convo2, 'body' => 'hi'],
+        ])->assertStatus(422)->assertJsonValidationErrors(['data.conversation_id']);
+
+    // The same parent value (an ordinary edit) is accepted.
+    test()->withHeaders(pdaSession($f['app'], $f['bob']))
+        ->patchJson(pdaUrl($f['app'], $f['messages'], $msgId), [
+            'data' => ['conversation_id' => $f['convoId'], 'body' => 'edited'],
+        ])->assertOk();
+});
+
 it('F3 CANDIDATE: a read-only member cannot post when create_child=write (403 PARENT_FORBIDDEN)', function (): void {
     $f = pdaFixture(withPolicy: true);
     // Make posting require the parent WRITE right (read-only members are then announcement-only).

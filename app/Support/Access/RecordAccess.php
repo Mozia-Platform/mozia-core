@@ -42,8 +42,11 @@ final class RecordAccess
         }
 
         $parent = $this->resolveParent($record, $policy, $app, $parents);
-        if ($parent === null) {
-            return false; // missing / non-canonical / soft-deleted / cross-collection → fail closed
+        if ($parent === null || $parent->deleted_at !== null) {
+            // missing / non-canonical / cross-collection / soft-deleted → fail closed. The explicit
+            // deleted_at check is defence in depth: today ParentAccessCache's soft-delete scope already
+            // excludes trashed parents, but this does not rely on that staying true.
+            return false;
         }
 
         // Parent term: the parent's OWN read rule (including R's creator). Mandatory; nothing on the
