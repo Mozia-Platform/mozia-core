@@ -138,8 +138,12 @@ final class CollectionAccessPolicyValidator
 
         if (array_key_exists('manage', $policy)) {
             $manage = $policy['manage'];
-            if (! in_array($manage, ['creator', 'creator_and_acl'], true)) {
-                $fail('access_policy.manage must be creator or creator_and_acl.');
+            // `creator_and_acl` delegated membership management (ADR §2.3) is not yet implemented.
+            // Reject it at save time rather than store a mode that silently does nothing (a footgun:
+            // membership would stay creator-only regardless). The runtime value object still tolerates
+            // it and fails safe to creator, but the API must not let an operator configure it.
+            if ($manage !== 'creator') {
+                $fail("access_policy.manage must be 'creator' (creator_and_acl delegation is not yet supported).");
             }
             $normalized['manage'] = $manage;
         }

@@ -84,6 +84,15 @@ it('refuses a second level of inheritance (parent already inherits)', function (
     ]);
 })->throws(ValidationException::class);
 
+it('refuses manage:creator_and_acl until delegation is implemented (review F4 footgun)', function (): void {
+    [$app, , $schema] = apvFixture();
+    (new CollectionAccessPolicyValidator)->validate($app, $schema, [
+        'version' => 1,
+        'parent' => ['field' => 'conversation_id'],
+        'manage' => 'creator_and_acl',
+    ]);
+})->throws(ValidationException::class);
+
 it('refuses a collection naming itself as parent', function (): void {
     [$app, $conversations] = apvFixture();
     $selfSchema = ['fields' => [['name' => 'self_id', 'type' => 'relation', 'target_collection' => 'conversations', 'mode' => 'one', 'required' => true, 'on_delete' => 'restrict']]];
