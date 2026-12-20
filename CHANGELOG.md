@@ -26,6 +26,13 @@ other schema change. The capability is **BETA / opt-in**; all other BETA classif
 - **D14 — dashboard access.** A dashboard user is never given app-user parent-derived membership; the app
   owner and super admin keep their pre-existing explicit administrative read; a non-owner dashboard member
   reads an inheriting child only through the child's own ACL — fail closed, no implicit admin bypass.
+- **F8 — public keys are parent-gated.** A public key (one shipped inside a client) is anonymous, so on an
+  inheriting collection it is now gated by the parent exactly as an app user without an id is — across
+  read, list, count, search, `?include=` and realtime. It reads a child only when the parent is
+  public/unrestricted-readable AND the child narrows open; otherwise it is denied. This closes a bypass
+  where, under `child_read_acl: narrow`, a child with a null or public read reached a public key without
+  the mandatory parent check. Secret keys (backends) keep their unrestricted-only reach; non-inheriting
+  behaviour is unchanged.
 - **Deletion / nesting semantics.** Exactly one level of inheritance; a self-referential parent, a parent
   that itself inherits, and a parent relation whose `on_delete` is `nullify` are all refused at save time.
   Soft-deleting a parent fails every child closed. `manage: creator_and_acl` delegation is refused until
