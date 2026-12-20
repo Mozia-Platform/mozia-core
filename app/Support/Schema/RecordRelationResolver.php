@@ -218,6 +218,21 @@ class RecordRelationResolver
             }
 
             if ($principal->isAppUser()) {
+                // ADR 0001 — an included child of an INHERITING collection is judged by its parent's
+                // CURRENT ACL (read(P,R) AND narrowing), not its own ACL; otherwise a removed member
+                // reaches a child again through ?include=. A malformed policy fails closed.
+                $collection = \Modules\Collections\app\Models\Collection::find($record->collection_id);
+                if ($collection !== null) {
+                    $policy = $collection->accessPolicy();
+                    if ($policy->isDeny()) {
+                        return false;
+                    }
+                    if ($policy->hasParent()) {
+                        return app(\App\Support\Access\RecordAccess::class)
+                            ->canRead($record, $collection, $principal, $app, new \App\Support\Access\ParentAccessCache);
+                    }
+                }
+
                 return $record->canPrincipalRead($principal, $app);
             }
 

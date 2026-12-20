@@ -79,7 +79,7 @@ class SearchService
         $total = (clone $matches)->count();
 
         $items = (clone $matches)
-            ->with('collection:id,name')
+            ->with('collection:id,name,app_id,access_policy')
             ->latest()
             // A tiebreaker, so records created in the same second keep their place
             // from one page to the next.
@@ -94,7 +94,26 @@ class SearchService
         // the translation is wrong, and then it withholds a body the caller may not read.
         // The term is deliberately NOT re-checked here: the SQL match is the authority on
         // membership, and a second opinion that could disagree would only reopen page gaps.
-        $visible = $items->filter(fn (Record $record): bool => $scope->allows($record))->values();
+        // ADR 0001 — a matched child of an INHERITING collection must be judged by its parent's
+        // CURRENT ACL (read(P,R) AND narrowing), not the plain per-record rule the scope translates;
+        // otherwise a removed member still finds children they authored or that name them. Each row
+        // carries its own collection (with access_policy), so the check is per-collection.
+        $parents = new \App\Support\Access\ParentAccessCache;
+        $visible = $items->filter(function (Record $record) use ($scope, $principal, $app, $parents): bool {
+            $collection = $record->collection;
+            if ($principal !== null && $principal->isAppUser() && $collection !== null) {
+                $policy = $collection->accessPolicy();
+                if ($policy->isDeny()) {
+                    return false;
+                }
+                if ($policy->hasParent()) {
+                    return app(\App\Support\Access\RecordAccess::class)
+                        ->canRead($record, $collection, $principal, $app, $parents);
+                }
+            }
+
+            return $scope->allows($record);
+        })->values();
 
         return ['items' => $visible, 'total' => $total];
     }

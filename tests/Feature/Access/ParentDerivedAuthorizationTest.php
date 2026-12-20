@@ -144,6 +144,30 @@ it('F1 CANDIDATE: a removed member loses history and live-future access (prevent
         ->getJson(pdaUrl($f['app'], $f['messages'], $msgId))->assertOk();
 });
 
+it('F1 CANDIDATE: a removed member cannot FIND history via search (regression — security-review finding 1)', function (): void {
+    $f = pdaFixture(withPolicy: true);
+    $msgId = test()->withHeaders(pdaSession($f['app'], $f['bob']))
+        ->postJson(pdaUrl($f['app'], $f['messages']), [
+            'data' => ['conversation_id' => $f['convoId'], 'body' => 'xyzzysecretphrase'],
+        ])->assertCreated()->json('data.id');
+
+    // Alice removes Bob.
+    test()->withHeaders(pdaSession($f['app'], $f['alice']))
+        ->patchJson(pdaUrl($f['app'], $f['conversations'], $f['convoId']), [
+            'acl' => ['read' => ['app_users' => [$f['alice']->id]], 'write' => ['app_users' => [$f['alice']->id]]],
+        ])->assertOk();
+
+    // SECURITY (the proven bypass, now closed): Bob can no longer FIND his own authored message
+    // through search once removed — the parent term is applied per matched inheriting child.
+    $bob = test()->withHeaders(pdaSession($f['app'], $f['bob']))
+        ->getJson("/api/apps/{$f['app']->id}/search?q=xyzzysecretphrase")->assertOk();
+    expect(collect($bob->json('data'))->pluck('id'))->not->toContain($msgId);
+    // (Known functional limitation, documented in SearchService: because the SQL scope pre-filters to
+    // the searcher's own/public/granted rows, search over an inheriting collection under-returns
+    // children a member can read only via the parent. That is a completeness gap, NOT a leak; the
+    // indexed EXISTS-on-parent predicate is the deferred fix.)
+});
+
 // ───────────────────────────── F2 — sender impersonation ─────────────────────────────
 
 it('F2 BASELINE: a forged sender_id is accepted and shown to readers (reproduces)', function (): void {
@@ -203,4 +227,36 @@ it('F3 CANDIDATE: a non-member cannot inject, and a member cannot choose the chi
             'data' => ['conversation_id' => $f['convoId'], 'body' => 'hi'],
             'acl' => ['read' => ['app_users' => [$f['bob']->id, $f['carol']->id]]],
         ])->assertStatus(422)->assertJsonValidationErrors(['acl.read']);
+});
+
+it('F3 CANDIDATE: the 1.1.1 relation override does NOT reopen injection on an inheriting collection (security-review finding 3)', function (): void {
+    $f = pdaFixture(withPolicy: true);
+    // The global override that relaxes relation-readability for plain relations must NOT reopen F3.
+    config()->set('mozia.records.relation_require_readable', false);
+    test()->withHeaders(pdaSession($f['app'], $f['carol']))
+        ->postJson(pdaUrl($f['app'], $f['messages']), [
+            'data' => ['conversation_id' => $f['convoId'], 'body' => 'inject'],
+        ])->assertStatus(422);
+});
+
+it('F3 CANDIDATE: a read-only member cannot post when create_child=write (403 PARENT_FORBIDDEN)', function (): void {
+    $f = pdaFixture(withPolicy: true);
+    // Make posting require the parent WRITE right (read-only members are then announcement-only).
+    $f['messages']->update(['access_policy' => [
+        'version' => 1,
+        'parent' => ['field' => 'conversation_id', 'collection_id' => $f['conversations']->id, 'create_child' => 'write', 'child_read_acl' => 'reject'],
+        'author' => ['expose' => true, 'field' => 'sender_id'],
+    ]]);
+
+    // Bob can READ the conversation (in acl.read) but is NOT in acl.write → read-only → 403.
+    test()->withHeaders(pdaSession($f['app'], $f['bob']))
+        ->postJson(pdaUrl($f['app'], $f['messages']), [
+            'data' => ['conversation_id' => $f['convoId'], 'body' => 'hi'],
+        ])->assertStatus(403);
+
+    // Alice (the conversation creator, so a writer) may still post.
+    test()->withHeaders(pdaSession($f['app'], $f['alice']))
+        ->postJson(pdaUrl($f['app'], $f['messages']), [
+            'data' => ['conversation_id' => $f['convoId'], 'body' => 'hi'],
+        ])->assertCreated();
 });

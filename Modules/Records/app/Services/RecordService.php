@@ -380,7 +380,7 @@ class RecordService
         );
         $this->schemaValidator->validateForCreate($input['data'], $collection, $nameableAppUserIds);
 
-        $record = DB::transaction(function () use ($app, $collection, $input, $context, $acl, $createdBy, $principal, $nameableAppUserIds, $authorize, $hookCtx): Record {
+        $record = DB::transaction(function () use ($app, $collection, $input, $context, $acl, $createdBy, $principal, $nameableAppUserIds, $authorize, $hookCtx, $policy): Record {
             // Inside the transaction, before the insert. The quota used to be asked by
             // middleware and answered from a cached count, which left a window the width
             // of a request: eight concurrent creates each read a total that did not yet
@@ -415,6 +415,25 @@ class RecordService
                 $nameableAppUserIds,
                 authorize: $authorize,
             );
+
+            // ADR 0001 §3.5 — enforce membership on create for an inheriting collection INDEPENDENTLY
+            // of the 1.1.1 relation-readability override (the override must never reopen F3 here). The
+            // parent is FOR SHARE-locked by lockForWrite above, so this serialises with a concurrent
+            // removal. An unreadable or missing parent → 422 (indistinguishable, F6); readable but
+            // create_child not granted (a read-only member) → 403 PARENT_FORBIDDEN.
+            if ($policy->hasParent() && $principal !== null && $principal->isAppUser()) {
+                $parents = new ParentAccessCache;
+                $parentId = CollectionAccessPolicy::canonicalParentId($input['data'][$policy->parentField()] ?? null);
+                $parent = $parentId !== null ? $parents->get($app->id, (int) $policy->parentCollectionId(), $parentId) : null;
+                if ($parent === null || ! $parent->canPrincipalRead($principal, $app)) {
+                    throw ValidationException::withMessages([
+                        "data.{$policy->parentField()}" => ["The {$policy->parentField()} relation references missing records."],
+                    ]);
+                }
+                if (! app(RecordAccess::class)->canCreateChild($parent, $policy, $principal, $app)) {
+                    abort(403, 'You are not allowed to create records under this parent (PARENT_FORBIDDEN).');
+                }
+            }
 
             $data = $this->hookExecutor->execute(
                 $app, $collection, CloudHook::EVENT_BEFORE_SAVE, $input['data'], $context,
