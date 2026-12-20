@@ -217,10 +217,12 @@ class RecordRelationResolver
                 return true;
             }
 
-            if ($principal->isAppUser()) {
+            if ($principal->isAppUser() || $principal->isPublicKey()) {
                 // ADR 0001 — an included child of an INHERITING collection is judged by its parent's
                 // CURRENT ACL (read(P,R) AND narrowing), not its own ACL; otherwise a removed member
-                // reaches a child again through ?include=. A malformed policy fails closed.
+                // reaches a child again through ?include=. §F8 — a public key is gated by the parent
+                // here too (anonymous → the mandatory parent term denies a non-public-parent child). A
+                // malformed policy fails closed.
                 $collection = \Modules\Collections\app\Models\Collection::find($record->collection_id);
                 if ($collection !== null) {
                     $policy = $collection->accessPolicy();
@@ -233,7 +235,11 @@ class RecordRelationResolver
                     }
                 }
 
-                return $record->canPrincipalRead($principal, $app);
+                // Non-inheriting: an app user reads by the record's own ACL; a public key falls through
+                // to the key path below (unrestricted-only), its existing behaviour.
+                if ($principal->isAppUser()) {
+                    return $record->canPrincipalRead($principal, $app);
+                }
             }
 
             if ($principal->isDashboardUser()) {

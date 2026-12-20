@@ -186,30 +186,33 @@ class RecordService
                 return $result;
             }
 
-            if ($principal->isAppUser()) {
-                // ADR 0001 — on an inheriting collection a child's read derives from its parent's
-                // CURRENT ACL (so a removed member loses access with no child rewrite). This model
-                // filter is the engine-independent backstop; it drives correctness on every engine.
-                $policy = $collection?->accessPolicy();
-                if ($collection !== null && $policy !== null && $policy->isActive() && $policy->hasParent()) {
-                    $access = app(RecordAccess::class);
-                    $parents = new ParentAccessCache;
-                    $parentIds = [];
-                    foreach ($result['items'] as $record) {
-                        $pid = CollectionAccessPolicy::canonicalParentId(($record->data[$policy->parentField()] ?? null));
-                        if ($pid !== null) {
-                            $parentIds[] = $pid;
-                        }
+            // ADR 0001 — on an inheriting collection a child's read derives from its parent's CURRENT
+            // ACL (so a removed member loses access with no child rewrite). This model filter is the
+            // engine-independent backstop. It governs app users AND public keys (§F8): a public key is
+            // anonymous, so the mandatory parent term denies it any child whose parent is not
+            // public/unrestricted-readable — never a bypass under child_read_acl: narrow.
+            $policy = $collection?->accessPolicy();
+            $inheriting = $collection !== null && $policy !== null && $policy->isActive() && $policy->hasParent();
+            if ($inheriting && ($principal->isAppUser() || $principal->isPublicKey())) {
+                $access = app(RecordAccess::class);
+                $parents = new ParentAccessCache;
+                $parentIds = [];
+                foreach ($result['items'] as $record) {
+                    $pid = CollectionAccessPolicy::canonicalParentId(($record->data[$policy->parentField()] ?? null));
+                    if ($pid !== null) {
+                        $parentIds[] = $pid;
                     }
-                    $parents->prefetch($app->id, (int) $policy->parentCollectionId(), $parentIds);
-
-                    $filtered = $result['items']->filter(
-                        fn (Record $record) => $access->canRead($record, $collection, $principal, $app, $parents)
-                    );
-
-                    return $this->buildFilteredResult($result, $filtered);
                 }
+                $parents->prefetch($app->id, (int) $policy->parentCollectionId(), $parentIds);
 
+                $filtered = $result['items']->filter(
+                    fn (Record $record) => $access->canRead($record, $collection, $principal, $app, $parents)
+                );
+
+                return $this->buildFilteredResult($result, $filtered);
+            }
+
+            if ($principal->isAppUser()) {
                 $filtered = $result['items']->filter(fn (Record $record) => $record->canPrincipalRead($principal, $app));
 
                 return $this->buildFilteredResult($result, $filtered);

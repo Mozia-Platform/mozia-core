@@ -81,7 +81,10 @@ class SearchService
         // an app user the membership clause is composed per collection: the InheritedReadSql EXISTS
         // predicate for each inheriting collection, the plain scope for the rest. So the count and the
         // page are taken over exactly the readable set -- meta.total exact, no post-count drop.
-        if ($principal->isAppUser() && ! $principal->isMasterKey) {
+        // §F8 — a public key is anonymous and gated by the parent on inheriting collections too, so it
+        // takes the same composed membership clause (its null app-user id means the parent must be
+        // public/unrestricted-readable). A secret/master key keeps the plain scope.
+        if (($principal->isAppUser() || $principal->isPublicKey()) && ! $principal->isMasterKey) {
             $this->applyAppUserMembership($matches, $app, $principal, $readable, $collectionId);
         } else {
             $scope->apply($matches);
@@ -112,7 +115,8 @@ class SearchService
         $parents = new \App\Support\Access\ParentAccessCache;
         $visible = $items->filter(function (Record $record) use ($scope, $principal, $app, $parents): bool {
             $collection = $record->collection;
-            if ($principal !== null && $principal->isAppUser() && $collection !== null) {
+            // §F8 — app users and public keys are both judged by the parent on inheriting collections.
+            if ($principal !== null && ($principal->isAppUser() || $principal->isPublicKey()) && $collection !== null) {
                 $policy = $collection->accessPolicy();
                 if ($policy->isDeny()) {
                     return false;

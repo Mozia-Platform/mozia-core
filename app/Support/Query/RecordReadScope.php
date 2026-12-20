@@ -102,6 +102,19 @@ class RecordReadScope
             }
 
             if ($principal->isKey()) {
+                // ADR 0001 §F8 — a PUBLIC key (one shipped inside a client) is anonymous: it has no
+                // membership, so on an inheriting collection it must be gated by the parent exactly as
+                // an app user without an id is (parent must be public/unrestricted-readable AND the
+                // child must narrow open). Otherwise, under child_read_acl: narrow, a child with a null
+                // or public read would be returned without the mandatory parent check. A SECRET key is
+                // the app's own backend and keeps its existing unrestricted-only reach.
+                if ($principal->isPublicKey()) {
+                    $policy = $collection?->accessPolicy();
+                    if ($policy !== null && $policy->isActive() && $policy->hasParent()) {
+                        return new static(self::APP_USER_INHERITED, $app, principal: $principal, collection: $collection);
+                    }
+                }
+
                 return new static(self::UNRESTRICTED_ONLY, $app);
             }
 

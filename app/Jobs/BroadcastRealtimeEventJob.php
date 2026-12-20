@@ -256,8 +256,10 @@ class BroadcastRealtimeEventJob implements ShouldQueue
         // parent's CURRENT ACL (loaded at dispatch time via a job-local cache), so a member removed
         // before this job runs stops receiving events, with no per-child rewrite. A malformed policy
         // fails closed.
+        // §F8 — public keys are gated by the parent here too (anonymous, so the mandatory parent term
+        // decides); otherwise a null/public child under child_read_acl: narrow would be delivered.
         $policy = $this->policyCollection()?->accessPolicy();
-        if ($principal->isAppUser() && $policy !== null && ! $policy->isNone()) {
+        if (($principal->isAppUser() || $principal->isPublicKey()) && $policy !== null && ! $policy->isNone()) {
             if ($policy->isDeny()) {
                 return false;
             }
