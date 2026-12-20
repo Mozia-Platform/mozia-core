@@ -65,12 +65,19 @@ class CollectionService
      */
     public function create(App $app, array $data): Collection
     {
+        // ADR 0001 — validate + normalise the opt-in access policy (resolves parent collection_id;
+        // 422 on anything malformed). Absent means today's behaviour.
+        $accessPolicy = array_key_exists('access_policy', $data)
+            ? (new \App\Support\Access\CollectionAccessPolicyValidator)->validate($app, $data['schema'] ?? null, $data['access_policy'])
+            : null;
+
         $collection = $this->withUniqueName(fn (): Collection => $this->repository->create([
             'app_id' => $app->id,
             'name' => $data['name'],
             'schema' => $data['schema'] ?? null,
             'app_user_permissions' => $data['app_user_permissions'] ?? null,
             'public_key_permissions' => $data['public_key_permissions'] ?? null,
+            'access_policy' => $accessPolicy,
         ]));
 
         event(new CollectionCreated($app, $collection));
@@ -111,6 +118,17 @@ class CollectionService
     public function update(Collection $collection, array $data): Collection
     {
         $schemaBefore = isset($data['schema']) ? $collection->schema : null;
+
+        // ADR 0001 — validate the access policy against the EFFECTIVE schema (new, else current) and
+        // this collection's own id (so it cannot name itself as parent). 422 on anything malformed.
+        if (array_key_exists('access_policy', $data)) {
+            $data['access_policy'] = (new \App\Support\Access\CollectionAccessPolicyValidator)->validate(
+                $collection->app,
+                $data['schema'] ?? $collection->schema,
+                $data['access_policy'],
+                $collection->id,
+            );
+        }
 
         $collection = $this->withUniqueName(function () use ($collection, $data): Collection {
             $locked = Collection::query()->whereKey($collection->getKey())->lockForUpdate()->first();

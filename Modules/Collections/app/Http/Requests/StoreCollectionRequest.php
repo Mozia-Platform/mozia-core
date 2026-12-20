@@ -45,6 +45,9 @@ class StoreCollectionRequest extends FormRequest
             // action, or anything other than boolean true keeps the collection
             // server-only. Only principals that may manage collections reach this
             // request -- public key types hold collections.read and nothing more.
+            // ADR 0001 — the generic access policy; its structure is validated by
+            // CollectionAccessPolicyValidator in the service (a loose array rule keeps the nested value).
+            'access_policy' => ['nullable', 'array'],
             'app_user_permissions' => ['nullable', 'array', new NoNulCharacter],
             'app_user_permissions.create' => ['nullable', 'boolean'],
             'app_user_permissions.read' => ['nullable', 'boolean'],
