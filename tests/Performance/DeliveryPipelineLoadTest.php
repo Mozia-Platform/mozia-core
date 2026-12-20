@@ -153,7 +153,8 @@ it('measures delivery-pipeline throughput + latency (bounded local micro-benchma
         $peakMb,
     ));
 
-    // Every queued delivery resolved to Delivered exactly once; one send per delivery (no dup, no drop).
+    // In this run every queued delivery resolved to Delivered with one send each (duplicate-free
+    // observation under the test — NOT an exactly-once guarantee; semantics are bounded at-least-once).
     expect($delivered)->toBe($n)
         ->and($transport->calls)->toBe($n)
         ->and($throughput)->toBeGreaterThan(0.0);

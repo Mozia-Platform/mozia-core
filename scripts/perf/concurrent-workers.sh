@@ -6,9 +6,11 @@
 # This is the counterpart to tests/Performance/DeliveryPipelineLoadTest.php. That test injects a
 # SIMULATED failure (a hand-written stale over-budget Processing row) and runs the pipeline IN-PROCESS.
 # This script proves the two things an in-process test cannot:
-#   PHASE A — EXACTLY-ONCE under M real concurrent queue:work PROCESSES. Every delivery is sent exactly
-#             once despite true OS-level process contention: the atomic fenced DB claim is the arbiter,
-#             not an in-process unique index. Proof: receiver hits == N and each delivery Delivered once.
+#   PHASE A — NO DUPLICATE DELIVERY under M real concurrent queue:work PROCESSES. In this run every
+#             delivery is sent once despite true OS-level process contention: the atomic fenced DB claim
+#             is the arbiter, not an in-process unique index (receiver hits == N, each Delivered once).
+#             This is a duplicate-free OBSERVATION, NOT an exactly-once guarantee — the delivery
+#             semantics remain bounded at-least-once (a crash-abandoned attempt may still duplicate).
 #   PHASE B — ACTUAL TERMINATION: a real queue:work PID is `kill -9`'d WHILE it holds a claim (mid-send),
 #             orphaning a Processing row. The reconciler (mozia:webhook-dispatch) + surviving workers
 #             recover it under a bounded number of re-sends; no delivery is stuck Processing forever.
@@ -143,10 +145,10 @@ perl -0777 -i -pe "s/'allowed_ports' => \s*\n\s*array \(\s*\n\s*0 => 443,\s*\n\s
 echo "[setup] config: schemes=$(tink "echo json_encode(config('mozia.webhooks.allowed_schemes'));") ports=$(tink "echo json_encode(config('mozia.webhooks.allowed_ports'));") queue=$(tink "echo config('queue.default');") max_attempts=$(tink "echo config('mozia.webhooks.max_attempts');")"
 
 # ================================================================================================
-# PHASE A — EXACTLY-ONCE under M real concurrent worker PROCESSES
+# PHASE A — NO-DUPLICATE (single delivery) under M real concurrent worker PROCESSES
 # ================================================================================================
 echo
-echo "---- PHASE A : exactly-once under $SK_WORKERS concurrent queue:work PROCESSES --------------"
+echo "---- PHASE A : no-duplicate delivery under $SK_WORKERS concurrent queue:work PROCESSES ------"
 start_receiver 0
 SUBLINE="$(seed "$SK_N" "")"
 SUBID="$(echo "$SUBLINE" | sed -n 's/.*SUBID=\([0-9]*\).*/\1/p')"
@@ -171,9 +173,10 @@ stop_receiver
 echo "[phaseA] RESULT: deliveries=$A_TOTAL delivered=$A_DELIVERED receiver_hits=$A_HITS jobs_left=$A_JOBS_LEFT"
 echo "[phaseA] throughput=${A_TPUT} deliveries/s over ${A_SECS}s with $SK_WORKERS worker PROCESSES"
 if [[ "$A_HITS" == "$SK_N" && "$A_DELIVERED" == "$SK_N" && "$A_JOBS_LEFT" == "0" ]]; then
-    echo "[phaseA] EXACTLY-ONCE: PASS  (receiver hit exactly N=$SK_N; every delivery Delivered once; queue drained)"
+    echo "[phaseA] NO-DUPLICATE: PASS  (receiver hit exactly N=$SK_N; every delivery Delivered once; queue drained)"
+    echo "[phaseA]   note: a duplicate-free OBSERVATION under contention, not an exactly-once guarantee (semantics = bounded at-least-once)"
 else
-    echo "[phaseA] EXACTLY-ONCE: FAIL  (expected hits=$SK_N delivered=$SK_N jobs_left=0)"
+    echo "[phaseA] NO-DUPLICATE: FAIL  (expected hits=$SK_N delivered=$SK_N jobs_left=0)"
 fi
 
 # ================================================================================================
@@ -257,7 +260,7 @@ echo "   SIMULATED failure = injected stale row (DeliveryPipelineLoadTest soak) 
 echo "   ACTUAL termination = kill -9 of a real queue:work PID (this script, phase B)"
 echo "   ----------------------------------------------------------------------------"
 echo "   PHASE A  deliveries=$SK_N  workers=$SK_WORKERS  receiver_hits=$A_HITS  delivered=$A_DELIVERED  throughput=${A_TPUT}/s"
-printf "   PHASE A  exactly-once: %s\n" "$([[ "$A_HITS" == "$SK_N" && "$A_DELIVERED" == "$SK_N" ]] && echo 'PASS (hits==N, each delivered once)' || echo 'FAIL')"
+printf "   PHASE A  no-duplicate (this run; not an exactly-once guarantee): %s\n" "$([[ "$A_HITS" == "$SK_N" && "$A_DELIVERED" == "$SK_N" ]] && echo 'PASS (hits==N, each delivered once)' || echo 'FAIL')"
 echo "   PHASE B  deliveries=$SK_K  killed_pid=${KILLED_PID:-none}  orphan_ids=${ORPHAN_IDS:-none}"
 echo "   PHASE B  receiver_hits_total=$B_HITS (bound: K + orphan re-sends = $((SK_K + $(echo "${ORPHAN_IDS:-}" | awk -F, '{print NF}'))) )"
 echo "   PHASE B  processing_left=$B_PROC  delivered=$B_DELIVERED  failed=$B_FAILED"
