@@ -4,6 +4,7 @@ namespace App\Support\Database\Dialect\MySql;
 
 use App\Support\Database\Dialect\Capabilities;
 use App\Support\Database\Dialect\Contracts\EngineRequirements;
+use App\Support\Database\Dialect\Contracts\InheritedReadSql;
 use App\Support\Database\Dialect\Contracts\JsonSql;
 use App\Support\Database\Dialect\Contracts\LockingSql;
 use App\Support\Database\Dialect\Contracts\Pending;
@@ -103,6 +104,11 @@ class MySqlFamilyDialect implements SqlDialect
     public function recordAcl(): RecordAclSql
     {
         return $this->recordAcl ??= new MySqlFamilyRecordAclSql;
+    }
+
+    public function inheritedRead(): InheritedReadSql
+    {
+        return new MySqlFamilyInheritedReadSql;
     }
 
     public function search(): SearchSql

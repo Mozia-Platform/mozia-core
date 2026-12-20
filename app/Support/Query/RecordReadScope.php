@@ -52,13 +52,20 @@ class RecordReadScope
     public const DASHBOARD_USER = 'dashboard_user';
 
     /**
-     * ADR 0001 — an app user reading an INHERITING collection. The per-record ACL predicate would
-     * wrongly return only the member's own children (they store the {"parent": true} marker), so SQL
-     * applies NO per-record predicate here: the full candidate set flows to RecordService::filterByAcl,
-     * which decides read(P,R) AND narrowing(P,C) with a request-local ParentAccessCache. Because a
-     * scope object is still present, the result is acl_scoped, so meta.total and cursors are safely
-     * withheld whenever any child is dropped. (The indexed EXISTS-on-parent SQL predicate is the
-     * performance optimization deferred to a follow-up; this path is correct on every engine.)
+     * ADR 0001 §F7 — an app user reading an INHERITING collection. The plain per-record ACL predicate
+     * would return only the member's own / public / directly-granted children (parent-granted children
+     * store the {"parent": true} marker, which names nobody), so until F7 this path applied NO SQL
+     * predicate and deferred the whole decision to RecordService::filterByAcl, which is correct but
+     * drops rows after the count -- so meta.total and the cursors were withheld, and a readable child
+     * the member did not author was missing from the page (an incomplete listing, not a leak).
+     *
+     * F7 replaces that with the InheritedReadSql EXISTS-on-parent predicate, which is the SQL form of
+     * RecordAccess::canRead (read(P, R) AND narrowing): the count and the page are taken over exactly
+     * the readable set, so meta.total is exact, the cursors are real, and the parent-granted children
+     * are found. filterByAcl stays as defence in depth over rows the SQL already admitted; if the SQL
+     * and the model ever disagreed, the REL-04 guard would still withhold the total and the cursors,
+     * so a disagreement can only omit meta.total, never disclose a record. An engine without the SQL
+     * ACL keeps the old deferred behaviour (apply() is a no-op there).
      */
     public const APP_USER_INHERITED = 'app_user_inherited';
 
@@ -68,6 +75,7 @@ class RecordReadScope
         protected readonly ?PrincipalDTO $principal = null,
         protected readonly ?User $user = null,
         protected readonly ?string $roleSlug = null,
+        protected readonly ?\Modules\Collections\app\Models\Collection $collection = null,
     ) {}
 
     /**
@@ -87,7 +95,7 @@ class RecordReadScope
             if ($principal->isAppUser()) {
                 $policy = $collection?->accessPolicy();
                 if ($policy !== null && $policy->isActive() && $policy->hasParent()) {
-                    return new static(self::APP_USER_INHERITED, $app, principal: $principal);
+                    return new static(self::APP_USER_INHERITED, $app, principal: $principal, collection: $collection);
                 }
 
                 return new static(self::APP_USER, $app, principal: $principal);
@@ -142,9 +150,14 @@ class RecordReadScope
      */
     public function apply(Builder $builder): void
     {
-        // FULL reads every row; APP_USER_INHERITED applies no per-record predicate and defers the
-        // whole decision to the policy-aware RecordService::filterByAcl (ADR 0001).
-        if ($this->kind === self::FULL || $this->kind === self::APP_USER_INHERITED) {
+        // FULL reads every row.
+        if ($this->kind === self::FULL) {
+            return;
+        }
+
+        if ($this->kind === self::APP_USER_INHERITED) {
+            $this->applyInherited($builder);
+
             return;
         }
 
@@ -157,6 +170,46 @@ class RecordReadScope
         $sql = $dialect->recordAcl();
 
         $builder->where(fn (Builder $q) => $this->applyClauses($q, $sql));
+    }
+
+    /**
+     * ADR 0001 §F7 — the EXISTS-on-parent predicate for an inheriting collection. Where the engine
+     * has no SQL ACL this is a no-op and the decision is deferred to filterByAcl, exactly as before.
+     *
+     * @param  Builder<Record>  $builder
+     */
+    protected function applyInherited(Builder $builder): void
+    {
+        $policy = $this->collection?->accessPolicy();
+        if ($policy === null || ! $policy->isActive() || ! $policy->hasParent()) {
+            return; // safety: nothing to narrow by; filterByAcl still backstops
+        }
+
+        $dialect = app(DialectResolver::class)->for($builder->getConnection());
+        if (! $dialect->capabilities()->sqlRecordAcl) {
+            return; // deferred path (filterByAcl withholds total/cursors on any drop)
+        }
+
+        $field = $policy->parentField();
+        $parentCollectionId = $policy->parentCollectionId();
+        if ($field === null || $parentCollectionId === null) {
+            return;
+        }
+
+        // The child's data is read inside the parent EXISTS (where `records` is aliased `p`), so it
+        // must be qualified to the OUTER records table or it would bind to the parent row. The acl is
+        // read in the narrowing term, outside the subquery, where the bare name is unambiguous.
+        $table = $builder->getModel()->getTable();
+        $fragment = $dialect->inheritedRead()->childReadableViaParent(
+            "{$table}.data",
+            'acl',
+            $field,
+            $this->app->id,
+            $parentCollectionId,
+            $this->principal?->appUserId,
+        );
+
+        $builder->whereRaw($fragment->sql, $fragment->bindings);
     }
 
     /**

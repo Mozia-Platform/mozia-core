@@ -4,6 +4,7 @@ namespace App\Support\Database\Dialect\Postgres;
 
 use App\Support\Database\Dialect\Capabilities;
 use App\Support\Database\Dialect\Contracts\EngineRequirements;
+use App\Support\Database\Dialect\Contracts\InheritedReadSql;
 use App\Support\Database\Dialect\Contracts\JsonSql;
 use App\Support\Database\Dialect\Contracts\LockingSql;
 use App\Support\Database\Dialect\Contracts\QueryErrorClassifier;
@@ -79,6 +80,11 @@ class PostgresDialect implements SqlDialect
     public function recordAcl(): RecordAclSql
     {
         return new PostgresRecordAclSql;
+    }
+
+    public function inheritedRead(): InheritedReadSql
+    {
+        return new PostgresInheritedReadSql;
     }
 
     public function search(): SearchSql

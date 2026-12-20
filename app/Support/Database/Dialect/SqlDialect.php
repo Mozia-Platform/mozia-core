@@ -3,6 +3,7 @@
 namespace App\Support\Database\Dialect;
 
 use App\Support\Database\Dialect\Contracts\EngineRequirements;
+use App\Support\Database\Dialect\Contracts\InheritedReadSql;
 use App\Support\Database\Dialect\Contracts\JsonSql;
 use App\Support\Database\Dialect\Contracts\LockingSql;
 use App\Support\Database\Dialect\Contracts\QueryErrorClassifier;
@@ -40,6 +41,12 @@ interface SqlDialect
     public function errors(): QueryErrorClassifier;
 
     public function recordAcl(): RecordAclSql;
+
+    /**
+     * ADR 0001 §F7 — the inheriting-child read predicate. Available wherever recordAcl() is
+     * (capabilities()->sqlRecordAcl); it composes the same clauses.
+     */
+    public function inheritedRead(): InheritedReadSql;
 
     public function search(): SearchSql;
 

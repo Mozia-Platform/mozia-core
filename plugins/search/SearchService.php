@@ -74,7 +74,18 @@ class SearchService
         $scope = RecordReadScope::resolve(null, $app, $principal);
 
         $this->whereTermVisibleTo($matches, $term, $app, $principal);
-        $scope->apply($matches);
+
+        // ADR 0001 §F7 — an app user's membership of an INHERITING collection is parent-derived, which
+        // the plain per-record predicate cannot express (it returns only the member's own / public /
+        // granted rows, so parent-granted messages were counted wrong and dropped off the page). For
+        // an app user the membership clause is composed per collection: the InheritedReadSql EXISTS
+        // predicate for each inheriting collection, the plain scope for the rest. So the count and the
+        // page are taken over exactly the readable set -- meta.total exact, no post-count drop.
+        if ($principal->isAppUser() && ! $principal->isMasterKey) {
+            $this->applyAppUserMembership($matches, $app, $principal, $readable, $collectionId);
+        } else {
+            $scope->apply($matches);
+        }
 
         $total = (clone $matches)->count();
 
@@ -188,6 +199,67 @@ class SearchService
         }
 
         return null;
+    }
+
+    /**
+     * ADR 0001 §F7 — an app user's read membership across the searched collections, as one WHERE
+     * clause: the plain per-record scope for the non-inheriting collections, and the InheritedReadSql
+     * EXISTS-on-parent predicate for each inheriting one, ORed and keyed by collection_id. Equal to
+     * RecordAccess::canRead per row (InheritedReadDifferentialTest), so the count over it is exact.
+     *
+     * @param  Builder<Record>  $matches
+     * @param  array<int, int>|null  $readable  the readable collection ids ([] / list for an app user)
+     */
+    protected function applyAppUserMembership(Builder $matches, App $app, PrincipalDTO $principal, ?array $readable, ?int $collectionId): void
+    {
+        $collections = RecordCollection::query()
+            ->where('app_id', $app->id)
+            ->when(is_array($readable), fn ($q) => $q->whereIn('id', $readable ?: [0]))
+            ->when($collectionId, fn ($q) => $q->where('id', $collectionId))
+            ->get(['id', 'name', 'app_id', 'access_policy']);
+
+        $inheriting = $collections->filter(function (RecordCollection $c): bool {
+            $policy = $c->accessPolicy();
+
+            return $policy->isActive() && $policy->hasParent();
+        });
+
+        $plainIds = $collections->reject(fn (RecordCollection $c): bool => $inheriting->contains('id', $c->id))
+            ->pluck('id')->all();
+
+        $dialect = app(DialectResolver::class)->for($matches->getConnection());
+        $hasSql = $dialect->capabilities()->sqlRecordAcl;
+        $table = $matches->getModel()->getTable();
+
+        $matches->where(function (Builder $outer) use ($plainIds, $inheriting, $app, $principal, $dialect, $hasSql, $table): void {
+            if ($plainIds !== []) {
+                $outer->orWhere(function (Builder $q) use ($plainIds, $app, $principal): void {
+                    $q->whereIn('collection_id', $plainIds);
+                    RecordReadScope::resolve(null, $app, $principal)->apply($q);
+                });
+            }
+
+            foreach ($inheriting as $c) {
+                $outer->orWhere(function (Builder $q) use ($c, $app, $principal, $dialect, $hasSql, $table): void {
+                    $q->where('collection_id', $c->id);
+                    if (! $hasSql) {
+                        // Deferred path: the per-row filter (RecordAccess) below still enforces it; the
+                        // count may then exceed the visible rows, as the pre-F7 behaviour did.
+                        return;
+                    }
+                    $policy = $c->accessPolicy();
+                    $fragment = $dialect->inheritedRead()->childReadableViaParent(
+                        "{$table}.data", 'acl', $policy->parentField(), $app->id, $policy->parentCollectionId(), $principal->appUserId,
+                    );
+                    $q->whereRaw($fragment->sql, $fragment->bindings);
+                });
+            }
+
+            // An app user with no readable collection at all matches nothing.
+            if ($plainIds === [] && $inheriting->isEmpty()) {
+                $outer->whereRaw('1 = 0');
+            }
+        });
     }
 
     /**
