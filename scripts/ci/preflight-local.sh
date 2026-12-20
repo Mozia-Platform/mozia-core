@@ -92,6 +92,26 @@ else
   bad "package-lock.json is MISSING socket.io-client — a locally-pruned lockfile will fail 'npm ci' in CI"
 fi
 
+section "Core: frontend codegen (Wayfinder) — MUST precede types/eslint/format"
+# CI's quality-and-frontend job runs, in this order, BEFORE any frontend check:
+#   cp .env.example .env ; php artisan key:generate ; php artisan wayfinder:generate --with-form
+# Wayfinder writes the gitignored @/routes and @/actions TS modules. Without this step the local
+# tsc/eslint below fail with TS2307 'Cannot find module @/routes' and import/order errors on those
+# imports — FALSE failures that are not CI failures (CI generates the modules first). This step was
+# missing on 1.6.0/1.6.1/1.6.2 and wasted a verification pass chasing phantom "preflight failures" on
+# a PHP-only candidate. It is now permanent and runs unconditionally (not gated by --fast).
+if [ -f "$CORE_DIR/artisan" ]; then
+  [ -f "$CORE_DIR/.env" ] || ( cd "$CORE_DIR" && cp .env.example .env ) >/dev/null 2>&1
+  ( cd "$CORE_DIR" && php artisan key:generate --force ) >"$TMP/keygen.txt" 2>&1 || true
+  if ( cd "$CORE_DIR" && php artisan wayfinder:generate --with-form ) >"$TMP/wayfinder.txt" 2>&1; then
+    ok "wayfinder:generate --with-form (generated @/routes + @/actions — matches CI order)"
+  else
+    bad "wayfinder:generate FAILED — @/routes/@/actions absent; local tsc/eslint below will report FALSE TS2307/import-order failures — see $TMP/wayfinder.txt"
+  fi
+else
+  warn "no artisan found (deps not installed?) — cannot generate Wayfinder; treat any @/routes/@/actions tsc/eslint failure below as a HARNESS artifact, not a code defect"
+fi
+
 section "Core: frontend lint / types / format"
 ( cd "$CORE_DIR" && vendor/bin/pint --test ) >"$TMP/pint.txt" 2>&1 && ok "pint --test (PHP style)" || bad "pint --test failed — see $TMP/pint.txt"
 ( cd "$CORE_DIR" && npm run types ) >"$TMP/types.txt" 2>&1 && ok "npm run types (tsc --noEmit)" || bad "npm run types failed — see $TMP/types.txt"
