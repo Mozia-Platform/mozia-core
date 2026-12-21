@@ -1,10 +1,11 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { Check, Pencil, Plus, Trash2 } from 'lucide-react';
-import { type FormEvent, useState } from 'react';
+import { Check, Pencil, Plus, ShieldCheck, Trash2 } from 'lucide-react';
+import { type FormEvent, type ReactNode, useState } from 'react';
 import { FieldIndexNotice } from '@/components/mozia/field-index-notice';
 import AppLayout from '@/layouts/app-layout';
-import { collectionsApi } from '@/services/api';
+import { ApiError, collectionsApi } from '@/services/api';
 import type {
+    AccessPolicy,
     BreadcrumbItem,
     Collection,
     CollectionField,
@@ -110,6 +111,94 @@ export default function CollectionShow({
             console.error(err);
         } finally {
             setSaving(false);
+        }
+    }
+
+    // ---- Access policy (Core 1.7.0+, BETA) --------------------------------------------
+    // The policy references the SAVED schema, so its field pickers are derived from the
+    // stored fields (not the in-progress editor state).
+    const savedFields = collectionData.schema?.fields ?? [];
+    const parentFieldOptions = savedFields.filter(
+        (f) =>
+            f.type === 'relation' &&
+            (f.mode ?? 'one') === 'one' &&
+            !!f.required &&
+            f.target_collection !== 'app_users',
+    );
+    const authorFieldOptions = savedFields.filter(
+        (f) => f.type === 'relation' && f.target_collection === 'app_users',
+    );
+
+    const existingPolicy = collectionData.access_policy ?? null;
+    const [policyOpen, setPolicyOpen] = useState(false);
+    const [policySaving, setPolicySaving] = useState(false);
+    const [policyError, setPolicyError] = useState<string | null>(null);
+    const [inherits, setInherits] = useState<boolean>(!!existingPolicy?.parent);
+    const [parentField, setParentField] = useState<string>(
+        existingPolicy?.parent?.field ?? '',
+    );
+    const [createChild, setCreateChild] = useState<'read' | 'write' | 'acl'>(
+        existingPolicy?.parent?.create_child ?? 'read',
+    );
+    const [childReadAcl, setChildReadAcl] = useState<'reject' | 'narrow'>(
+        existingPolicy?.parent?.child_read_acl ?? 'reject',
+    );
+    const [authorExpose, setAuthorExpose] = useState<boolean>(
+        existingPolicy?.author?.expose ?? false,
+    );
+    const [authorField, setAuthorField] = useState<string>(
+        existingPolicy?.author?.field ?? '',
+    );
+
+    async function handleSavePolicy(e: FormEvent) {
+        e.preventDefault();
+        setPolicyError(null);
+
+        let access_policy: AccessPolicy | null = null;
+        if (inherits) {
+            if (!parentField) {
+                setPolicyError(
+                    'Choose the relation field that points at the parent collection.',
+                );
+                return;
+            }
+            const author =
+                authorExpose || authorField
+                    ? {
+                          expose: authorExpose,
+                          ...(authorField ? { field: authorField } : {}),
+                      }
+                    : undefined;
+            access_policy = {
+                version: 1,
+                parent: {
+                    field: parentField,
+                    create_child: createChild,
+                    child_read_acl: childReadAcl,
+                },
+                ...(author ? { author } : {}),
+            };
+        }
+
+        setPolicySaving(true);
+        try {
+            await collectionsApi.update(appData.id, collectionData.id, {
+                access_policy,
+            });
+            setPolicyOpen(false);
+            router.reload();
+        } catch (err) {
+            if (err instanceof ApiError) {
+                setPolicyError(
+                    err.errors?.access_policy?.[0] ??
+                        err.message ??
+                        'Could not save the access policy.',
+                );
+            } else {
+                setPolicyError('Could not save the access policy.');
+            }
+        } finally {
+            setPolicySaving(false);
         }
     }
 
@@ -267,6 +356,260 @@ export default function CollectionShow({
                         </div>
                     )}
                 </section>
+
+                <section aria-labelledby="policy-heading" className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                            <h2
+                                id="policy-heading"
+                                className="flex items-center gap-2 text-base font-bold tracking-[-0.01em]"
+                            >
+                                <ShieldCheck className="size-4 text-link" aria-hidden />
+                                Access policy
+                                <Badge variant="info">Beta</Badge>
+                            </h2>
+                            <p className="text-sm text-muted-foreground">
+                                Derive a record's read access from a parent
+                                record, and let Core assign the author — instead
+                                of a client-set ACL.
+                            </p>
+                        </div>
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                                setPolicyError(null);
+                                setPolicyOpen(true);
+                            }}
+                        >
+                            <Pencil className="size-4" />
+                            Edit policy
+                        </Button>
+                    </div>
+                    {existingPolicy?.parent ? (
+                        <div className="overflow-x-auto rounded-xl border bg-card">
+                            <table className="w-full text-sm">
+                                <tbody>
+                                    <PolicyRow label="Inherits read from">
+                                        <Badge
+                                            variant="neutral"
+                                            className="font-mono font-medium"
+                                        >
+                                            {existingPolicy.parent.field}
+                                        </Badge>
+                                    </PolicyRow>
+                                    <PolicyRow label="Create child requires">
+                                        {existingPolicy.parent.create_child ??
+                                            'read'}{' '}
+                                        on the parent
+                                    </PolicyRow>
+                                    <PolicyRow label="Client read ACL">
+                                        {existingPolicy.parent.child_read_acl ??
+                                            'reject'}
+                                    </PolicyRow>
+                                    <PolicyRow label="Author">
+                                        {existingPolicy.author?.expose
+                                            ? `exposed${existingPolicy.author.field ? ` (${existingPolicy.author.field})` : ''}`
+                                            : 'not exposed'}
+                                    </PolicyRow>
+                                </tbody>
+                            </table>
+                        </div>
+                    ) : (
+                        <div className="rounded-xl border border-dashed bg-card px-6 py-8 text-center">
+                            <p className="font-semibold">No access policy</p>
+                            <p className="mt-1 text-sm text-muted-foreground">
+                                This collection uses each record's own ACL. Add a
+                                policy to inherit read access from a parent
+                                collection.
+                            </p>
+                        </div>
+                    )}
+                </section>
+
+                {/* Access policy editor */}
+                <Modal
+                    open={policyOpen}
+                    onOpenChange={setPolicyOpen}
+                    title="Edit access policy"
+                    description="Inherit read access from a parent record, and let Core assign the author. BETA."
+                    className="max-w-2xl"
+                >
+                    <form onSubmit={handleSavePolicy} className="space-y-4">
+                        {parentFieldOptions.length === 0 ? (
+                            <div className="rounded-lg border border-dashed bg-muted/40 p-3 text-sm text-muted-foreground">
+                                This collection has no{' '}
+                                <strong>required</strong> relation field with
+                                mode <code>one</code> pointing at another
+                                collection. Add one in the schema first, then set
+                                the parent here.
+                            </div>
+                        ) : null}
+                        <label className="flex items-start gap-2 text-sm">
+                            <Checkbox
+                                checked={inherits}
+                                onCheckedChange={(checked) =>
+                                    setInherits(!!checked)
+                                }
+                                disabled={parentFieldOptions.length === 0}
+                            />
+                            <span>
+                                Inherit read access from a parent record
+                                <span className="block text-xs text-muted-foreground">
+                                    Readers of a record are exactly the readers
+                                    of its parent, evaluated at query time.
+                                </span>
+                            </span>
+                        </label>
+
+                        {inherits ? (
+                            <div className="space-y-4 rounded-lg border p-3">
+                                <div className="space-y-1">
+                                    <Label className="text-xs">
+                                        Parent relation field
+                                    </Label>
+                                    <select
+                                        value={parentField}
+                                        onChange={(e) =>
+                                            setParentField(e.target.value)
+                                        }
+                                        className="w-full rounded-md border border-input bg-card px-2 py-2 text-sm"
+                                    >
+                                        <option value="">
+                                            Select a field
+                                        </option>
+                                        {parentFieldOptions.map((f) => (
+                                            <option key={f.name} value={f.name}>
+                                                {f.name} → {f.target_collection}
+                                            </option>
+                                        ))}
+                                    </select>
+                                    <p className="text-xs text-muted-foreground">
+                                        A required relation (mode one) on this
+                                        collection. Its target must not itself
+                                        inherit.
+                                    </p>
+                                </div>
+                                <div className="grid gap-4 sm:grid-cols-2">
+                                    <div className="space-y-1">
+                                        <Label className="text-xs">
+                                            Create child requires
+                                        </Label>
+                                        <select
+                                            value={createChild}
+                                            onChange={(e) =>
+                                                setCreateChild(
+                                                    e.target
+                                                        .value as typeof createChild,
+                                                )
+                                            }
+                                            className="w-full rounded-md border border-input bg-card px-2 py-2 text-sm"
+                                        >
+                                            <option value="read">
+                                                read on the parent
+                                            </option>
+                                            <option value="write">
+                                                write on the parent
+                                            </option>
+                                            <option value="acl">
+                                                acl on the parent
+                                            </option>
+                                        </select>
+                                    </div>
+                                    <div className="space-y-1">
+                                        <Label className="text-xs">
+                                            Client-sent read ACL
+                                        </Label>
+                                        <select
+                                            value={childReadAcl}
+                                            onChange={(e) =>
+                                                setChildReadAcl(
+                                                    e.target
+                                                        .value as typeof childReadAcl,
+                                                )
+                                            }
+                                            className="w-full rounded-md border border-input bg-card px-2 py-2 text-sm"
+                                        >
+                                            <option value="reject">
+                                                reject (recommended)
+                                            </option>
+                                            <option value="narrow">
+                                                narrow the inherited ACL
+                                            </option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <div className="space-y-2 border-t pt-3">
+                                    <label className="flex items-start gap-2 text-sm">
+                                        <Checkbox
+                                            checked={authorExpose}
+                                            onCheckedChange={(checked) =>
+                                                setAuthorExpose(!!checked)
+                                            }
+                                        />
+                                        <span>
+                                            Expose a server-assigned author
+                                            <span className="block text-xs text-muted-foreground">
+                                                Core sets the author on create
+                                                and returns it to readers; a
+                                                client-set value is refused.
+                                            </span>
+                                        </span>
+                                    </label>
+                                    <div className="space-y-1">
+                                        <Label className="text-xs">
+                                            Author field (relation to app_users)
+                                        </Label>
+                                        <select
+                                            value={authorField}
+                                            onChange={(e) =>
+                                                setAuthorField(e.target.value)
+                                            }
+                                            className="w-full rounded-md border border-input bg-card px-2 py-2 text-sm"
+                                            disabled={authorFieldOptions.length === 0}
+                                        >
+                                            <option value="">
+                                                {authorFieldOptions.length === 0
+                                                    ? 'No app_users relation field'
+                                                    : 'None'}
+                                            </option>
+                                            {authorFieldOptions.map((f) => (
+                                                <option
+                                                    key={f.name}
+                                                    value={f.name}
+                                                >
+                                                    {f.name}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                </div>
+                            </div>
+                        ) : null}
+
+                        {policyError ? (
+                            <p
+                                role="alert"
+                                className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+                            >
+                                {policyError}
+                            </p>
+                        ) : null}
+
+                        <div className="flex justify-end gap-2">
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                onClick={() => setPolicyOpen(false)}
+                            >
+                                Cancel
+                            </Button>
+                            <Button type="submit" disabled={policySaving}>
+                                {policySaving ? 'Saving…' : 'Save policy'}
+                            </Button>
+                        </div>
+                    </form>
+                </Modal>
 
                 {/* Schema Editor Modal */}
                 <Modal
@@ -474,6 +817,21 @@ export default function CollectionShow({
                 </Modal>
             </div>
         </AppLayout>
+    );
+}
+
+function PolicyRow({
+    label,
+    children,
+}: {
+    label: string;
+    children: ReactNode;
+}) {
+    return (
+        <tr className="border-b last:border-b-0">
+            <th className="h-11 w-56 px-4 text-left font-semibold">{label}</th>
+            <td className="h-11 px-4">{children}</td>
+        </tr>
     );
 }
 

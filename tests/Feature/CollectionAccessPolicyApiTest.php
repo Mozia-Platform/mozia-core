@@ -81,3 +81,32 @@ it('rejects a malformed access_policy through the management API (422)', functio
         'access_policy' => ['version' => 1, 'parent' => ['field' => 'body']],
     ])->assertStatus(422)->assertJsonValidationErrors('access_policy');
 });
+
+it('exposes the stored access_policy to a managing caller in the collection response', function () use ($messagesSchema): void {
+    // The Dashboard access-policy editor reads the current policy from the collection response.
+    // It must be present for a caller who may manage the collection. The complementary rule —
+    // hidden from a non-manager — rides the same `$this->when($manages, …)` gate as the
+    // permission maps, covered by Auth02PermissionMapDisclosureTest.
+    [$owner, $app] = capOwnerApp();
+    $messages = Collection::factory()->create(['app_id' => $app->id, 'name' => 'messages', 'schema' => $messagesSchema]);
+
+    $this->actingAs($owner, 'sanctum')->putJson("/api/apps/{$app->id}/collections/{$messages->id}", [
+        'access_policy' => [
+            'version' => 1,
+            'parent' => ['field' => 'conversation_id', 'create_child' => 'read', 'child_read_acl' => 'reject'],
+            'author' => ['expose' => true, 'field' => 'sender_id'],
+        ],
+    ])
+        ->assertSuccessful()
+        ->assertJsonPath('data.access_policy.parent.field', 'conversation_id')
+        ->assertJsonPath('data.access_policy.parent.child_read_acl', 'reject')
+        ->assertJsonPath('data.access_policy.author.expose', true);
+
+    // A collection with no policy reports it as null (not omitted) to a manager.
+    $plain = Collection::factory()->create(['app_id' => $app->id, 'name' => 'plain']);
+    $this->actingAs($owner, 'sanctum')->putJson("/api/apps/{$app->id}/collections/{$plain->id}", [
+        'schema' => ['fields' => [['name' => 'title', 'type' => 'string', 'required' => true]]],
+    ])
+        ->assertSuccessful()
+        ->assertJsonPath('data.access_policy', null);
+});

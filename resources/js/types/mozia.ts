@@ -17,11 +17,39 @@ export type MoziaApp = {
     updated_at: string;
 };
 
+/**
+ * Per-collection access policy (Core 1.7.0+, BETA). A child collection derives its read
+ * access from a parent record. `null`/absent means the collection does not inherit. Only
+ * disclosed to callers who may change the collection.
+ */
+export type AccessPolicy = {
+    version: 1;
+    parent?: {
+        /** A required relation field (mode 'one') on this collection, pointing at the parent. */
+        field: string;
+        collection_id?: number;
+        /** The access on the parent a caller needs to create a child. */
+        create_child?: 'read' | 'write' | 'acl';
+        /** Whether a client-sent child read ACL is rejected or narrows the inherited one. */
+        child_read_acl?: 'reject' | 'narrow';
+    };
+    author?: {
+        /** Expose the server-assigned author to readers. */
+        expose?: boolean;
+        /** A relation field on this collection targeting app_users; the server assigns it. */
+        field?: string;
+    };
+};
+
 export type Collection = {
     id: number;
     app_id: number;
     name: string;
     schema: CollectionSchema | null;
+    /** Security configuration; present only when the viewer may change the collection. */
+    access_policy?: AccessPolicy | null;
+    app_user_permissions?: unknown;
+    public_key_permissions?: unknown;
     records_count?: number;
     created_at: string;
     updated_at: string;

@@ -33,6 +33,11 @@ class CollectionResource extends JsonResource
             // takes `app.update`.
             'app_user_permissions' => $this->when($manages, fn () => $this->app_user_permissions),
             'public_key_permissions' => $this->when($manages, fn () => $this->public_key_permissions),
+            // The access policy is part of the collection's security configuration, so it
+            // is disclosed on the same terms as the permission maps: only to a caller who
+            // may change the collection (and therefore may see and edit the policy in the
+            // Dashboard). A null policy means the collection does not inherit.
+            'access_policy' => $this->when($manages, fn () => $this->access_policy),
             'records_count' => $this->whenCounted('records'),
             'created_at' => $this->created_at?->toISOString(),
             'updated_at' => $this->updated_at?->toISOString(),
