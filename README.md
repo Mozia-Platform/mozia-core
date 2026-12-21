@@ -16,6 +16,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-0157FB" alt="License: Apache-2.0"></a>
   <img src="https://img.shields.io/badge/PHP-%E2%89%A58.2-051A47" alt="PHP 8.2 or newer">
   <img src="https://img.shields.io/badge/PostgreSQL-16-051A47" alt="PostgreSQL 16">
+  <img src="https://img.shields.io/badge/MySQL%208.4%20%7C%20MariaDB-051A47" alt="MySQL 8.4 and MariaDB">
 </p>
 
 <p align="center">
@@ -30,7 +31,7 @@ Mozia Core gives your mobile and web apps a ready-made backend — apps, typed c
 app users, access rules, files and keys — that runs on **your** servers, against **your**
 PostgreSQL database. There is no hosted service between your users and their data.
 
-> **Mozia Core 1.1.1.** See [Release status](https://mozia.zossia.com/docs/guide/compatibility#release-status)
+> **Mozia Core 1.7.1.** See [Release status](https://mozia.zossia.com/docs/guide/compatibility#release-status)
 > for what changed since 1.0.0, [Known limitations](docs/operations/FEATURE_AVAILABILITY.md#known-limitations)
 > for what Core does not do, and [Supported features](https://mozia.zossia.com/docs/guide/features) for
 > exactly what is included.
@@ -48,15 +49,28 @@ PostgreSQL database. There is no hosted service between your users and their dat
 | **Files** | Upload, download and delete, up to 50 MiB per file, on local disk or S3-compatible storage |
 | **Dashboard** | Manage apps, collections, records, users, keys and sessions; first administrator created from the CLI |
 | **Operations** | Backup and restore, `mozia:deployment-check`, retention commands, per-collection partitions of `records` |
+| **Advanced authorization** _(Beta)_ | Per-collection `access_policy` narrowing record reads beyond ACLs, with a Dashboard editor (since 1.7.1) |
+| **Webhooks** _(Beta)_ | Outbound webhooks on record and lifecycle events, with signed delivery and retries |
+| **Lifecycle Hooks** _(Beta)_ | Server-side hooks that run on record create, update and delete |
+| **Functions** _(Beta)_ | External OSS Functions Runtime for sandboxed custom code, distinct from legacy Cloud Code |
+| **Push** _(Beta)_ | Push notification delivery to app users' devices |
+| **Realtime** _(Beta)_ | Best-effort change streams over a Pusher-protocol server such as Laravel Reverb |
 
-**Beta:** [Realtime](https://mozia.zossia.com/docs/guide/realtime) (best effort, at most once; needs a
-Pusher-protocol server such as Laravel Reverb) and search (substring match, not full-text).
+**Beta:** [Realtime](https://mozia.zossia.com/docs/guide/realtime) 1.0.0 (best effort, at most
+once; needs a Pusher-protocol server such as Laravel Reverb), search (substring match, not
+full-text), [Push](https://mozia.zossia.com/docs/guide/push) delivery 1.3.0, outbound
+[Webhooks](https://mozia.zossia.com/docs/guide/webhooks) 1.4.0, [Lifecycle
+Hooks](https://mozia.zossia.com/docs/guide/lifecycle-hooks) 1.5.0, the external [OSS Functions
+Runtime](https://mozia.zossia.com/docs/guide/functions) 1.6.0, and [Advanced Record
+Authorization](https://mozia.zossia.com/docs/guide/authorization) (`access_policy`) 1.7.0 (with
+a Dashboard editor since 1.7.1).
 
-**Not included:** push delivery (`501 PUSH_UNAVAILABLE`), Cloud Code (`503
-CLOUD_CODE_DISABLED`), outbound webhooks, payments and billing, team membership on an app,
-app-user roles or groups, disabling or deleting app users, and SQLite in production.
-App-user signup is always open. **Mozia Cloud**, a hosted service, is coming soon and is
-not available. Details: [Supported features](https://mozia.zossia.com/docs/guide/features).
+**Not included:** legacy in-process Cloud Code (`503 CLOUD_CODE_DISABLED`) — this is distinct
+from the external OSS Functions Runtime and Lifecycle Hooks, which **do** ship (both Beta);
+payments and billing, team membership on an app, app-user roles or groups, disabling or
+deleting app users, and SQLite in production. App-user signup is always open. **Mozia Cloud**,
+a hosted service, is coming soon and is not available. Details: [Supported
+features](https://mozia.zossia.com/docs/guide/features).
 
 ## Quick Start
 
@@ -64,7 +78,7 @@ You need Docker and git. There is **no published image** (nothing on Docker Hub 
 so you build it from source; PHP, Composer and Node run inside the build.
 
 ```bash
-git clone --branch v1.1.1 https://github.com/Mozia-Platform/mozia-core.git
+git clone --branch v1.7.1 https://github.com/Mozia-Platform/mozia-core.git
 cd mozia-core
 docker build --file Dockerfile --tag mozia-core:local .
 ```
@@ -115,10 +129,12 @@ for real: [Deployment](https://mozia.zossia.com/docs/guide/deployment),
 
 | Client | Package | Availability |
 | --- | --- | --- |
-| JavaScript / TypeScript | `@mozia/js` | **0.3.0 on npm** |
-| React Native | `@mozia/react-native` | **0.2.0 on npm** |
-| CLI | `mozia-cli` | **0.2.0 on npm** (`npm install -g mozia-cli@0.2.0`) |
-| Flutter, iOS, Android | — | Not published yet |
+| JavaScript / TypeScript | `@mozia/js` | **0.9.0 on npm** |
+| React Native | `@mozia/react-native` | **0.4.0 on npm** |
+| CLI | `mozia-cli` | **0.7.0 on npm** (`npm install -g mozia-cli@0.7.0`) |
+| Flutter | `mozia_flutter` | **1.2.1 on pub.dev** |
+| iOS | `mozia-ios` | **1.2.0 via Swift Package Manager** (`from: "1.2.0"`) |
+| Android | `io.github.mozia-platform:mozia-android` | **1.2.0 on Maven Central** |
 | Any HTTP client | REST API | [API reference](https://mozia.zossia.com/docs/api/) |
 
 See [SDK status](https://mozia.zossia.com/docs/sdks/) before installing.
