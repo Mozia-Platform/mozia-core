@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.7.1
+
+Developer-experience and documentation refinement. **No schema change, no API change; all BETA
+classifications unchanged.** Qualified on CircleCI (quality-and-frontend + the PostgreSQL 16 backend on
+PHP 8.2 and 8.4).
+
+- **Dashboard: a per-collection `access_policy` editor (BETA).** Set the parent relation field, the
+  create-child permission, the client-read-ACL handling (`reject` inherits read only / `narrow` lets the
+  record's own read ACL further restrict) and the exposed author, with inline validation and a clear
+  notice of the authorization impact of a policy change. Built on the existing collections API;
+  authorization is unchanged (`app.update` / `collections.update`).
+- **Dashboard: collection schema-save errors are surfaced inline** instead of failing silently.
+- **`CollectionResource` exposes `access_policy`** to managing callers (the same disclosure gate as the
+  permission maps).
+- **Security: cleared 16 Composer advisories** with the smallest compatible updates (phpseclib 4.0.5,
+  mtdowling/jmespath.php 2.11.0, laravel/fortify 1.45.0, and its required laravel/passkeys 0.3.1 and
+  web-auth/webauthn-lib 5.3.19). No dependency-constraint changes; no SDK/CLI version changes.
+
 ## 1.7.0
 
 **Advanced Record Authorization & Membership Policies.** A generic, opt-in, backward-compatible
