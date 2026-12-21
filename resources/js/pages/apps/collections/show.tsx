@@ -461,16 +461,22 @@ export default function CollectionShow({
                                 This changes who can read records
                             </p>
                             <p className="mt-1 text-muted-foreground">
-                                With a policy, a record's readers become exactly
-                                the readers of its parent, evaluated on every
-                                read — so a membership change on a parent record
-                                immediately widens or revokes read access to{' '}
+                                With a policy, a record's read access is derived
+                                from its parent, evaluated on every read — so a
+                                membership change on a parent immediately widens
+                                or revokes read access to{' '}
                                 <strong>all existing</strong> records here, not
-                                just new ones. Each record's own{' '}
-                                <code>acl.read</code> no longer applies.
-                                Exposing the author makes the server-assigned
-                                author visible to those readers. Clearing the
-                                policy returns every record to its own ACL.
+                                just new ones. How the record's own{' '}
+                                <code>acl.read</code> is treated depends on the
+                                client-read-ACL setting below:{' '}
+                                <strong>reject</strong> inherits read from the
+                                parent only (a client-sent read ACL is refused),
+                                and <strong>narrow</strong> lets the record's
+                                own read ACL further restrict the inherited
+                                readers — never widen them. Exposing the author
+                                makes the server-assigned author visible to
+                                those readers. Clearing the policy returns every
+                                record to its own ACL.
                             </p>
                         </div>
                         {parentFieldOptions.length === 0 ? (
