@@ -42,6 +42,7 @@ export default function CollectionShow({
     const collectionData = collection.data;
     const [isEditing, setIsEditing] = useState(false);
     const [saving, setSaving] = useState(false);
+    const [schemaError, setSchemaError] = useState<string | null>(null);
     const [fields, setFields] = useState<SchemaField[]>(
         (collectionData.schema?.fields ?? []).map((f) => ({
             name: f.name,
@@ -97,6 +98,7 @@ export default function CollectionShow({
     async function handleSaveSchema(e: FormEvent) {
         e.preventDefault();
         setSaving(true);
+        setSchemaError(null);
         try {
             await collectionsApi.update(appData.id, collectionData.id, {
                 schema: {
@@ -108,7 +110,22 @@ export default function CollectionShow({
             setIsEditing(false);
             router.reload();
         } catch (err) {
-            console.error(err);
+            // Surface the failure inline instead of only logging it: a save that
+            // silently did nothing is the usability gap this closes.
+            if (err instanceof ApiError) {
+                const fieldError = err.errors
+                    ? Object.entries(err.errors).find(([k]) =>
+                          k.startsWith('schema'),
+                      )
+                    : undefined;
+                setSchemaError(
+                    fieldError?.[1]?.[0] ??
+                        err.message ??
+                        'Could not save the schema.',
+                );
+            } else {
+                setSchemaError('Could not save the schema.');
+            }
         } finally {
             setSaving(false);
         }
@@ -801,6 +818,14 @@ export default function CollectionShow({
                             <Plus className="size-4" />
                             Add field
                         </Button>
+                        {schemaError ? (
+                            <p
+                                role="alert"
+                                className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+                            >
+                                {schemaError}
+                            </p>
+                        ) : null}
                         <div className="flex justify-end gap-2">
                             <Button
                                 type="button"
