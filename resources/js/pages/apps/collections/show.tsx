@@ -381,7 +381,10 @@ export default function CollectionShow({
                                 id="policy-heading"
                                 className="flex items-center gap-2 text-base font-bold tracking-[-0.01em]"
                             >
-                                <ShieldCheck className="size-4 text-link" aria-hidden />
+                                <ShieldCheck
+                                    className="size-4 text-link"
+                                    aria-hidden
+                                />
                                 Access policy
                                 <Badge variant="info">Beta</Badge>
                             </h2>
@@ -436,8 +439,8 @@ export default function CollectionShow({
                         <div className="rounded-xl border border-dashed bg-card px-6 py-8 text-center">
                             <p className="font-semibold">No access policy</p>
                             <p className="mt-1 text-sm text-muted-foreground">
-                                This collection uses each record's own ACL. Add a
-                                policy to inherit read access from a parent
+                                This collection uses each record's own ACL. Add
+                                a policy to inherit read access from a parent
                                 collection.
                             </p>
                         </div>
@@ -453,13 +456,29 @@ export default function CollectionShow({
                     className="max-w-2xl"
                 >
                     <form onSubmit={handleSavePolicy} className="space-y-4">
+                        <div className="rounded-lg border border-link/30 bg-link/5 p-3 text-sm">
+                            <p className="font-semibold">
+                                This changes who can read records
+                            </p>
+                            <p className="mt-1 text-muted-foreground">
+                                With a policy, a record's readers become exactly
+                                the readers of its parent, evaluated on every
+                                read — so a membership change on a parent record
+                                immediately widens or revokes read access to{' '}
+                                <strong>all existing</strong> records here, not
+                                just new ones. Each record's own{' '}
+                                <code>acl.read</code> no longer applies.
+                                Exposing the author makes the server-assigned
+                                author visible to those readers. Clearing the
+                                policy returns every record to its own ACL.
+                            </p>
+                        </div>
                         {parentFieldOptions.length === 0 ? (
                             <div className="rounded-lg border border-dashed bg-muted/40 p-3 text-sm text-muted-foreground">
-                                This collection has no{' '}
-                                <strong>required</strong> relation field with
-                                mode <code>one</code> pointing at another
-                                collection. Add one in the schema first, then set
-                                the parent here.
+                                This collection has no <strong>required</strong>{' '}
+                                relation field with mode <code>one</code>{' '}
+                                pointing at another collection. Add one in the
+                                schema first, then set the parent here.
                             </div>
                         ) : null}
                         <label className="flex items-start gap-2 text-sm">
@@ -492,9 +511,7 @@ export default function CollectionShow({
                                         }
                                         className="w-full rounded-md border border-input bg-card px-2 py-2 text-sm"
                                     >
-                                        <option value="">
-                                            Select a field
-                                        </option>
+                                        <option value="">Select a field</option>
                                         {parentFieldOptions.map((f) => (
                                             <option key={f.name} value={f.name}>
                                                 {f.name} → {f.target_collection}
@@ -583,7 +600,9 @@ export default function CollectionShow({
                                                 setAuthorField(e.target.value)
                                             }
                                             className="w-full rounded-md border border-input bg-card px-2 py-2 text-sm"
-                                            disabled={authorFieldOptions.length === 0}
+                                            disabled={
+                                                authorFieldOptions.length === 0
+                                            }
                                         >
                                             <option value="">
                                                 {authorFieldOptions.length === 0
