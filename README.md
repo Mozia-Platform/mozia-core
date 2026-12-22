@@ -9,7 +9,7 @@
 
 <p align="center">
   <strong>Your Backend. Your Database. Your Hosting.</strong><br>
-  A self-hosted Mobile Backend as a Service on PostgreSQL.
+  A self-hosted Mobile Backend as a Service on PostgreSQL, MySQL or MariaDB.
 </p>
 
 <p align="center">
@@ -29,7 +29,7 @@
 
 Mozia Core gives your mobile and web apps a ready-made backend — apps, typed collections,
 app users, access rules, files and keys — that runs on **your** servers, against **your**
-PostgreSQL database. There is no hosted service between your users and their data.
+PostgreSQL, MySQL or MariaDB database. There is no hosted service between your users and their data.
 
 > **Mozia Core 1.7.1.** See [Release status](https://mozia.zossia.com/docs/guide/compatibility#release-status)
 > for what changed since 1.0.0, [Known limitations](docs/operations/FEATURE_AVAILABILITY.md#known-limitations)
