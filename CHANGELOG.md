@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.7.2
+
+Docker image build fix. **No schema change, no API change, no application code change; all BETA
+classifications unchanged.**
+
+- **Docker: the image builds again.** The floating `php:8.3-fpm-alpine` base moved to Alpine 3.25,
+  whose repository rejected the build's `-dev` packages (`musl-dev` needs a newer `musl` than the
+  image ships) and has no `postgresql16-client`, which the PostgreSQL 16 backup tools require. The
+  base is now pinned to `php:8.3-fpm-alpine3.24`, the Alpine release the published images were built
+  on (PostgreSQL client 16.16, `mariadb-client` 11.8), and the build dependencies install with
+  `apk add --upgrade`.
+- **Docker: build failures are no longer masked.** The extension build chain ended in `|| true`,
+  so a failed install surfaced only at the later extension-load check. It now stops at the failing
+  instruction.
+- **README:** the Quick Start clones `v1.7.2`. (The README inside the `v1.7.1` tag still clones
+  `v1.1.1`.)
+
 ## 1.7.1
 
 Developer-experience and documentation refinement. **No schema change, no API change; all BETA

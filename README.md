@@ -31,7 +31,7 @@ Mozia Core gives your mobile and web apps a ready-made backend — apps, typed c
 app users, access rules, files and keys — that runs on **your** servers, against **your**
 PostgreSQL, MySQL or MariaDB database. There is no hosted service between your users and their data.
 
-> **Mozia Core 1.7.1.** See [Release status](https://mozia.zossia.com/docs/guide/compatibility#release-status)
+> **Mozia Core 1.7.2.** See [Release status](https://mozia.zossia.com/docs/guide/compatibility#release-status)
 > for what changed since 1.0.0, [Known limitations](docs/operations/FEATURE_AVAILABILITY.md#known-limitations)
 > for what Core does not do, and [Supported features](https://mozia.zossia.com/docs/guide/features) for
 > exactly what is included.
@@ -78,7 +78,7 @@ You need Docker and git. There is **no published image** (nothing on Docker Hub 
 so you build it from source; PHP, Composer and Node run inside the build.
 
 ```bash
-git clone --branch v1.7.1 https://github.com/Mozia-Platform/mozia-core.git
+git clone --branch v1.7.2 https://github.com/Mozia-Platform/mozia-core.git
 cd mozia-core
 docker build --file Dockerfile --tag mozia-core:local .
 ```
