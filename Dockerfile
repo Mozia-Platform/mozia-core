@@ -55,7 +55,12 @@ RUN set -e; \
     fi
 
 # Production stage
-FROM php:8.3-fpm-alpine
+# The Alpine release is pinned. The floating php:8.3-fpm-alpine tag moved to Alpine 3.25,
+# which has no postgresql16-client (the backup tools below must be PostgreSQL 16) and whose
+# repository rejected this build's -dev packages. Alpine 3.24 is the release the published
+# images were built on (PostgreSQL client 16, mariadb-client 11.8). Moving to a newer
+# Alpine release is a deliberate change: re-check the client versions below when you do.
+FROM php:8.3-fpm-alpine3.24
 
 # The -dev packages carry the headers AND pull in the shared libraries the extensions
 # link against. Deleting the -dev list therefore also deleted libpq, libzip, icu-libs and
@@ -68,6 +73,12 @@ FROM php:8.3-fpm-alpine
 # which surfaces at the first database query, not at build time. The runtime libraries are
 # installed in their own right; only the headers go into the virtual package that is
 # deleted.
+#
+# --upgrade on the build dependencies: the -dev packages in the Alpine repository can require
+# a newer revision of a base package (musl) than the php image ships, and apk then refuses
+# to install them ("breaks: musl-dev-…[musl=…]"). --upgrade lets apk move that dependency to
+# the revision the repository pairs with its -dev package. The chain has no `|| true`: any
+# failure stops the build at this instruction.
 RUN apk add --no-cache \
     nginx \
     supervisor \
@@ -75,7 +86,7 @@ RUN apk add --no-cache \
     libzip \
     icu-libs \
     oniguruma \
-    && apk add --no-cache --virtual .build-deps \
+    && apk add --no-cache --upgrade --virtual .build-deps \
         postgresql-dev \
         libzip-dev \
         icu-dev \
@@ -91,20 +102,18 @@ RUN apk add --no-cache \
         opcache \
         pcntl \
         bcmath \
-    && apk del .build-deps \
-    && php -v 2>&1 | grep -qi 'unable to load' \
-        && (echo "FAIL: an extension does not load" >&2; php -v; exit 1) || true
+    && apk del .build-deps
 
-# Redis extension
-RUN apk add --no-cache $PHPIZE_DEPS \
+# Redis extension. $PHPIZE_DEPS pulls in musl-dev too, hence --upgrade (see above).
+RUN apk add --no-cache --upgrade $PHPIZE_DEPS \
     && pecl install redis \
     && docker-php-ext-enable redis \
     && apk del $PHPIZE_DEPS
 
 # Every extension Core needs must LOAD, on each supported engine: pdo_pgsql for PostgreSQL,
 # pdo_mysql for MySQL and MariaDB (Core 1.2.0). pdo_mysql uses the bundled mysqlnd driver, so
-# it needs no client library. The build chain above ends in `|| true`, which swallows any
-# failure before it, so it cannot fail the build by itself; this check can.
+# it needs no client library. The build steps above fail on their own errors; this check
+# also fails the build when an extension compiled but does not load.
 RUN set -e; \
     if php -v 2>&1 | grep -qi 'unable to load'; then \
         echo "FAIL: an extension does not load" >&2; php -v >&2; exit 1; \
